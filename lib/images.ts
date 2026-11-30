@@ -14,10 +14,11 @@ export type ImageKind = "listing" | "cover" | "avatar" | "photo" | "post" | "cha
 
 /** 用途ごとの作り直し方。side は長辺、quality は WebP の画質 */
 export const IMAGE_SPEC: Record<ImageKind, { side: number; quality: number }> = {
-  listing: { side: 1080, quality: 55 },
-  post: { side: 1080, quality: 55 },
+  // 綺麗に見えすぎないよう、わざと粗くする。2026-11-30 に先方の「粗くなったように見えない」を受けて 1080・55 から強めた
+  listing: { side: 720, quality: 35 },
+  post: { side: 720, quality: 35 },
   // プロフィール写真（出品者のページの自己紹介の下）。出品・つぶやきの写真と同じ粗さ
-  photo: { side: 1080, quality: 55 },
+  photo: { side: 720, quality: 35 },
   // カバーは横長で大きめに見せるので、粗くせずに大きく残す
   cover: { side: 1600, quality: 82 },
   avatar: { side: 600, quality: 82 },
