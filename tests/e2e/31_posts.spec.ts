@@ -39,14 +39,14 @@ test.describe("つぶやく", () => {
     await expect(page.getByText(body, { exact: true })).toBeVisible();
   });
 
-  test("写真を付けてつぶやくと、個別のページに写真が出て、置き場の写真は長辺1080pxに落ちている", async ({ page, context, request }) => {
+  test("写真を付けてつぶやくと、個別のページに写真が出て、置き場の写真は長辺720pxに落ちている", async ({ page, context, request }) => {
     const seller = await freshSeller("po-img");
     await loginAs(context, seller);
     await page.goto("/mypage/tweets");
     const body = `写真つき ${rnd()}`;
     await page.getByRole("textbox", { name: "つぶやきの本文" }).fill(body);
     await page.getByRole("button", { name: "画像を追加" }).click();
-    // 縦長の大きい写真（サーバーが長辺1080pxの WebP に作り直す）
+    // 縦長の大きい写真（サーバーが長辺720pxの WebP に作り直す）
     await page.locator('input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await pngImage("#9cf", 1200, 1600) });
     await expect(page.locator(".pt-uploader-item")).toHaveCount(1);
     await page.getByRole("button", { name: "つぶやく" }).click();
@@ -55,7 +55,7 @@ test.describe("つぶやく", () => {
     expect(post.image_paths).toHaveLength(1);
     const res = await request.get(`${e2eEnv().url}/storage/v1/object/public/post-images/${post.image_paths[0]}`);
     expect(res.status()).toBe(200);
-    expect(await imageSize(await res.body())).toEqual([810, 1080]);
+    expect(await imageSize(await res.body())).toEqual([540, 720]);
     await page.goto(`/tweets/${post.id}`);
     await expect(page.getByRole("img", { name: "写真1" })).toBeVisible();
   });

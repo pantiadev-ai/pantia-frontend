@@ -61,9 +61,9 @@ test.describe("出品する", () => {
     expect(body.subarray(8, 12).toString("latin1")).toBe("WEBP");
     expect(body.includes(Buffer.from(EXIF_MARK))).toBe(false);
 
-    // 綺麗に見えすぎないよう、大きい写真は長辺1080pxまで落とす（小さい写真は大きくしない）
+    // 綺麗に見えすぎないよう、大きい写真は長辺720pxまで落とす（小さい写真は大きくしない）
     const big = await request.get(`${e2eEnv().url}/storage/v1/object/public/listing-images/${row.image_paths[0]}`);
-    expect(await imageSize(await big.body())).toEqual([1080, 810]);
+    expect(await imageSize(await big.body())).toEqual([720, 540]);
     expect(await imageSize(body)).toEqual([48, 48]);
 
     await page.goto(`/items/${row.id}`);

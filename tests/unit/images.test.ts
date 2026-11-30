@@ -16,10 +16,10 @@ function bigJpeg(): Promise<Buffer> {
     .toBuffer();
 }
 
-const W = 800;
-const H = 600;
+const W = 640;
+const H = 480;
 
-/** 写真に近い画像（色の変わり目にざらつきを足す。縮まない 800×600）の生の画素 */
+/** 写真に近い画像（色の変わり目にざらつきを足す。出品・つぶやきの長辺720より小さく、縮まない 640×480）の生の画素 */
 function photoRaw(): Buffer {
   const raw = Buffer.alloc(W * H * 3);
   let seed = 1;
@@ -54,10 +54,10 @@ test("用途ごとに長辺を縮め、WebP にして、EXIF を落とす", asyn
   }
 });
 
-test("出品・つぶやき・プロフィール写真だけ長辺1080・画質55に落とし、ほかは画質80以上で残す", () => {
-  assert.deepEqual(IMAGE_SPEC.listing, { side: 1080, quality: 55 });
-  assert.deepEqual(IMAGE_SPEC.post, { side: 1080, quality: 55 });
-  assert.deepEqual((IMAGE_SPEC as Record<string, unknown>).photo, { side: 1080, quality: 55 });
+test("出品・つぶやき・プロフィール写真だけ長辺720・画質35に落とし、ほかは画質80以上で残す", () => {
+  assert.deepEqual(IMAGE_SPEC.listing, { side: 720, quality: 35 });
+  assert.deepEqual(IMAGE_SPEC.post, { side: 720, quality: 35 });
+  assert.deepEqual((IMAGE_SPEC as Record<string, unknown>).photo, { side: 720, quality: 35 });
   for (const kind of ["cover", "avatar", "chat", "kyc"] as const) assert.ok(IMAGE_SPEC[kind].quality >= 80, kind);
 });
 
