@@ -106,7 +106,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 
 | 種類 | 上げ方（サーバー経由／署名URLで直接） | 中身の先頭で種類を確かめるか | 大きさ・数の上限 | 位置情報（EXIF）・メタデータの除き方 | 置き場のパスの形と、その確認 |
 |---|---|---|---|---|---|
-| 出品の写真（listing-images・公開） | サーバー経由（server action）。ブラウザで長辺2048pxに縮めてから送る | sharp で開けた物だけ（開けなければ拒否） | 1枚 8MB・4000万画素まで。1出品5枚 | sharp で webp に作り直し、メタデータを付けない。長辺1080px・画質55で、わざと少し粗くする（運営の依頼。lib/images.ts の IMAGE_SPEC） | `<出品者のid>/<uuid>.webp`。DB の paths_ok（check 制約）とアプリの両方で確かめる |
+| 出品の写真（listing-images・公開） | サーバー経由（server action）。ブラウザで長辺2048pxに縮めてから送る | sharp で開けた物だけ（開けなければ拒否） | 1枚 8MB・4000万画素まで。1出品5枚 | sharp で webp に作り直し、メタデータを付けない。長辺720px・画質35で、わざと粗くする（運営の依頼。2026-11-30 に1080px・55から強めた。lib/images.ts の IMAGE_SPEC） | `<出品者のid>/<uuid>.webp`。DB の paths_ok（check 制約）とアプリの両方で確かめる |
 | アイコン・表紙（avatars・公開） | 同上 | 同上 | 各1枚 | sharp で webp に作り直し、メタデータを付けない（粗くはしない） | `<本人のid>/<uuid>.webp`（profiles の check 制約） |
 | つぶやきの写真（post-images・公開） | 同上 | 同上 | 1投稿4枚 | 出品の写真と同じ（わざと少し粗くする） | `<投稿者のid>/<uuid>.webp` |
 | チャットの写真（chat-images・非公開） | 同上。当事者かを確かめてから置く | 同上 | 1通4枚 | sharp で webp に作り直し、メタデータを付けない（粗くはしない） | `<会話のid>/<uuid>.webp`。見せるときは当事者だけに60分の期限つきURL |
