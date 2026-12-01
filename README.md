@@ -90,7 +90,7 @@ SUPABASE_ACCESS_TOKEN=... TEST_PROJECT_REF=<検証用の ref> node supabase/test
 1. 値を2つのファイルに分けて入れる（どちらも git に上げない）:
    - `.env.local`（アプリ用。Next の build・start が自分で読む）: `NEXT_PUBLIC_SUPABASE_URL`・`NEXT_PUBLIC_SUPABASE_ANON_KEY`・`SUPABASE_SERVICE_ROLE_KEY`（検証用の物）、`NEXT_PUBLIC_SITE_URL=http://localhost:3100`、`CRON_SECRET`、`PAYMENT_MODE=mock`・`PAYMENT_METHODS=card,paypay,bank`・`MAIL_MODE=mock`・`KYC_MODE=manual`、`CONTACT_TO`・`MAIL_FROM`（`@example.test` でよい）
    - `.env.e2e`（試験の道具だけが使う）: `TEST_PROJECT_REF`（検証用の ref）、`SUPABASE_ACCESS_TOKEN`（下ごしらえの SQL を Supabase の管理 API で流す）
-2. build して流す（サーバーは 3100 番で自動で立つ。もう動いていればそれを使う）:
+2. build して流す（サーバーは 3100 番で自動で立つ。もう動いていればそれを使う。別のアプリが 3100 を使っているときは、`.env.e2e` に `E2E_PORT=3177` などを足し、`.env.local` の `NEXT_PUBLIC_SITE_URL` も同じ番号にして build し直す）:
    ```bash
    npm run build
    node --env-file=.env.local --env-file=.env.e2e node_modules/@playwright/test/cli.js test

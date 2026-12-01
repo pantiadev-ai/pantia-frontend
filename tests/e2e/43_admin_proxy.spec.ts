@@ -3,7 +3,7 @@
    代理で登録した人は、本人確認の書類と審査を省いて、その場で「確認済み」にする（2026-11-07 に決めた。年齢は本人の申告と18歳以上の印で受ける）。
    リンクは /auth/start（開いただけでは使わない）を通り、ボタンを押したときだけ /auth/callback で使う。 */
 import type { Page } from "@playwright/test";
-import { admin, cast, type Cast, freshUser, lit, sql } from "./_db";
+import { admin, BASE_URL, cast, type Cast, freshUser, lit, sql } from "./_db";
 import { act, asAdmin, auditOf, closeKyc, rid, rowOf } from "./_d";
 import { expect, test } from "./_fixtures";
 
@@ -147,7 +147,8 @@ test.describe("代理で登録する", () => {
     const first = await page.getByLabel(/^パスワードを決めるリンク/).inputValue();
     await act(page, page, { button: "リンクを作り直す", title: "リンクを作りますか？", confirm: "作る", done: "リンクを作りました（2回目）。本人だけに送ってください。" });
     const url = await page.getByLabel(/^パスワードを決めるリンク/).inputValue();
-    expect(url).toMatch(/^http:\/\/localhost:3100\/auth\/start\?token_hash=[A-Za-z0-9_-]{16,}$/);
+    expect(url.startsWith(`${BASE_URL}/auth/start?token_hash=`), url).toBe(true);
+    expect(url.slice(BASE_URL.length)).toMatch(/^\/auth\/start\?token_hash=[A-Za-z0-9_-]{16,}$/);
     expect(url).not.toBe(first);
     const token = new URL(url).searchParams.get("token_hash") ?? "";
     expect((await ledgerOf(id)).link_issue_count).toBe(2);

@@ -380,7 +380,26 @@
   box-shadow: var(--glass-shadow);
 }
 
-.pg-item-detail .opt-title { font-size: 13px; font-weight: 800; color: var(--text-sub); margin-bottom: 12px; }
+/* 「オプションを選択」を目立たせる（先方の声 ㊱ 2026-12-01。前は 13px の灰色で見落とされた）。文字の色は白地で 4.5:1 以上 */
+.pg-item-detail .opt-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 900;
+  color: #d81b60;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--primary-light);
+}
+.pg-item-detail .opt-title::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 5px;
+  height: 20px;
+  border-radius: 3px;
+  background: var(--primary);
+}
 .pg-item-detail .opt-group { margin-bottom: 14px; }
 .pg-item-detail .opt-group:last-child { margin-bottom: 0; }
 

@@ -108,7 +108,7 @@ export function normalizePhone(s: string): string | null {
 export const KYC_PHOTO_SLOTS = [
   { key: "front", name: "書類の表", desc: "顔写真のある面。文字がはっきり読めるように", required: true },
   { key: "back", name: "書類の裏", desc: "運転免許証のときだけ（住所が変わっている方）", required: false },
-  { key: "selfie", name: "本人と書類", desc: "書類を顔の横に持って、一緒に写した写真", required: true },
+  { key: "selfie", name: "書類を持った自撮り", desc: "運転免許証などの書類を顔の横に持ち、顔と書類が一緒に写るように撮った写真", required: true },
 ] as const;
 
 export type KycPhotoKey = (typeof KYC_PHOTO_SLOTS)[number]["key"];

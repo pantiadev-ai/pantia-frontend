@@ -15,7 +15,7 @@ async function fillBasics(page: Page, birth: string, doc: "license" | "mynumber"
 
 async function choosePhotos(page: Page) {
   await page.getByLabel("書類の表").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: await jpegWithExif() });
-  await page.getByLabel("本人と書類").setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await pngImage("#c9f") });
+  await page.getByLabel("書類を持った自撮り").setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await pngImage("#c9f") });
 }
 
 async function applications(user: Cast) {
@@ -99,7 +99,7 @@ test.describe("本人確認の提出", () => {
     await expect(submit).toBeDisabled();
     await page.getByLabel("書類の表").setInputFiles({ name: "front.png", mimeType: "image/png", buffer: await pngImage() });
     await expect(submit).toBeDisabled();
-    await page.getByLabel("本人と書類").setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await pngImage("#0c9") });
+    await page.getByLabel("書類を持った自撮り").setInputFiles({ name: "selfie.png", mimeType: "image/png", buffer: await pngImage("#0c9") });
     await expect(submit).toBeEnabled();
   });
 

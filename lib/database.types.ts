@@ -1492,6 +1492,38 @@ export type Database = {
           },
         ]
       }
+      ranking_pins: {
+        Row: {
+          kind: string
+          pinned_at: string
+          pinned_by: string
+          position: number
+          target_id: string
+        }
+        Insert: {
+          kind: string
+          pinned_at?: string
+          pinned_by: string
+          position: number
+          target_id: string
+        }
+        Update: {
+          kind?: string
+          pinned_at?: string
+          pinned_by?: string
+          position?: number
+          target_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ranking_pins_pinned_by_fkey"
+            columns: ["pinned_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       rate_limit_hits: {
         Row: {
           bucket: string
@@ -2082,6 +2114,10 @@ export type Database = {
         Args: { p_admin: string; p_payout: string; p_reason: string }
         Returns: undefined
       }
+      admin_pin_ranking: {
+        Args: { p_admin: string; p_kind: string; p_position: number; p_target: string }
+        Returns: undefined
+      }
       admin_proxy_link_issued: {
         Args: { p_admin: string; p_user: string }
         Returns: number
@@ -2146,6 +2182,10 @@ export type Database = {
       admin_unmark_sold: {
         Args: { p_admin: string; p_listing: string }
         Returns: string
+      }
+      admin_unpin_ranking: {
+        Args: { p_admin: string; p_kind: string; p_position: number }
+        Returns: undefined
       }
       admin_update_profile: {
         Args: {

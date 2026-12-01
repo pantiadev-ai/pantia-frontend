@@ -125,9 +125,10 @@ begin
       '/', '/', '/', '/', 'extras', 'name', o1), '1500/4500/675/3825/着用写真集');
   perform pg_temp.eq('T15 振込の行（請求額）', null, 'postgres',
     format('select amount || %L || buyer_id::text from public.bank_transfers where group_id = %L', '/', g1), '4500/' || b1::text);
-  perform pg_temp.chk('T16 振込の案内が届く（番号・金額・振込先。商品名は載せない）',
+  perform pg_temp.chk('T16 振込の案内が届く（番号・金額・振込先は1行ずつ〈0026〉。商品名は載せない）',
     (select title like 'お振込のご案内（%まで）' and body like '%' || code || '＋お名前%' and body like '%4,500円%'
-            and body like '%テスト銀行 本店 普通 1234567 カ）パンティア%' and body not like '%テスト商品%'
+            and body like '%銀行名：テスト銀行' || chr(10) || '支店名：本店' || chr(10) || '口座の種類：普通' || chr(10) || '口座番号：1234567' || chr(10) || '口座名義：カ）パンティア%'
+            and body not like '%テスト商品%'
             and link = '/checkout/transfer?group=' || g1::text and kind = 'order'
        from public.notifications where user_id = b1 and link like '/checkout/transfer%' limit 1), '');
   perform pg_temp.eq('T17 購入者は自分の振込の行を読める', b1, 'authenticated',

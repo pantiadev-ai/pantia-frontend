@@ -24,12 +24,15 @@ const DEFS = [
   { key: "order.paid", kind: "order", title: "お支払いが完了しました", to: "購入者", when: "振込以外の支払いが済んだとき" },
   { key: "order.paid_seller", kind: "order", title: "入金が確認できました。発送してください", to: "売手", when: "振込の注文の入金を運営が確かめたとき" },
   { key: "order.new", kind: "order", title: "新しい注文が入りました", to: "売手", when: "振込以外の注文の支払いが済んだとき" },
+  { key: "order.new_pending", kind: "order", title: "新しい注文が入りました（入金待ち）", to: "売手", when: "銀行振込の注文が入ったとき（入金の確認の前。発送しないよう本文に書く）" },
   { key: "order.preparing", kind: "order", title: "発送の準備に入りました", to: "購入者", when: "売手が発送の準備に入ったとき" },
   { key: "order.shipped", kind: "order", title: "商品が発送されました", to: "購入者", when: "売手が発送の連絡をしたとき" },
   { key: "order.completed", kind: "order", title: "取引が完了しました", to: "売手", when: "取引が完了して、売上が残高に入ったとき" },
   { key: "order.auto_completed", kind: "order", title: "取引が自動で完了しました", to: "購入者", when: "発送から日数が過ぎて、取引が自動で完了したとき" },
   { key: "order.cancelled", kind: "order", title: "注文がキャンセルされました", to: "購入者", when: "売手か運営が注文をキャンセルしたとき" },
   { key: "order.admin_cancelled", kind: "order", title: "注文が運営によりキャンセルされました", to: "売手", when: "運営が注文をキャンセルしたとき" },
+  { key: "order.expired_seller", kind: "order", title: "入金がなく注文が取り消されました", to: "売手", when: "振込の注文が期限までに入金されず、取り消されたとき" },
+  { key: "order.buyer_cancelled_seller", kind: "order", title: "入金前に注文が取り消されました", to: "売手", when: "購入者が振込の注文を入金の前に取り消したとき" },
   { key: "order.refunded", kind: "order", title: "ご返金の振込が済みました", to: "購入者", when: "運営が返金の振込を済ませたとき" },
   { key: "kyc.approved", kind: "kyc", title: "本人確認が完了しました", to: "本人", when: "本人確認が承認されたとき" },
   { key: "kyc.resubmit", kind: "kyc", title: "本人確認の再申請ができるようになりました", to: "本人", when: "運営が本人確認の再申請を許したとき" },
@@ -41,7 +44,7 @@ const DEFS = [
 export type MailTemplateKey = (typeof DEFS)[number]["key"];
 export type MailTemplateDef = Def & { key: MailTemplateKey };
 
-/** お知らせのメールの種類（17）。並びは管理画面の並び */
+/** お知らせのメールの種類（20）。並びは管理画面の並び */
 export const MAIL_TEMPLATES: readonly MailTemplateDef[] = DEFS;
 
 /** 書き換えた件名と書き出し。null は既定のまま */

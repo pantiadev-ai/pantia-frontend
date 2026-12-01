@@ -322,6 +322,10 @@
 .pg-admin .adm-textarea:focus {
   border-color: var(--pk3);
 }
+/* 週間ランキングの固定（/admin/ranking）の順位を選ぶ欄と「固定する」 */
+.pg-admin .adm-rank-pin { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.pg-admin .adm-rank-select { width: auto; min-width: 72px; padding: 5px 10px; font-size: 12px; }
+.pg-admin .adm-rank-pos { font-weight: 900; font-size: 15px; white-space: nowrap; }
 .pg-admin .adm-hint {
   font-size: 11px;
   color: var(--text3);
@@ -792,3 +796,5 @@
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+/* 表の上の帯の見出しを h2 にした所（/admin/ranking）。見た目は .card-title のまま */
+.pg-admin h2.card-title { margin: 0; }

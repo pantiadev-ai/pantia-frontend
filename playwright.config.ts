@@ -6,7 +6,9 @@
    サーバーは next start（:3100）を使う。決済・メールは mock、本人確認は manual で動かす。 */
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 3100;
+// 同じ PC の別のアプリが 3100 を使っていると、そのアプリを試してしまう（reuseExistingServer）。
+// そのときは .env.e2e の E2E_PORT で番号を替え、.env.local の NEXT_PUBLIC_SITE_URL も合わせて build し直す
+const PORT = Number(process.env.E2E_PORT) || 3100;
 
 export default defineConfig({
   testDir: "tests/e2e",

@@ -408,6 +408,9 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
               )}
             </div>
           </div>
+          {topSellers.some((r) => r.pinned) || topListings.some((r) => r.pinned) ? (
+            <p className="cat-note cat-rank-pinned-note">運営のおすすめを含みます</p>
+          ) : null}
         </section>
 
         {/* 安心・安全 */}

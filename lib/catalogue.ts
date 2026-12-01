@@ -56,6 +56,7 @@ function toCard(v: unknown): ListingCard | null {
     sellerAvatar: strOrNull(o.seller_avatar),
     sellerOnline: bool(o.seller_online),
     soldOut: str(o.status) === "sold",
+    reserved: str(o.status) !== "sold" && bool(o.reserved),
   };
 }
 
@@ -655,6 +656,8 @@ export type RankedSeller = {
   ratingCount: number;
   /** この1週間の注文数 */
   weekOrders: number;
+  /** 運営が順位を固定した（0027。画面は「運営のおすすめ」と書く） */
+  pinned: boolean;
 };
 
 export type RankedListing = {
@@ -668,6 +671,8 @@ export type RankedListing = {
   sellerName: string | null;
   soldOut: boolean;
   score: number;
+  /** 運営が順位を固定した（0027） */
+  pinned: boolean;
 };
 
 export async function rankingSellers(limit: number): Promise<{ ok: boolean; rows: RankedSeller[] }> {
@@ -693,6 +698,7 @@ export async function rankingSellers(limit: number): Promise<{ ok: boolean; rows
       rating: int(o.rating),
       ratingCount: int(o.rating_count),
       weekOrders: int(o.n),
+      pinned: bool(o.pinned),
     });
   }
   return { ok: true, rows };
@@ -720,6 +726,7 @@ export async function rankingListings(limit: number): Promise<{ ok: boolean; row
       sellerName: strOrNull(o.seller_name),
       soldOut: str(o.status) === "sold",
       score: int(o.score),
+      pinned: bool(o.pinned),
     });
   }
   return { ok: true, rows };

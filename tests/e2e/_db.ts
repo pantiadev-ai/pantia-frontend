@@ -13,7 +13,8 @@ import { e2eEnv } from "./_env";
 import { freshTotp } from "./_totp";
 
 const AUTH_DIR = join(process.cwd(), "tests", "e2e", ".auth");
-export const BASE_URL = "http://localhost:3100";
+/** 試験用サーバーの URL。番号は playwright.config.ts と同じく E2E_PORT（無ければ 3100） */
+export const BASE_URL = `http://localhost:${Number(process.env.E2E_PORT) || 3100}`;
 
 /** SQL の文字列にする（' を重ねる） */
 export const lit = (v: string | number | boolean | null): string =>

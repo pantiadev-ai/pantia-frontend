@@ -1,7 +1,7 @@
 /* 担当 A: 設定（通知・パスワードの変更・退会）・プロフィール（ニックネーム・紹介文・アイコン）・マイページの出し分け。
    人を壊す操作（パスワード変更・退会）と、プロフィールの書き換えは、使い捨ての人（freshUser）で行う */
 import type { Page } from "@playwright/test";
-import { admin, cast, freshUser, lit, loginAs, seedImage, seedListing, sql, userClient } from "./_db";
+import { admin, BASE_URL, cast, freshUser, lit, loginAs, seedImage, seedListing, sql, userClient } from "./_db";
 import { expect, test } from "./_fixtures";
 import { anonClient, jpegWithExif, loginKnowingPassword, noisyPng, pngBuffer, tok, uniqueIp, webpBuffer } from "./_a";
 
@@ -118,7 +118,7 @@ test.describe("退会", () => {
 
     await zone.getByLabel(/今のパスワード/).fill(pw);
     await submit.click();
-    await expect(page).toHaveURL("http://localhost:3100/");
+    await expect(page).toHaveURL(`${BASE_URL}/`);
 
     const after = await sql<{ status: string }>(`select status from public.profiles where id = ${lit(seller.id)}`);
     expect(after[0]!.status).toBe("withdrawn");

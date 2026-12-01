@@ -316,8 +316,17 @@ test.describe("注文の流れ", () => {
     await loginAs(context, seller);
     await page.goto(`/orders/${orderId}`);
     await expect(statusChip(page, "新規注文")).toBeVisible();
+    // ①の前は②（発送の連絡）を押せず、順番の案内が出る（㉚）
+    await expect(page.getByTestId("ship-step-1")).toContainText("発送の準備を始める");
+    await expect(page.getByText("先に ① の「発送の準備を始める」を押してください。")).toBeVisible();
+    await expect(page.getByRole("button", { name: "発送を連絡する" })).toBeDisabled();
+    await expect(page.getByLabel("追跡番号")).toBeDisabled();
     await page.getByRole("button", { name: "発送の準備を始める" }).click();
     await expect(statusChip(page, "発送準備中")).toBeVisible();
+    // ①は済みになり、②が押せる
+    await expect(page.getByTestId("ship-step-1")).toContainText("済み");
+    await expect(page.getByText("先に ① の「発送の準備を始める」を押してください。")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "発送を連絡する" })).toBeEnabled();
 
     // 配送会社を選ばずに送ると誤り
     await page.getByLabel("追跡番号").fill("E2E-12345");

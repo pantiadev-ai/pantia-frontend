@@ -1,6 +1,10 @@
 /* どの試験にも付く見張り: ブラウザのエラー（画面の例外・console.error・CSP の違反）が出たら落とす。
    わざと失敗させる試験は consoleAllow に、許す文の形を足す */
 import { test as base, expect } from "@playwright/test";
+import { BASE_URL } from "./_db";
+
+/** 試験用サーバー自身の「localhost:番号」（WebKit の打ち切りの雑音を除くのに使う） */
+const SELF_HOST = new URL(BASE_URL).host;
 
 type Fixtures = { consoleAllow: RegExp[]; browserErrors: string[] };
 
@@ -22,8 +26,8 @@ export const test = base.extend<Fixtures>({
       });
       page.on("pageerror", (e) => {
         // Safari（WebKit）は、画面を移るときに打ち切った読み込み（先読みの ?_rsc= も、画面の URL そのままも）をこの文で出す（画面の不具合ではない）。
-        // 除くのは試験用サーバー自身（localhost:3100）の URL だけ。ほかの宛先は今までどおり落とす
-        if (/localhost:3100\/\S* due to access control checks\.?$/.test(e.message)) return;
+        // 除くのは試験用サーバー自身（BASE_URL の localhost:番号）の URL だけ。ほかの宛先は今までどおり落とす
+        if (e.message.endsWith("due to access control checks.") && e.message.includes(`${SELF_HOST}/`)) return;
         errors.push(`画面の例外: ${e.message}`);
       });
       page.on("console", (m) => {

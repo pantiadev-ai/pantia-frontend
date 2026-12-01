@@ -186,6 +186,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
             categoryText={catText}
             categoryIcon={catIcon}
             favorite={own ? null : { listingId: item.id, initial: favs.has(item.id), loggedIn: !!viewer }}
+            soldOut={item.status === "sold"}
           />
 
           {seller ? (

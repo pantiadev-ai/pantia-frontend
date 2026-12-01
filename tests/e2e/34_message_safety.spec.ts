@@ -2,7 +2,7 @@
    送る前の同意と取り消し・禁止ワード・運営が前後の会話を見る（通報か保留のメッセージからだけ）・
    ユーザー管理の写真とログインの列・管理画面のログアウト・出品の価格の見込み・写真の注意書き */
 import type { Page } from "@playwright/test";
-import { forgetSession, freshUser, lit, loginAs, seedImage, seedListing, sql, userClient } from "./_db";
+import { BASE_URL, forgetSession, freshUser, lit, loginAs, seedImage, seedListing, sql, userClient } from "./_db";
 import { freshBuyer, freshSeller, rnd, seedMessage, seedThread } from "./_c";
 import { asAdmin, auditOf, rowOf } from "./_d";
 import { expect, test } from "./_fixtures";
@@ -211,7 +211,7 @@ test.describe("管理画面のログアウト", () => {
     try {
       await page.goto("/admin");
       await page.locator("form.topbar-signout").getByRole("button", { name: "ログアウト" }).click();
-      await expect(page).toHaveURL("http://localhost:3100/");
+      await expect(page).toHaveURL(`${BASE_URL}/`);
       expect((await context.cookies()).filter((c) => /^sb-.*auth-token/.test(c.name))).toEqual([]);
       await page.goto("/admin");
       await expect(page).not.toHaveURL(/\/admin$/);

@@ -547,6 +547,59 @@ export async function setListingPublishedAt(listingId: unknown, local: unknown):
   });
 }
 
+/* ───────────── 週間ランキングの固定（先方の声 ㉝ 2026-12-01） ───────────── */
+
+const RankKind = z.enum(["sellers", "listings"], "種類を確かめてください。画面を読み込み直してください。");
+const RankPosition = z.coerce
+  .number("順位は1〜10位から選んでください。")
+  .int("順位は1〜10位から選んでください。")
+  .min(1, "順位は1〜10位から選んでください。")
+  .max(10, "順位は1〜10位から選んでください。");
+
+/** 公開のランキング（/ranking とトップの週間ランキング）を作り直す */
+function refreshRanking() {
+  refresh();
+  revalidatePath("/ranking");
+  revalidatePath("/");
+}
+
+/** 女の子・商品を週間ランキングの1〜10位に固定する。その順位にいた相手は外れ、同じ相手の別の順位の固定は移す */
+export async function pinRanking(kind: unknown, position: unknown, targetId: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin();
+    const k = parse(RankKind, kind);
+    const pos = parse(RankPosition, position);
+    const id = parse(Id, targetId);
+    const { error } = await createServiceClient().rpc("admin_pin_ranking", { p_admin: v.id, p_kind: k, p_position: pos, p_target: id });
+    if (error && dbCode(error) === "not_found") {
+      throw new ActionError(`${k === "sellers" ? "その女の子" : "その商品"}が見つかりません。画面を読み込み直してください。`);
+    }
+    if (error && dbCode(error) === "bad_state") {
+      throw new ActionError(
+        k === "sellers"
+          ? "固定できるのは、利用中で本人確認が済んだ女の子だけです。"
+          : "固定できるのは、公開中か売り切れの商品（フォロワー限定を除く）だけです。",
+      );
+    }
+    adminThrowDb(error);
+    refreshRanking();
+    return { ok: true, message: `${pos}位に固定しました。` };
+  });
+}
+
+/** 固定を外す。その順位は自動の集計で埋まる */
+export async function unpinRanking(kind: unknown, position: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin();
+    const k = parse(RankKind, kind);
+    const pos = parse(RankPosition, position);
+    const { error } = await createServiceClient().rpc("admin_unpin_ranking", { p_admin: v.id, p_kind: k, p_position: pos });
+    adminThrowDb(error);
+    refreshRanking();
+    return { ok: true, message: `${pos}位の固定を外しました。` };
+  });
+}
+
 /* ───────────── 注文・返金 ───────────── */
 
 /** 運営による注文のキャンセル。支払い済みなら、続けて返金を試す */

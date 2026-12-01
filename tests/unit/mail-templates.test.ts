@@ -28,7 +28,7 @@ test("目録の題と migrations のお知らせの題が過不足なく一致�
     used.add(t.key);
   }
   for (const t of MAIL_TEMPLATES) assert.ok(used.has(t.key), `migrations で使われていない目録の行: ${t.key}`);
-  assert.equal(MAIL_TEMPLATES.length, 17);
+  assert.equal(MAIL_TEMPLATES.length, 20);
 });
 
 test("key は重複しない・題は種類の中で重複しない", () => {
