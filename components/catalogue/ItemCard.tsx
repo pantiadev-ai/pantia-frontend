@@ -6,6 +6,7 @@ import { categoryLabel, CATEGORIES } from "@/lib/labels";
 import { displayName, yen } from "@/lib/format";
 import { listingImage } from "@/lib/storage";
 import { isRecent, itemBadge } from "./card-helpers";
+import SoldMask from "./SoldMask";
 import type { ListingCard } from "./types";
 
 type Props = {
@@ -22,10 +23,12 @@ export default function ItemCard({ item, heart, favorited, loggedIn, showSeller 
   const img = listingImage(item.imagePath);
   const badge = item.soldOut ? "SOLD" : itemBadge(item);
   const icon = CATEGORIES.find((c) => c.value === item.category)?.icon ?? "♡";
+  const reserved = !item.soldOut && item.reserved;
   return (
     <div className={`item-card cat-card${item.soldOut ? " cat-soldout" : ""}`}>
       <div className="item-thumb">
         {img ? <img src={img} alt={item.title} className="item-img" loading="lazy" /> : <div className="cat-noimg">{icon}</div>}
+        {item.soldOut ? <SoldMask /> : null}
         {item.category ? <div className="item-tag">{categoryLabel(item.category)}</div> : null}
         {heart ? (
           <FavoriteButton
@@ -37,7 +40,8 @@ export default function ItemCard({ item, heart, favorited, loggedIn, showSeller 
             ariaLabel="お気に入り"
           />
         ) : null}
-        {!item.soldOut && isRecent(item.publishedAt, 3) ? <div className="item-new">NEW</div> : null}
+        {reserved ? <div className="cat-reserved">⏳ 取引中</div> : null}
+        {!item.soldOut && !reserved && isRecent(item.publishedAt, 3) ? <div className="item-new">NEW</div> : null}
         {item.followersOnly ? <div className="cat-fo">フォロワー限定</div> : null}
       </div>
       <div className="item-info">

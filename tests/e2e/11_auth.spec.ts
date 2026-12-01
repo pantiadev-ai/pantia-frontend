@@ -2,7 +2,7 @@
    画面からログイン・ログアウトするのは、使い捨ての人（freshUser）だけ（cast の人のログインは、ほかの試験と分け合っているので切らない）。
    新規登録・再設定の申込みは、本物のメールが飛ぶので送らない（server action を止めて、0回であることも確かめる） */
 import type { BrowserContext, Page } from "@playwright/test";
-import { admin, cast, freshUser, loginAs, resetPassword, type Cast } from "./_db";
+import { admin, BASE_URL, cast, freshUser, loginAs, resetPassword, type Cast } from "./_db";
 import { expect, test } from "./_fixtures";
 import { RULES, prefillHits, setProfile, uniqueIp, watchActions } from "./_a";
 
@@ -67,7 +67,7 @@ test.describe("ログイン", () => {
     test(`?next=${evil} でログインしても、よそのサイトへは行かずトップに戻る`, async ({ page }) => {
       const { user, pw } = await readyUser("auth-open", page);
       await formLogin(page, user.email, pw, { next: evil });
-      await expect(page).toHaveURL("http://localhost:3100/");
+      await expect(page).toHaveURL(`${BASE_URL}/`);
     });
   }
 
@@ -85,11 +85,11 @@ test.describe("ログイン", () => {
   test("ログイン中に /auth を開くと、?next= の行き先（無ければトップ）へ回される", async ({ page, context }) => {
     await loginAs(context, await cast("buyer"));
     await page.goto("/auth");
-    await expect(page).toHaveURL("http://localhost:3100/");
+    await expect(page).toHaveURL(`${BASE_URL}/`);
     await page.goto("/auth?next=/settings");
     await expect(page).toHaveURL(/\/settings$/);
     await page.goto(`/auth?next=${encodeURIComponent("//evil.example")}`);
-    await expect(page).toHaveURL("http://localhost:3100/");
+    await expect(page).toHaveURL(`${BASE_URL}/`);
   });
 });
 
@@ -128,7 +128,7 @@ test.describe("ログアウト", () => {
     await page.goto("/mypage");
     await expect(page).toHaveURL(/\/mypage$/);
     await page.locator('form[action="/auth/signout"]').getByRole("button", { name: "ログアウト" }).click();
-    await expect(page).toHaveURL("http://localhost:3100/");
+    await expect(page).toHaveURL(`${BASE_URL}/`);
     await expect(page.locator("nav.pt-nav").getByRole("link", { name: "ログイン" })).toBeVisible();
     expect(await authCookies(context)).toEqual([]);
     await page.goto("/mypage");

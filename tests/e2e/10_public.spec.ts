@@ -3,6 +3,7 @@
 import { freshUser, lit, seedListing, sql, type Cast } from "./_db";
 import { expect, test } from "./_fixtures";
 import { RULES, anonClient, bulkListings, hidePosts, prefillHits, seedPost, setListingStatus, setProfile, tok, uniqueIp } from "./_a";
+import { seedPendingOrder } from "./_b";
 
 /** 公開している（本人確認済みの）出品者を、乱数入りの名前で作る */
 async function publicSeller(prefix: string): Promise<Cast> {
@@ -218,6 +219,34 @@ test.describe("商品の検索（/items）", () => {
 test.describe("出してはいけない商品", () => {
   test.use({ consoleAllow: [/status of 404/] });
 
+  test("入金待ちの注文がある商品は、一覧のカードにも「取引中」と出て NEW の札は隠れ、注文が取り消されると消える（一覧の取引中）", async ({ page }) => {
+    const seller = await publicSeller("pub-resv");
+    const buyer = await freshUser("pub-resv-b", { role: "buyer" });
+    const t = tok();
+    const reservedId = await seedListing(seller, { title: `E2E取引${t} 押さえ` });
+    await seedListing(seller, { title: `E2E取引${t} 空き` });
+    try {
+      const order = await seedPendingOrder(buyer, [reservedId]);
+      await page.goto(`/items?q=${t}`);
+      const card = (name: string) => page.locator(".cat-card", { has: page.locator("a.item-name", { hasText: `E2E取引${t} ${name}` }) });
+      await expect(card("押さえ").locator(".cat-reserved")).toHaveText("⏳ 取引中");
+      await expect(card("押さえ").locator(".item-new")).toHaveCount(0);
+      await expect(card("空き").locator(".cat-reserved")).toHaveCount(0);
+      await expect(card("空き").locator(".item-new")).toHaveText("NEW");
+      // 詳細も同じ判定
+      await page.goto(`/items/${reservedId}`);
+      await expect(page.getByText("⏳ 取引中")).toBeVisible();
+
+      // 注文が取り消されると、一覧の「取引中」も消える
+      await sql(`update public.orders set status = 'cancelled', cancelled_at = now(), cancel_reason = 'buyer_cancelled' where group_id = ${lit(order.groupId)}`);
+      await page.goto(`/items?q=${t}`);
+      await expect(card("押さえ").locator("a.item-name")).toBeVisible();
+      await expect(card("押さえ").locator(".cat-reserved")).toHaveCount(0);
+    } finally {
+      await sql(`update public.listings set status = 'deleted' where seller_id = ${lit(seller.id)}`);
+    }
+  });
+
   test("下書き・非公開・運営の非表示は一覧に出ず詳細は404、売り切れは一覧の後ろに SOLD の札つきで出て詳細は売り切れと出る", async ({ page }) => {
     const seller = await publicSeller("pub-hide");
     const t = tok();
@@ -236,6 +265,17 @@ test.describe("出してはいけない商品", () => {
       await expect(soldCard).toHaveClass(/cat-soldout/);
       await expect(soldCard.locator(".item-badge")).toHaveText("SOLD");
       await expectSoldStandsOut(soldCard, page.locator(".cat-card", { has: page.locator("a.item-name", { hasText: `E2E状態${t} published` }) }));
+      // 売り切れの写真には暗い膜と「SOLD OUT／売り切れ」が重なり、買える商品には重ならない（先方の声 ㉙）
+      await expect(soldCard.getByTestId("sold-mask")).toHaveText(/SOLD OUT\s*売り切れ/);
+      await expect(
+        page.locator(".cat-card", { has: page.locator("a.item-name", { hasText: `E2E状態${t} published` }) }).getByTestId("sold-mask"),
+      ).toHaveCount(0);
+      // 膜があっても、写真の真ん中を押せば商品ページへ行ける（膜は押すのを妨げない。押すのを受けるのはカード全体に広げた商品名のリンク）
+      const thumb = await soldCard.locator(".item-thumb").boundingBox();
+      if (!thumb) throw new Error("売り切れのカードの写真の位置が取れない");
+      await page.mouse.click(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+      await expect(page).toHaveURL(new RegExp(`/items/${ids.sold}$`));
+      await expect(page.locator(".main-img").getByTestId("sold-mask")).toBeVisible();
 
       for (const status of ["draft", "private", "hidden"]) {
         const res = await page.goto(`/items/${ids[status]}`);

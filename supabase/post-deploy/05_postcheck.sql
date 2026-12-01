@@ -24,7 +24,9 @@ with
     -- 0018 メールの文面
     ('mail_templates'),
     -- 0023 運営が会話を見る
-    ('thread_view_grants')
+    ('thread_view_grants'),
+    -- 0027 週間ランキングの固定
+    ('ranking_pins')
   ),
   new_functions(name) as (values
     ('admin_cancel_order'), ('admin_dashboard'), ('admin_kyc_allow_resubmit'), ('admin_kyc_decide'), ('admin_kyc_start_review'), ('admin_ledger_adjust'),
@@ -62,7 +64,9 @@ with
     -- 0020 キャラの作成
     ('admin_character_link_issued'), ('admin_create_character'), ('character_mark_password_set'),
     -- 0023 運営が会話を見る
-    ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread')
+    ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread'),
+    -- 0027 週間ランキングの固定
+    ('admin_pin_ranking'), ('admin_unpin_ranking')
   ),
   new_buckets(id) as (values
     ('avatars'), ('chat-images'), ('kyc-documents'), ('listing-images'), ('post-images')
@@ -270,5 +274,44 @@ select 30, 'キャラにする関数が 0024 の形（代理登録の人はメ�
        when has_function_privilege('anon', 'public.admin_mark_character(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_mark_character(uuid,uuid,text)', 'EXECUTE') then 'NG'
        when not has_function_privilege('service_role', 'public.admin_mark_character(uuid,uuid,text)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
+union all
+select 31, '一覧の検索が「取引中」（reserved）を返す（0025）。匿名でも呼べる',
+  case when (select prosrc from pg_proc where oid = to_regprocedure('public.search_listings(jsonb)')) not like '%''reserved''%' then 'NG'
+       when not has_function_privilege('anon', 'public.search_listings(jsonb)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
+union all
+select 32, '振込の注文で売手に「入金待ち」を知らせ、振込先を1行ずつ書く（0026）。期限切れ・購入者の取り消しも売手に知らせる。期限切れの取り消しは service_role だけ',
+  case when (select prosrc from pg_proc where proname = 'create_checkout' and pronamespace = 'public'::regnamespace) not like '%新しい注文が入りました（入金待ち）%' then 'NG'
+       when (select prosrc from pg_proc where proname = 'create_checkout' and pronamespace = 'public'::regnamespace) not like '%口座番号：%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.cancel_expired_orders()')) not like '%入金がなく注文が取り消されました%' then 'NG'
+       when has_function_privilege('anon', 'public.cancel_expired_orders()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.cancel_expired_orders()', 'EXECUTE') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.cancel_my_pending_group(uuid)')) not like '%入金前に注文が取り消されました%' then 'NG'
+       when has_function_privilege('anon', 'public.cancel_my_pending_group(uuid)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.cancel_my_pending_group(uuid)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
+union all
+select 33, 'ランキングの固定（ranking_pins）は関数からしか書けず、利用者から読めない（0027）',
+  case when to_regclass('public.ranking_pins') is null then 'NG'
+       when has_table_privilege('service_role', 'public.ranking_pins', 'INSERT')
+         or has_table_privilege('service_role', 'public.ranking_pins', 'UPDATE')
+         or has_table_privilege('service_role', 'public.ranking_pins', 'DELETE')
+         or has_table_privilege('anon', 'public.ranking_pins', 'SELECT')
+         or has_table_privilege('authenticated', 'public.ranking_pins', 'SELECT')
+         or has_table_privilege('authenticated', 'public.ranking_pins', 'INSERT') then 'NG'
+       else 'OK' end,
+  -- 当てる前に流しても止まらないよう、表が無いときは数えない（138 行の items と同じ書き方）
+  '固定: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', coalesce(to_regclass('public.ranking_pins')::text, '(select 1 where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
+union all
+select 34, '週間ランキングが固定を使い、固定する・外す関数は管理（service_role）だけ（0027）',
+  case when (select prosrc from pg_proc where oid = to_regprocedure('public.weekly_ranking(text,integer)')) not like '%ranking_pins%' then 'NG'
+       when to_regprocedure('public.admin_pin_ranking(uuid,text,integer,uuid)') is null
+         or to_regprocedure('public.admin_unpin_ranking(uuid,text,integer)') is null then 'NG'
+       when has_function_privilege('anon', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_unpin_ranking(uuid,text,integer)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_unpin_ranking(uuid,text,integer)', 'EXECUTE') then 'NG'
+       when not has_function_privilege('service_role', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 order by no;

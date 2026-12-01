@@ -37,13 +37,13 @@ function pickFile(form: FormData, key: string): File | null {
   return f;
 }
 
-/** 書類を目で見る受け方（manual）の写真を取り出す。表と「本人と書類を一緒に写した写真」は必須、裏は運転免許証だけ */
+/** 書類を目で見る受け方（manual）の写真を取り出す。表と「書類を持った自撮り」は必須、裏は運転免許証だけ */
 export function manualKycFiles(form: FormData, docType: string): File[] {
   const front = pickFile(form, "front");
   const back = pickFile(form, "back");
   const selfie = pickFile(form, "selfie");
   if (!front) throw new ActionError("書類の表の写真を選んでください。");
-  if (!selfie) throw new ActionError("本人と書類を一緒に写した写真を選んでください。");
+  if (!selfie) throw new ActionError("書類を持った自撮り（顔と書類が一緒に写った写真）を選んでください。");
   if (back && docType !== "license") {
     throw new ActionError("裏の写真は運転免許証のときだけ送れます。マイナンバーカードの裏は撮らないでください。");
   }

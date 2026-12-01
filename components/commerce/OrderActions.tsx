@@ -36,52 +36,81 @@ export function SellerActions({ orderId, status }: { orderId: string; status: st
     <div className="card">
       <h2 className="section-title">出品者の手続き</h2>
       <FormMessage error={error} message={message} />
-      {status === "paid" && (
-        <div className="stack">
-          <p className="sub">支払いが済みました。発送の準備を始めたら、購入者に知らせましょう。</p>
-          <button type="button" className="btn" disabled={pending} onClick={() => run(() => prepareOrder(orderId), refresh)}>
-            発送の準備を始める
-          </button>
-        </div>
-      )}
       {(status === "paid" || status === "preparing") && (
         <>
-          <hr className="divider" />
-          <form className="stack" onSubmit={ship} noValidate>
-            <div className="grid-2">
-              <div className="field">
-                <label htmlFor="ship-carrier">
-                  配送会社<span className="req">必須</span>
-                </label>
-                <select id="ship-carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
-                  <option value="">選んでください</option>
-                  {CARRIERS.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+          {/* ①→② の順に進める（先方の声 ㉚ 2026-12-01）。①の前は②を押せない。DB は paid からの発送も受け付けるが、画面では順番を守らせる */}
+          <p className="sub">支払いが済みました。次の順に進めてください。</p>
+          <ol className="ship-steps">
+            <li className={`ship-step${status === "paid" ? " current" : " done"}`} data-testid="ship-step-1">
+              <div className="ship-step-head">
+                <span className="ship-step-num" aria-hidden="true">
+                  {status === "paid" ? "1" : "✓"}
+                </span>
+                <span className="ship-step-title">発送の準備を始める</span>
               </div>
-              <div className="field">
-                <label htmlFor="ship-tracking">
-                  追跡番号<span className="req">必須</span>
-                </label>
-                <input
-                  id="ship-tracking"
-                  type="text"
-                  inputMode="text"
-                  autoComplete="off"
-                  maxLength={40}
-                  value={tracking}
-                  onChange={(e) => setTracking(e.target.value)}
-                />
-                <p className="hint">英数字とハイフン（4〜30文字）。</p>
+              {status === "paid" ? (
+                <div className="stack">
+                  <p className="hint">
+                    押すと、購入者に「発送の準備に入りました」と届きます。まだ発送したことにはならないので、先に押して大丈夫です。
+                  </p>
+                  <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => prepareOrder(orderId), refresh)}>
+                    発送の準備を始める
+                  </button>
+                </div>
+              ) : (
+                <p className="hint">済み（購入者に、発送の準備に入ったことを知らせました）</p>
+              )}
+            </li>
+            <li className={`ship-step${status === "preparing" ? " current" : " waiting"}`} data-testid="ship-step-2">
+              <div className="ship-step-head">
+                <span className="ship-step-num" aria-hidden="true">
+                  2
+                </span>
+                <span className="ship-step-title">商品を発送したら「発送を連絡する」</span>
               </div>
-            </div>
-            <button type="submit" className="btn primary" disabled={pending}>
-              発送を連絡する
-            </button>
-          </form>
+              <p className="hint">
+                配送会社に商品を出したあと、配送会社と追跡番号を入れて押してください。購入者に「商品が発送されました」と届きます。
+              </p>
+              {status === "paid" ? <p className="ship-step-wait">先に ① の「発送の準備を始める」を押してください。</p> : null}
+              <form className="stack" onSubmit={ship} noValidate>
+                <fieldset className="ship-fieldset" disabled={status === "paid"}>
+                  <div className="grid-2">
+                    <div className="field">
+                      <label htmlFor="ship-carrier">
+                        配送会社<span className="req">必須</span>
+                      </label>
+                      <select id="ship-carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
+                        <option value="">選んでください</option>
+                        {CARRIERS.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ship-tracking">
+                        追跡番号<span className="req">必須</span>
+                      </label>
+                      <input
+                        id="ship-tracking"
+                        type="text"
+                        inputMode="text"
+                        autoComplete="off"
+                        maxLength={40}
+                        value={tracking}
+                        onChange={(e) => setTracking(e.target.value)}
+                      />
+                      <p className="hint">英数字とハイフン（4〜30文字）。</p>
+                    </div>
+                  </div>
+                  <button type="submit" className="btn primary" disabled={pending}>
+                    発送を連絡する
+                  </button>
+                </fieldset>
+              </form>
+            </li>
+          </ol>
           <hr className="divider" />
           {cancelOpen ? (
             <form className="stack" onSubmit={cancel} noValidate>

@@ -12,7 +12,7 @@ import { expect, test } from "./_fixtures";
 
 const fileInput = (page: Page) => page.locator('input[type="file"]');
 
-const LINK = /^http:\/\/localhost:3100\/auth\/start\?token_hash=[A-Za-z0-9_-]{16,}$/;
+const LINK = new RegExp(`^${BASE_URL.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/auth/start\\?token_hash=[A-Za-z0-9_-]{16,}$`);
 
 /** 作成のフォームを埋める */
 async function fillCreate(page: Page, v: { email: string; nickname: string; age?: string; note?: string }) {

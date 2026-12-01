@@ -7,8 +7,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import Heartbeat from "@/components/Heartbeat";
 import { navCounts, requireAdminPage } from "@/lib/admin";
+import { bellItems, bellTotal } from "@/lib/admin-bell";
 import { SITE_NAME } from "@/lib/site";
 import { createServiceClient } from "@/lib/supabase/service";
+import AdminBell from "./AdminBell";
 import { FlashToasts } from "./Flash";
 
 export type AdminPanel =
@@ -22,6 +24,7 @@ export type AdminPanel =
   | "kyc"
   | "reports"
   | "moderation"
+  | "ranking"
   | "settings"
   | "logs"
   | "search";
@@ -61,7 +64,7 @@ function NavLink({ item, active }: { item: NavItem; active: AdminPanel }) {
 export default async function AdminShell({ active, title, children }: { active: AdminPanel; title: string; children: ReactNode }) {
   const me = await requireAdminPage();
   const c = await navCounts(createServiceClient(), me.id);
-  const pending = c.kyc + c.reports + c.held + c.roles + c.refunds + c.payouts + c.newOrders;
+  const pending = bellTotal(c);
 
   const sections: { label: string; items: NavItem[] }[] = [
     {
@@ -72,6 +75,8 @@ export default async function AdminShell({ active, title, children }: { active: 
         { key: "proxy", href: "/admin/proxy", icon: "🤝", label: "代理登録" },
         { key: "characters", href: "/admin/characters", icon: "🎭", label: "キャラ" },
         { key: "items", href: "/admin/items", icon: "📦", label: "商品管理" },
+        // 先方の声 ㉝ 2026-12-01「週間ランキングを手動で変更できるように」
+        { key: "ranking", href: "/admin/ranking", icon: "👑", label: "ランキング", sub: "順位の固定" },
         {
           key: "orders",
           href: "/admin/orders",
@@ -151,9 +156,7 @@ export default async function AdminShell({ active, title, children }: { active: 
                 <input type="search" name="q" placeholder="ユーザー・商品・注文を検索" maxLength={50} aria-label="ユーザー・商品・注文を検索" />
               </Form>
             </div>
-            <Link href="/admin" className="topbar-icon" aria-label={pending > 0 ? `未処理が ${pending}件あります（ダッシュボードへ）` : "ダッシュボードへ"}>
-              🔔{pending > 0 && <div className="notif-dot" />}
-            </Link>
+            <AdminBell items={bellItems(c)} total={pending} />
             <Link href="/" className="topbar-icon" aria-label="サイトを開く">
               🌐
             </Link>

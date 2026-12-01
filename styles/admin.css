@@ -328,6 +328,65 @@
   box-shadow: 0 0 6px var(--accent);
 }
 
+/* ベル（未処理のお知らせ。先方の声 ㉞ 2026-12-01・部品は components/admin/AdminBell.tsx） */
+.pg-admin .adm-bell { position: relative; }
+.pg-admin button.topbar-icon { padding: 0; color: inherit; font: inherit; font-size: 15px; }
+.pg-admin .adm-bell-pop {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  width: 320px;
+  z-index: 60;
+  background: var(--surface-solid);
+  border: 1px solid var(--border2);
+  border-radius: var(--r-sm);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  padding: 8px;
+}
+.pg-admin .adm-bell-head { font-size: 12px; font-weight: 800; color: var(--text2); padding: 6px 8px 8px; }
+.pg-admin .adm-bell-list { list-style: none; margin: 0; padding: 0; }
+.pg-admin .adm-bell-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 700;
+}
+.pg-admin .adm-bell-item:hover,
+.pg-admin .adm-bell-item:focus-visible { background: var(--pk1); }
+.pg-admin .adm-bell-icon { flex: 0 0 auto; }
+.pg-admin .adm-bell-label { flex: 1; min-width: 0; }
+.pg-admin .adm-bell-count {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+.pg-admin .adm-bell-empty { margin: 0; padding: 10px 8px; color: var(--text2); font-size: 13px; }
+.pg-admin .adm-bell-foot {
+  display: block;
+  margin-top: 6px;
+  padding: 10px 8px 6px;
+  border-top: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 800;
+  text-decoration: none;
+}
+/* スマホの幅: ベルが右端にないので、帯の幅いっぱいに出す（帯は backdrop-filter なので fixed は帯が基準） */
+@media (max-width: 640px) {
+  .pg-admin .adm-bell-pop { position: fixed; top: 60px; left: 12px; right: 12px; width: auto; }
+}
+
 /* CONTENT */
 .pg-admin .content {
   padding: 28px 32px;

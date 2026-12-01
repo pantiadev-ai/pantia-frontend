@@ -3,7 +3,7 @@
    貼り付く欄が中身に重ならないこと・入力欄で iPhone が拡大しないこと（2026-11-03 に運営から指摘） */
 import type { Locator, Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { admin, freshUser, lit, loginAs, seedListing, sql, type Cast } from "./_db";
+import { admin, BASE_URL, freshUser, lit, loginAs, seedListing, sql, type Cast } from "./_db";
 import { expect, test } from "./_fixtures";
 import { clippedItems, coverGaps, overflowOf, setListingStatus, tok, untilHydrated } from "./_a";
 import { seedBank } from "./_b";
@@ -87,6 +87,19 @@ test.describe("横にはみ出さない（ログイン中）", () => {
     }
   });
 
+  test("管理画面のランキングの固定（㉝）はスマホでも横にはみ出さず、右上のベルの一覧（㉞）も画面の幅に収まる", async ({ page, context }) => {
+    await asAdmin(context);
+    await expectNoOverflow(page, "/admin/ranking");
+    await expectNoOverflow(page, "/admin/ranking?tab=listings&q=E2E");
+    await page.getByRole("button", { name: /^お知らせ/ }).click();
+    const pop = page.getByRole("region", { name: "未処理のお知らせ" });
+    await expect(pop).toBeVisible();
+    const box = (await pop.boundingBox())!;
+    const width = page.viewportSize()!.width;
+    expect(box.x, "ベルの一覧の左端").toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, "ベルの一覧の右端").toBeLessThanOrEqual(width);
+  });
+
   test("管理画面のキャラの一覧と、キャラの名前で出品する画面は、スマホでも横にはみ出さない", async ({ page, context }) => {
     const adm = await asAdmin(context);
     const chara = await freshUser("mob-chr", { role: "seller" });
@@ -161,7 +174,7 @@ test.describe("スマホのメニュー", () => {
     expect(box.height, "高さ").toBeGreaterThanOrEqual(44);
     expect(box.width, "幅").toBeGreaterThanOrEqual(width * 0.8);
     await button.click();
-    await expect(page).toHaveURL("http://localhost:3100/");
+    await expect(page).toHaveURL(`${BASE_URL}/`);
     await expect(page.locator("nav.pt-nav").getByRole("link", { name: "ログイン" })).toBeVisible();
   });
 
@@ -548,7 +561,7 @@ test.describe("貼り付く欄と入力欄", () => {
     await asAdmin(context);
     for (const size of [page.viewportSize()!, { width: 814, height: 380 }]) {
       await page.setViewportSize(size);
-      for (const path of ["/admin/users", `/admin/users/${seller.id}`, "/admin/items", "/admin/proxy", "/admin/settings"]) {
+      for (const path of ["/admin/users", `/admin/users/${seller.id}`, "/admin/items", "/admin/proxy", "/admin/settings", "/admin/ranking"]) {
         await page.goto(path);
         const r = await smallInputs(page);
         expect(r.count, `${size.width}px ${path} の入力欄の数`).toBeGreaterThan(0);

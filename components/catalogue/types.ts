@@ -24,6 +24,8 @@ export type ListingCard = {
   sellerOnline: boolean;
   /** 売り切れ（ランキングだけ sold も返る） */
   soldOut: boolean;
+  /** 取引中: 入金待ちの注文が押さえている1点物（詳細の「⏳ 取引中」と同じ判定。search_listings の reserved・0025） */
+  reserved: boolean;
 };
 
 /** 商品ページで選ぶオプション（addToCart・quote_listing に渡す形と同じ名前） */
