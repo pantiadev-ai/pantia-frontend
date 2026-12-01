@@ -81,10 +81,11 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  background: rgba(24, 20, 30, 0.55);
+  /* 白い写真の上でも白い字との比が 4.5:1 を超える濃さ（0.65 で約 5.5:1。0.55 だと約 4.0:1 で足りない） */
+  background: rgba(24, 20, 30, 0.65);
   color: #fff;
   text-align: center;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 .cat-soldmask-en {
   font-size: 15px;
@@ -95,12 +96,13 @@
   border: 2px solid #fff;
   border-radius: 6px;
 }
-.cat-soldmask-ja { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; }
+.cat-soldmask-ja { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; }
 .cat-soldmask-lg { gap: 10px; }
 .cat-soldmask-lg .cat-soldmask-en { font-size: 30px; padding: 10px 14px 8px 18px; border-width: 3px; border-radius: 10px; }
 .cat-soldmask-lg .cat-soldmask-ja { font-size: 16px; }
 .cat-soldmask-sm { gap: 0; }
-.cat-soldmask-sm .cat-soldmask-en { font-size: 9px; letter-spacing: 0.04em; padding: 3px 3px 2px; border-width: 1px; border-radius: 4px; }
+/* 56px の小さい写真では「SOLD／OUT」の2行の判子にする（1行に詰めると字が小さくなりすぎる） */
+.cat-soldmask-sm .cat-soldmask-en { font-size: 10px; line-height: 1.15; letter-spacing: 0.06em; padding: 3px 4px 2px 5px; border-width: 1px; border-radius: 4px; max-width: 40px; }
 .cat-soldmask-sm .cat-soldmask-ja { display: none; }
 /* 取引中: 入金待ちの注文が押さえている商品（詳細の「⏳ 取引中」と同じ判定・0025）。NEW の札と同じ場所に出し、NEW は隠す */
 .cat-reserved {
