@@ -25,7 +25,7 @@ export default async function SellerDashboard({ viewer, period }: { viewer: View
     getMyProfile(),
     supabase
       .from("orders")
-      .select("id, title, image_path, subtotal, status, created_at, buyer_id")
+      .select("id, title, image_path, total, status, created_at, buyer_id")
       .eq("seller_id", viewer.id)
       .in("status", ["paid", "preparing"])
       .order("created_at", { ascending: false })
@@ -183,7 +183,7 @@ export default async function SellerDashboard({ viewer, period }: { viewer: View
                 id={o.id}
                 title={o.title}
                 imagePath={o.image_path}
-                price={o.subtotal}
+                price={o.total}
                 status={o.status}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}

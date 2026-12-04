@@ -44,6 +44,21 @@ function transferGroups(
   return out;
 }
 
+/** 金額の欄: 購入者が払った額（total）。オプションがあれば、うちオプションの額も出す（先方の声 ㊳ 2026-12-04。内訳は詳細で見る） */
+function OrderAmount({ total, basePrice }: { total: number; basePrice: number }) {
+  const options = total - basePrice;
+  return (
+    <>
+      {yen(total)}
+      {options > 0 && (
+        <div className="adm-muted" style={{ fontSize: 12, fontWeight: 400, whiteSpace: "nowrap" }}>
+          うちオプション {yen(options)}
+        </div>
+      )}
+    </>
+  );
+}
+
 const TRANSFER_STATE = {
   waiting: { cls: "badge-pending", label: "入金待ち" },
   expired: { cls: "badge-reject", label: "期限切れ" },
@@ -62,7 +77,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
   const [from, to] = rangeOf(page);
 
   const service = createServiceClient();
-  const cols = "id, order_no, title, total, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
+  const cols = "id, order_no, title, total, base_price, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
   let query = service.from("orders").select(cols, { count: "exact" });
   if (status) query = query.eq("status", status);
   if (method) query = query.eq("payment_method", method);
@@ -210,7 +225,9 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     </td>
                     <td>{who(o.buyer_id)}</td>
                     <td>{excerpt(o.title, 24)}</td>
-                    <td className="adm-price">{yen(o.total)}</td>
+                    <td className="adm-price">
+                      <OrderAmount total={o.total} basePrice={o.base_price} />
+                    </td>
                     <td>{labelOf(PAYMENT_METHODS, o.payment_method) || o.payment_method}</td>
                     <td className="adm-muted">{dateTimeJst(o.cancelled_at)}</td>
                     <td>
@@ -312,7 +329,9 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     <td>{who(o.buyer_id)}</td>
                     <td>{who(o.seller_id)}</td>
                     <td>{excerpt(o.title, 24)}</td>
-                    <td className="adm-price">{yen(o.total)}</td>
+                    <td className="adm-price">
+                      <OrderAmount total={o.total} basePrice={o.base_price} />
+                    </td>
                     <td className="adm-muted">{dateTimeJst(o.created_at)}</td>
                     <td>
                       <Badge b={orderBadge(o.status)} />

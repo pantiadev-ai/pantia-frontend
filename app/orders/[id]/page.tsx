@@ -1,5 +1,8 @@
 /* /orders/<id> 注文の詳細（見本なし。pg-app の型）。見られるのは購入者と出品者だけ（RLS）。
-   お届け先: 購入者は自分の分。出品者は匿名配送でなければ発送まで（RLS）、匿名配送なら運営の転送先（service_role で読む）。 */
+   お届け先: 購入者は自分の分。出品者は匿名配送でなければ発送まで（RLS）、匿名配送なら運営の転送先（service_role で読む）。
+   入金前（pending）の注文も出品者に見せる（先方の声 ㊳ 2026-12-04。振込の「入金待ち」のお知らせのリンク先）。
+   出すのは商品・選ばれたオプション・金額の内訳・売上になる額と「発送しないで」の帯だけ。
+   購入者の名前・お届け先・メッセージ・発送の操作は、入金のあとだけ。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Fragment } from "react";
@@ -40,8 +43,8 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   const isSeller = order.seller_id === viewer.id;
   // 管理者も RLS では見えないので、ここに来るのは当事者だけ。念のため当事者以外は 404
   if (!isBuyer && !isSeller) notFound();
-  // 出品者には、まだ払われていない注文を見せない（一覧にも出していない）
-  if (isSeller && order.status === "pending") notFound();
+  // 出品者が入金前の注文を開いたとき（振込の「入金待ち」のお知らせから来る）。金額とオプションだけを見せる
+  const sellerPending = isSeller && order.status === "pending";
 
   let resume: string | null = null;
   if (isBuyer && order.status === "pending") {
@@ -52,10 +55,13 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
 
   const supabase = await createClient();
   const otherId = isBuyer ? order.seller_id : order.buyer_id;
+  // 入金前の出品者には、購入者の名前もお届け先も読まない（お届け先は RLS でも paid〜shipped だけ）
   const [settings, names, addressRes, reviewRes] = await Promise.all([
     getSettings(),
-    publicNames(otherId ? [otherId] : []),
-    supabase.from("order_addresses").select("name, postal, prefecture, address1, address2, phone").eq("order_id", id).maybeSingle(),
+    publicNames(otherId && !sellerPending ? [otherId] : []),
+    sellerPending
+      ? Promise.resolve({ data: null, error: null })
+      : supabase.from("order_addresses").select("name, postal, prefecture, address1, address2, phone").eq("order_id", id).maybeSingle(),
     supabase.from("reviews").select("rating, body, created_at").eq("order_id", id).maybeSingle(),
   ]);
   if (addressRes.error) console.error("[orders] address", addressRes.error.message);
@@ -98,6 +104,15 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
           <div className="notice warn">
             <p>お支払いをお待ちしています。{order.expires_at && `期限は ${dateTimeJst(order.expires_at)} です（過ぎると自動で取り消されます）。`}</p>
             <PendingGroupActions groupId={order.group_id} resumeUrl={resume} />
+          </div>
+        )}
+        {sellerPending && (
+          <div className="notice warn" role="status">
+            <p>入金待ちです。入金の確認が済むまで発送しないでください。</p>
+            <p className="sub">
+              確認できたらお知らせします。
+              {order.expires_at && `期限（${dateTimeJst(order.expires_at)}）までに入金がないと、注文は自動で取り消されます。`}
+            </p>
           </div>
         )}
         {order.status === "cancelled" && (
@@ -165,6 +180,13 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 ))}
                 <dt>合計（送料・税込）</dt>
                 <dd className="strong">{yen(order.total)}</dd>
+                {/* 匿名配送の料金は運営が受け取り、転送に使う（手数料と売上の計算に入らない）。合計から引いて売上になる額に合うように出す */}
+                {isSeller && order.anonymous_fee > 0 && (
+                  <>
+                    <dt>匿名配送の料金（運営が受け取ります）</dt>
+                    <dd>−{yen(order.anonymous_fee)}</dd>
+                  </>
+                )}
                 {isSeller && (
                   <>
                     <dt>販売手数料</dt>
@@ -243,51 +265,60 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
           </div>
 
           <aside className="stack">
-            <section className="card">
-              <h2 className="section-title">{isBuyer ? "出品者" : "購入者"}</h2>
-              <div className="row between">
-                {isBuyer && otherId ? <Link href={`/sellers/${otherId}`}>{otherName}</Link> : <span>{otherName}</span>}
-                {otherId && order.status !== "pending" && (
-                  <ContactButton otherUserId={otherId} label="メッセージ" />
-                )}
-              </div>
-            </section>
-
-            <section className="card">
-              <h2 className="section-title">お届け先</h2>
-              {forwarding ? (
-                <>
-                  <p className="notice">匿名配送の注文です。下の運営の転送先へ発送してください。購入者の住所はお知らせしません。</p>
-                  <p style={{ whiteSpace: "pre-wrap" }}>{forwarding}</p>
-                </>
-              ) : isSeller && order.anonymous && (order.status === "paid" || order.status === "preparing") ? (
-                <p className="notice warn">匿名配送の転送先を準備中です。運営からのお知らせをお待ちください。</p>
-              ) : address ? (
-                <>
-                  {isBuyer && order.anonymous && <p className="hint">匿名配送です。出品者にこの住所は伝わりません。</p>}
-                  <p>
-                    〒{address.postal}
-                    <br />
-                    {address.prefecture}
-                    {address.address1}
-                    {address.address2 && (
-                      <>
-                        <br />
-                        {address.address2}
-                      </>
+            {sellerPending ? (
+              <section className="card">
+                <h2 className="section-title">購入者・お届け先</h2>
+                <p className="muted">入金の確認が済むと、購入者とお届け先・発送の手続きが出ます。</p>
+              </section>
+            ) : (
+              <>
+                <section className="card">
+                  <h2 className="section-title">{isBuyer ? "出品者" : "購入者"}</h2>
+                  <div className="row between">
+                    {isBuyer && otherId ? <Link href={`/sellers/${otherId}`}>{otherName}</Link> : <span>{otherName}</span>}
+                    {otherId && order.status !== "pending" && (
+                      <ContactButton otherUserId={otherId} label="メッセージ" />
                     )}
-                    <br />
-                    {address.name} 様
-                    <br />
-                    {address.phone}
-                  </p>
-                </>
-              ) : (
-                <p className="muted">
-                  {isSeller ? "取引が終わったため、お届け先は表示されません。" : "お届け先の記録は、取引の終了から90日で消えます。"}
-                </p>
-              )}
-            </section>
+                  </div>
+                </section>
+
+                <section className="card">
+                  <h2 className="section-title">お届け先</h2>
+                  {forwarding ? (
+                    <>
+                      <p className="notice">匿名配送の注文です。下の運営の転送先へ発送してください。購入者の住所はお知らせしません。</p>
+                      <p style={{ whiteSpace: "pre-wrap" }}>{forwarding}</p>
+                    </>
+                  ) : isSeller && order.anonymous && (order.status === "paid" || order.status === "preparing") ? (
+                    <p className="notice warn">匿名配送の転送先を準備中です。運営からのお知らせをお待ちください。</p>
+                  ) : address ? (
+                    <>
+                      {isBuyer && order.anonymous && <p className="hint">匿名配送です。出品者にこの住所は伝わりません。</p>}
+                      <p>
+                        〒{address.postal}
+                        <br />
+                        {address.prefecture}
+                        {address.address1}
+                        {address.address2 && (
+                          <>
+                            <br />
+                            {address.address2}
+                          </>
+                        )}
+                        <br />
+                        {address.name} 様
+                        <br />
+                        {address.phone}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="muted">
+                      {isSeller ? "取引が終わったため、お届け先は表示されません。" : "お届け先の記録は、取引の終了から90日で消えます。"}
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
 
             <p className="hint">
               困ったときは、まず相手にメッセージで相談してください。解決しないときは<Link href="/contact">お問い合わせ</Link>へ。
