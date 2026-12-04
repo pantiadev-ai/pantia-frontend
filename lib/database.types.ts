@@ -959,6 +959,45 @@ export type Database = {
           },
         ]
       }
+      order_test_reverts: {
+        Row: {
+          ledger_amount: number
+          order_id: string
+          prev_status: string
+          reverted_at: string
+          reverted_by: string
+        }
+        Insert: {
+          ledger_amount?: number
+          order_id: string
+          prev_status: string
+          reverted_at?: string
+          reverted_by: string
+        }
+        Update: {
+          ledger_amount?: number
+          order_id?: string
+          prev_status?: string
+          reverted_at?: string
+          reverted_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_test_reverts_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_test_reverts_reverted_by_fkey"
+            columns: ["reverted_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       orders: {
         Row: {
           anonymous: boolean
@@ -2134,6 +2173,10 @@ export type Database = {
           p_status: string
         }
         Returns: undefined
+      }
+      admin_revert_test_order: {
+        Args: { p_admin: string; p_order: string }
+        Returns: Json
       }
       admin_role_change_decide: {
         Args: {

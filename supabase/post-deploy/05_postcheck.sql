@@ -314,4 +314,19 @@ select 34, '週間ランキングが固定を使い、固定する・外す関�
          or has_function_privilege('authenticated', 'public.admin_unpin_ranking(uuid,text,integer)', 'EXECUTE') then 'NG'
        when not has_function_privilege('service_role', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 35, 'テスト取引を戻す関数は管理（service_role）だけが呼べ、管理者を確かめ、search_path を固定。戻した印（order_test_reverts）は関数からしか書けない（0029）',
+  case when to_regprocedure('public.admin_revert_test_order(uuid,uuid)') is null or to_regclass('public.order_test_reverts') is null then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_revert_test_order(uuid,uuid)')) not like '%assert_admin%' then 'NG'
+       when (select not prosecdef or coalesce(array_to_string(proconfig, ','), '') not like '%search_path=%'
+             from pg_proc where oid = to_regprocedure('public.admin_revert_test_order(uuid,uuid)')) then 'NG'
+       when has_function_privilege('anon', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE') then 'NG'
+       when not has_function_privilege('service_role', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE') then 'NG'
+       when has_table_privilege('service_role', 'public.order_test_reverts', 'INSERT')
+         or has_table_privilege('service_role', 'public.order_test_reverts', 'UPDATE')
+         or has_table_privilege('service_role', 'public.order_test_reverts', 'DELETE')
+         or has_table_privilege('anon', 'public.order_test_reverts', 'SELECT')
+         or has_table_privilege('authenticated', 'public.order_test_reverts', 'SELECT') then 'NG'
+       else 'OK' end, ''
 order by no;
