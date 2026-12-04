@@ -159,14 +159,19 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
               <b>{yen(x.price)}</b>
             </div>
           ))}
+          {/* 先方の声 ㊳（2026-12-04）: 前は「小計」（匿名配送の料金を含まない額）を説明なしに出していて、
+              匿名配送だけの注文では商品の値段と同じに見え、購入者の払った額と合わなかった。
+              上の行を足すと購入者の合計。匿名配送の料金は運営が受け取るので、手数料と売上の計算には入れない */}
           <div className="adm-statline">
-            <span>小計</span>
-            <b>{yen(o.subtotal)}</b>
-          </div>
-          <div className="adm-statline">
-            <span>お支払い（購入者）</span>
+            <span>お支払い（購入者の合計）</span>
             <b className="adm-price">{yen(o.total)}</b>
           </div>
+          {o.subtotal !== o.total && (
+            <div className="adm-statline">
+              <span>手数料・売上の計算の元（匿名配送を除く）</span>
+              <b>{yen(o.subtotal)}</b>
+            </div>
+          )}
           <div className="adm-statline">
             <span>手数料（{Math.round(o.fee_rate * 1000) / 10}%）</span>
             <b>{yen(o.fee)}</b>
@@ -174,6 +179,10 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
           <div className="adm-statline">
             <span>出品者の受け取り</span>
             <b className="adm-ok-text">{yen(o.seller_net)}</b>
+          </div>
+          <div className="adm-statline">
+            <span>運営の受け取り（手数料＋匿名配送）</span>
+            <b>{yen(o.fee + o.anonymous_fee)}</b>
           </div>
           <div style={{ marginTop: 14 }}>
             <Dl

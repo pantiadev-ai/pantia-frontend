@@ -314,4 +314,16 @@ select 34, '週間ランキングが固定を使い、固定する・外す関�
          or has_function_privilege('authenticated', 'public.admin_unpin_ranking(uuid,text,integer)', 'EXECUTE') then 'NG'
        when not has_function_privilege('service_role', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 35, '振込の注文の売手への「入金待ち」のお知らせのリンクが注文ページ（0028）。create_checkout は service_role だけ。商品ページのままの前のお知らせの件数',
+  case when (select prosrc from pg_proc where proname = 'create_checkout' and pronamespace = 'public'::regnamespace) not like '%新しい注文が入りました（入金待ち）%' then 'NG'
+       when (select prosrc from pg_proc where proname = 'create_checkout' and pronamespace = 'public'::regnamespace) not like '%''/orders/'' || v_order::text%' then 'NG'
+       when (select prosrc from pg_proc where proname = 'create_checkout' and pronamespace = 'public'::regnamespace) like '%''/items/'' || v_l.id::text%' then 'NG'
+       when has_function_privilege('anon', 'public.create_checkout(uuid,jsonb,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.create_checkout(uuid,jsonb,text,jsonb)', 'EXECUTE') then 'NG'
+       when not has_function_privilege('service_role', 'public.create_checkout(uuid,jsonb,text,jsonb)', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 0028 の update で書き換えられなかった物（注文番号・売手・商品が合う注文が無い）。0 でなくても止めない（行の中身は読まない）
+  '商品ページのままの入金待ちのお知らせ: ' || (select count(*) from public.notifications
+    where kind = 'order' and title = '新しい注文が入りました（入金待ち）' and link like '/items/%')::text || ' 件'
 order by no;

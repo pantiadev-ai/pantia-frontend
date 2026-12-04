@@ -37,7 +37,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
   // 支払い待ち（pending）は、まだ注文として確定していないので出さない
   let ordersQuery = supabase
     .from("orders")
-    .select("id, title, image_path, subtotal, status, created_at, buyer_id")
+    .select("id, title, image_path, total, status, created_at, buyer_id")
     .eq("seller_id", viewer.id);
   if (tab === "open") ordersQuery = ordersQuery.in("status", ["paid", "preparing"]);
   else if (tab === "all") ordersQuery = ordersQuery.neq("status", "pending");
@@ -137,7 +137,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
                 id={o.id}
                 title={o.title}
                 imagePath={o.image_path}
-                price={o.subtotal}
+                price={o.total}
                 status={o.status}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}

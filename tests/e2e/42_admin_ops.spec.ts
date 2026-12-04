@@ -431,6 +431,51 @@ test.describe("注文", () => {
       await expect(body, `「${secret}」を出さない`).not.toContainText(secret);
     }
   });
+
+  // 先方の声 ㊳（2026-12-04）「管理画面もオプション無し価格になっており、購入価格と表記が一致しなかった」。
+  // 詳細の「小計」は匿名配送の料金を含まない額（手数料と売上の計算の元）で、匿名配送だけの注文では商品の値段と同じに見えた
+  test("オプションつきの注文は、一覧に購入者の払った額とオプションの額が出て、詳細の内訳は購入者の合計と売上の計算の元が分かれる", async ({ page, context }) => {
+    const r = rid();
+    const title = `D選択${r}`;
+    const seller = await freshUser("d-opts", { role: "seller" });
+    const buyer = await freshUser("d-optb", { role: "buyer", kyc: "approved" });
+    const listingId = await seedListing(seller, {
+      title,
+      price: 2800,
+      set: `anonymous_ok = true, paid_options = '[{"id":"e2ephoto","name":"着用写真集","price":2000}]'::jsonb`,
+    });
+    const { data, error } = await admin().rpc("create_checkout", {
+      p_buyer: buyer.id,
+      p_items: [{ listing_id: listingId, options: { anonymous: true, extras: ["e2ephoto"] } }],
+      p_method: "mock",
+      p_address: { name: "E2E宛名", postal: "100-0001", prefecture: "東京都", address1: "千代田区E2E町1", address2: "", phone: "09011112222" },
+    });
+    expect(error).toBeNull();
+    const orderId = (data as { order_ids: string[] }).order_ids[0];
+    const [o] = await sql<{ total: number; subtotal: number; fee: number; seller_net: number; anonymous_fee: number }>(
+      `select total, subtotal, fee, seller_net, anonymous_fee from public.orders where id = ${lit(orderId)}`,
+    );
+    const y = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    expect(o.total).toBe(2800 + 2000 + o.anonymous_fee);
+    await asAdmin(context);
+
+    await page.goto(`/admin/orders?q=${encodeURIComponent(title)}`);
+    const row = rowOf(page, title);
+    await expect(row).toContainText(y(o.total));
+    await expect(row).toContainText(`うちオプション ${y(o.total - 2800)}`);
+
+    await page.goto(`/admin/orders/${orderId}`);
+    const line = (label: string) => page.locator(".adm-statline").filter({ has: page.getByText(label, { exact: true }) }).locator("b");
+    await expect(line("商品の価格")).toHaveText(y(2800));
+    await expect(line("着用写真集")).toHaveText(y(2000));
+    await expect(line("匿名配送")).toHaveText(y(o.anonymous_fee));
+    await expect(line("お支払い（購入者の合計）")).toHaveText(y(o.total));
+    await expect(line("手数料・売上の計算の元（匿名配送を除く）")).toHaveText(y(o.subtotal));
+    await expect(line("出品者の受け取り")).toHaveText(y(o.seller_net));
+    await expect(line("運営の受け取り（手数料＋匿名配送）")).toHaveText(y(o.fee + o.anonymous_fee));
+    // 説明のない「小計」は出さない
+    await expect(page.locator(".adm-statline").getByText("小計", { exact: true })).toHaveCount(0);
+  });
 });
 
 test.describe("振込申請", () => {

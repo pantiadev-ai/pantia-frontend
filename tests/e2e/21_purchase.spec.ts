@@ -439,12 +439,90 @@ test.describe("注文の見え方と権限", () => {
     expect((await orderRow(orderId)).status).toBe("paid");
   });
 
-  test("支払い待ちの注文は、出品者が開いても404になる", async ({ page, context }) => {
+  // 先方の声 ㊳（2026-12-04）「売り手のお知らせに届いたページを見ますとオプションが追加されてませんでした」。
+  // お知らせのリンクが商品ページで、商品の値段しか出なかった。入金前でも売手は注文ページを開け、オプション・内訳・売上になる額が出る。
+  // 発送の操作・お届け先・購入者の名前・メッセージは、入金のあとだけ
+  test("振込の入金待ちの注文を出品者がお知らせから開くと、オプションと合計・売上になる額が出て、発送の操作とお届け先は出ない", async ({ page, context }) => {
+    const nickname = `kp${rand()}`;
+    const { seller, buyer } = await freshPair({ buyerNickname: nickname });
+    const title = `E2E入金待ち ${rand()}`;
+    const id = await seedListing(seller, {
+      title,
+      price: 2800,
+      set: `anonymous_ok = true, paid_options = '[{"id":"e2ephoto","name":"着用写真集","price":2000}]'::jsonb`,
+    });
+    await transferOn();
+    try {
+      const items = JSON.stringify([{ listing_id: id, options: { anonymous: true, extras: ["e2ephoto"] } }]);
+      const [c] = await sql<{ id: string }>(
+        `select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'transfer', ${lit(JSON.stringify(ADDRESS))}::jsonb) -> 'order_ids' ->> 0 as id`,
+      );
+      const [o] = await sql<{ total: number; fee: number; seller_net: number; anonymous_fee: number }>(
+        `select total, fee, seller_net, anonymous_fee from public.orders where id = ${lit(c.id)}`,
+      );
+      expect(o.anonymous_fee).toBeGreaterThan(0);
+      expect(o.total).toBe(2800 + 2000 + o.anonymous_fee);
+
+      await loginAs(context, seller);
+      await page.goto("/notifications");
+      await page.getByRole("link").filter({ hasText: "新しい注文が入りました（入金待ち）" }).filter({ hasText: title }).click();
+      await expect(page).toHaveURL(new RegExp(`/orders/${c.id}$`));
+      await expect(page.getByRole("heading", { level: 1, name: "注文の詳細" })).toBeVisible();
+      await expect(page.getByText("入金待ちです。入金の確認が済むまで発送しないでください。")).toBeVisible();
+
+      const kv = (label: string) =>
+        page
+          .locator("dt")
+          .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) })
+          .locator("xpath=following-sibling::dd[1]");
+      await expect(kv("商品")).toHaveText("¥2,800");
+      await expect(kv("着用写真集")).toHaveText("¥2,000");
+      await expect(kv("匿名配送")).toHaveText(`¥${o.anonymous_fee.toLocaleString("ja-JP")}`);
+      await expect(kv("合計（送料・税込）")).toHaveText(`¥${o.total.toLocaleString("ja-JP")}`);
+      // 合計から引いて売上になる額に合うように、運営が受け取る匿名配送の料金も出す
+      await expect(kv("匿名配送の料金（運営が受け取ります）")).toHaveText(`−¥${o.anonymous_fee.toLocaleString("ja-JP")}`);
+      await expect(kv("販売手数料")).toHaveText(`−¥${o.fee.toLocaleString("ja-JP")}`);
+      await expect(kv("売上になる額")).toHaveText(`¥${o.seller_net.toLocaleString("ja-JP")}`);
+      expect(o.total - o.anonymous_fee - o.fee).toBe(o.seller_net);
+
+      // 入金の前は出さない物
+      await expect(page.getByRole("heading", { name: "出品者の手続き" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "発送の準備を始める" })).toHaveCount(0);
+      await expect(page.getByText(`〒${ADDRESS.postal}`)).toHaveCount(0);
+      await expect(page.getByText(`${ADDRESS.name} 様`)).toHaveCount(0);
+      await expect(page.getByText(ADDRESS.phone)).toHaveCount(0);
+      await expect(page.getByText("K***さん")).toHaveCount(0);
+      await expect(page.getByText(nickname)).toHaveCount(0);
+      const aside = page.locator("main aside");
+      await expect(aside.getByRole("button", { name: "メッセージ" })).toHaveCount(0);
+      await expect(aside.getByRole("link", { name: "メッセージ" })).toHaveCount(0);
+      await expect(aside.getByText("入金の確認が済むと、購入者とお届け先・発送の手続きが出ます。")).toBeVisible();
+
+      // 入金が確かめられたら、今までどおり発送の手続きが出る
+      const [g] = await sql<{ group_id: string }>(`select group_id from public.orders where id = ${lit(c.id)}`);
+      await sql(`select public.mark_group_paid(${lit(g.group_id)}, 'e2e', ${o.total})`);
+      await page.reload();
+      await expect(page.getByText("入金待ちです。入金の確認が済むまで発送しないでください。")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "発送の準備を始める" })).toBeVisible();
+    } finally {
+      await transferOff();
+    }
+  });
+
+  test("出品者のマイページの注文の金額は、購入者が払った額（オプション込みの合計）", async ({ page, context }) => {
     const { seller, buyer } = await freshPair();
-    const id = await seedListing(seller);
-    const { orderIds } = await seedPendingOrder(buyer, [id]);
+    const id = await seedListing(seller, { price: 2800, set: "anonymous_ok = true" });
+    const items = JSON.stringify([{ listing_id: id, options: { anonymous: true } }]);
+    const [c] = await sql<{ group_id: string; id: string; total: number }>(`
+      with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(JSON.stringify(ADDRESS))}::jsonb) as r)
+      select r ->> 'group_id' as group_id, r -> 'order_ids' ->> 0 as id, (r ->> 'total')::int as total from c`);
+    await sql(`select public.mark_group_paid(${lit(c.group_id)}, 'e2e', ${c.total})`);
+    expect(c.total).toBeGreaterThan(2800);
     await loginAs(context, seller);
-    expect((await page.goto(`/orders/${orderIds[0]}`))?.status()).toBe(404);
+    for (const path of ["/mypage", "/mypage/sales"]) {
+      await page.goto(path);
+      await expect(page.locator(`a.order-item[href="/orders/${c.id}"] .order-price`), path).toHaveText(`¥${c.total.toLocaleString("ja-JP")}`);
+    }
   });
 
   test("出品者には購入者の名前が伏せ字で、お届け先は取引中だけ見え、完了後は消える", async ({ page, context }) => {

@@ -69,10 +69,10 @@ begin
   perform pg_temp.eq('R05 在庫が複数の物は入金待ちがあっても false', null, 'anon', pg_temp.resv(s2, lm), 'false');
 
   -- 売手へのお知らせ（注文の時点） --------------------------------------------------
-  -- リンクは商品ページ（「取引中」が出る）。売手は入金前の注文ページを開けない（/orders/[id] が 404）ため
-  perform pg_temp.chk('T01 振込の注文で売手に「新しい注文が入りました（入金待ち）」が1件。リンクは商品ページ',
+  -- リンクはその注文のページ（0028。0026 では商品ページで、選ばれたオプションも合計も見えなかった。くわしくは 20 番）
+  perform pg_temp.chk('T01 振込の注文で売手に「新しい注文が入りました（入金待ち）」が1件。リンクは注文のページ',
     (select count(*) from public.notifications n where n.user_id = s1 and n.kind = 'order'
-       and n.title = '新しい注文が入りました（入金待ち）' and n.link = '/items/' || l1::text) = 1,
+       and n.title = '新しい注文が入りました（入金待ち）' and n.link = '/orders/' || o1::text) = 1,
     (select string_agg(title, ' / ') from public.notifications where user_id = s1));
   perform pg_temp.chk('T01b 本文は注文番号と「発送しないで」の案内',
     (select n.body from public.notifications n where n.user_id = s1 and n.title = '新しい注文が入りました（入金待ち）')
@@ -81,7 +81,7 @@ begin
   perform pg_temp.chk('T01c カードの注文（pending）では売手に入金待ちのお知らせを出さない',
     pg_temp.co(b2, pg_temp.items(l4), 'card') not like 'ERR %'
       and not exists (select 1 from public.notifications n where n.user_id = s2 and n.title = '新しい注文が入りました（入金待ち）'
-                        and n.link = '/items/' || l4::text), '');
+                        and n.link = '/orders/' || (select o.id from public.orders o where o.listing_id = l4)::text), '');
 
   -- 振込先の改行 ----------------------------------------------------------------------
   select n.body into body from public.notifications n where n.user_id = b1 and n.title like 'お振込のご案内（%';
