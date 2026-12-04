@@ -147,6 +147,11 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       return v("🤝", "green", "取引", `${orderLabel}が取引完了になりました${d.auto === true ? "（自動）" : ""}`);
     case "order.cancel":
       return v("❌", "red", "注文", `${by}${orderLabel}をキャンセルしました${d.refund === true ? "（返金あり）" : ""}${why}`);
+    case "order.test_revert": {
+      // detail は {prev_status, listing_to, ledger, ...}（0029）
+      const ledger = int(d.ledger) ?? 0;
+      return v("🧪", "yellow", "注文", `${by}${orderLabel}をテスト取引として戻しました${ledger < 0 ? `（売上の残高から ${yen(-ledger)} を引いた）` : ""}`);
+    }
     case "order.seller_cancel":
       return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（出品者）${why}`);
     case "order.buyer_cancel_pending":

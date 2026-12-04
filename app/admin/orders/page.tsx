@@ -4,9 +4,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionButton from "@/components/admin/ActionButton";
 import AdminShell from "@/components/admin/AdminShell";
+import TestRevertButton from "@/components/admin/TestRevertButton";
 import { orderBadge } from "@/components/admin/badges";
 import { Badge, Empty, FilterBar, Pager, TableTitle } from "@/components/admin/parts";
 import { nicknamesOf, pageOf, param, pick, rangeOf, requireAdminPage } from "@/lib/admin";
+import { testRevertedIds } from "@/lib/admin-test-revert";
 import { dateTimeJst, excerpt, num, orderNo, yen } from "@/lib/format";
 import { labelOf, ORDER_STATUS, PAYMENT_METHODS } from "@/lib/labels";
 import { escapeLike, isUuid } from "@/lib/search";
@@ -124,6 +126,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
     [...rows, ...waiting].flatMap((o) => [o.seller_id, o.buyer_id]).concat(user, transfers.map((t) => t.buyer_id)),
   );
   const who = (id: string | null) => (id ? (names.get(id) ?? "退会したユーザー") : "—");
+  const reverted = await testRevertedIds(service, rows.map((o) => o.id));
   const filter = { q, status, method, user };
 
   return (
@@ -303,6 +306,9 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
             },
           ]}
         />
+        <p className="adm-hint" style={{ margin: "0 16px 12px" }}>
+          🧪 運営がテストで買った注文は「テスト取引として戻す」で、注文の取り消し・売上と販売数の戻し・商品の再公開をまとめて行えます（お知らせ・メールは送りません）。本番の取引には使わないでください。
+        </p>
         {orders.error ? (
           <Empty>一覧を読めませんでした。時間をおいて読み込み直してください。</Empty>
         ) : rows.length === 0 ? (
@@ -337,9 +343,12 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                       <Badge b={orderBadge(o.status)} />
                     </td>
                     <td>
-                      <Link href={`/admin/orders/${o.id}`} className="action-btn">
-                        詳細
-                      </Link>
+                      <div className="adm-actions">
+                        <Link href={`/admin/orders/${o.id}`} className="action-btn">
+                          詳細
+                        </Link>
+                        <TestRevertButton orderId={o.id} no={o.order_no} title={o.title} reverted={reverted.has(o.id)} />
+                      </div>
                     </td>
                   </tr>
                 ))}
