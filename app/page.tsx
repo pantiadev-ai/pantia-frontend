@@ -377,7 +377,10 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       <Avatar path={r.avatarPath} name={r.publicName} className="cat-avatar-30" />
                       <div className="rank-info">
                         <div className="rank-title">{displayName(r.publicName)}</div>
-                        <div className="rank-sub">{metaLine(r.occupation, r.age) || NBSP}</div>
+                        <div className="rank-sub">
+                          {r.pinned ? <span className="cat-pin">運営のおすすめ</span> : null}
+                          {metaLine(r.occupation, r.age) || NBSP}
+                        </div>
                       </div>
                       <div className="rank-val">今週 {num(r.weekOrders)}件</div>
                     </Link>
@@ -398,6 +401,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       <div className="rank-info">
                         <div className="rank-title">{r.title}</div>
                         <div className="rank-sub">
+                          {r.pinned ? <span className="cat-pin">運営のおすすめ</span> : null}
                           {displayName(r.sellerName)} ・ {yen(r.price)}
                         </div>
                       </div>

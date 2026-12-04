@@ -53,6 +53,10 @@ test.describe("週間ランキングの固定", () => {
       // 同じ人が自動の分に重ならない
       await expect(page.locator(`a.cat-rank-title[href="/sellers/${girl.id}"]`)).toHaveCount(1);
 
+      // トップの週間ランキングでも、その行に「運営のおすすめ」の札が出る（先方 2026-12-04「どこに表示されるか」。注記の一言だけでは、どの行か分からなかった）
+      await page.goto("/");
+      await expect(page.locator(`a.rank-item[href="/sellers/${girl.id}"] .cat-pin`)).toHaveText("運営のおすすめ");
+
       // 外すと自動に戻る
       await page.goto("/admin/ranking");
       await act(page, rowOf(page, name).first(), { button: "外す", title: "固定を外しますか？", confirm: "外す", done: "1位の固定を外しました。" });
@@ -77,6 +81,8 @@ test.describe("週間ランキングの固定", () => {
       await page.goto("/ranking?tab=listings");
       const mine = page.locator(".cat-rank-row", { has: page.locator(`a.cat-rank-title[href="/items/${id}"]`) });
       await expect(mine.locator(".cat-pin")).toHaveText("運営のおすすめ");
+      await page.goto("/");
+      await expect(page.locator(`a.rank-item[href="/items/${id}"] .cat-pin`)).toHaveText("運営のおすすめ");
 
       // 非公開にすると、固定は残るが公開のランキングには出さない
       await sql(`update public.listings set status = 'private' where id = ${lit(id)}`);

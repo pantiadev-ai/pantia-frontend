@@ -24,7 +24,7 @@ const DEFS = [
   { key: "order.paid", kind: "order", title: "お支払いが完了しました", to: "購入者", when: "振込以外の支払いが済んだとき" },
   { key: "order.paid_seller", kind: "order", title: "入金が確認できました。発送してください", to: "売手", when: "振込の注文の入金を運営が確かめたとき" },
   { key: "order.new", kind: "order", title: "新しい注文が入りました", to: "売手", when: "振込以外の注文の支払いが済んだとき" },
-  { key: "order.new_pending", kind: "order", title: "新しい注文が入りました（入金待ち）", to: "売手", when: "銀行振込の注文が入ったとき（入金の確認の前。発送しないよう本文に書く）" },
+  { key: "order.new_pending", kind: "order", title: "新しい注文が入りました（入金待ち）", to: "売手", when: "銀行振込の注文が入ったとき（入金の確認の前。発送しないよう本文に書く。リンクは注文のページで、選ばれたオプションと金額の内訳が見える）" },
   { key: "order.preparing", kind: "order", title: "発送の準備に入りました", to: "購入者", when: "売手が発送の準備に入ったとき" },
   { key: "order.shipped", kind: "order", title: "商品が発送されました", to: "購入者", when: "売手が発送の連絡をしたとき" },
   { key: "order.completed", kind: "order", title: "取引が完了しました", to: "売手", when: "取引が完了して、売上が残高に入ったとき" },

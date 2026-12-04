@@ -9,6 +9,7 @@ type Props = {
   id: string;
   title: string;
   imagePath: string | null;
+  /** 購入者が払った額（orders.total。オプション込み）。出品者の側も同じ額を出す（先方の声 ㊳ 2026-12-04） */
   price: number;
   status: string;
   createdAt: string;

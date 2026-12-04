@@ -525,6 +525,32 @@ test.describe("静的なページ", () => {
     });
   }
 
+  // PC の左の目次は縦に1項目ずつ並ぶ（先方の声 ㊲ 2026-12-04。見出しのメニュー用の nav の指定が目次にも効き、横一列で字が縦に積まれていた）
+  for (const path of ["/privacy", "/terms", "/help", "/contact"]) {
+    test(`${path} の PC の目次は、項目が縦に並び、箱からはみ出さない`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(path);
+      const toc = page.locator("aside.toc");
+      await expect(toc).toBeVisible();
+      const box = await toc.boundingBox();
+      const items = await toc.locator(".toc-item").evaluateAll((els) =>
+        els.map((e) => {
+          const r = e.getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, right: r.right };
+        }),
+      );
+      expect(items.length, "目次の項目").toBeGreaterThan(1);
+      for (let i = 1; i < items.length; i++) {
+        expect(items[i].y, `${i + 1}番目は前の項目より下`).toBeGreaterThan(items[i - 1].y);
+        expect(Math.abs(items[i].x - items[0].x), `${i + 1}番目は左がそろう`).toBeLessThan(2);
+      }
+      for (const it of items) {
+        expect(it.w, "項目の幅（字が縦に積まれない）").toBeGreaterThan(120);
+        expect(it.right, "目次の箱からはみ出さない").toBeLessThanOrEqual(box!.x + box!.width);
+      }
+    });
+  }
+
   test("特商法のページを開くと、手数料・支払い方法が DB の設定から出る", async ({ page }) => {
     await page.goto("/legal");
     await expect(page.getByText(/サービス手数料 \d+(\.\d)?%/)).toBeVisible();
