@@ -315,8 +315,9 @@ select 34, '週間ランキングが固定を使い、固定する・外す関�
        when not has_function_privilege('service_role', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 35, 'テスト取引を戻す関数は管理（service_role）だけが呼べ、管理者を確かめ、search_path を固定。戻した印（order_test_reverts）は関数からしか書けない（0029）',
+select 35, 'テスト取引を戻す関数は管理（service_role）だけが呼べ、管理者を確かめ、search_path を固定。戻した印（order_test_reverts）は関数からしか書けない。レビューの投稿は注文を押さえる（0029）',
   case when to_regprocedure('public.admin_revert_test_order(uuid,uuid)') is null or to_regclass('public.order_test_reverts') is null then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.post_review(uuid,integer,text)')) not like '%for share%' then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_revert_test_order(uuid,uuid)')) not like '%assert_admin%' then 'NG'
        when (select not prosecdef or coalesce(array_to_string(proconfig, ','), '') not like '%search_path=%'
              from pg_proc where oid = to_regprocedure('public.admin_revert_test_order(uuid,uuid)')) then 'NG'

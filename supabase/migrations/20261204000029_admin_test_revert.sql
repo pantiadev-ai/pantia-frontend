@@ -24,6 +24,9 @@
 --   ・戻した印は order_test_reverts に1行（注文ごとに1回）。読めるのは service_role（管理画面）だけで、書けるのは関数だけ
 --   ・記録は order.test_revert（元の状態・元の理由・返金の印・商品の状態の前後・引いた額）
 --   ・本番の取引には使わない（確かめの窓にも書く）。返金の手続きはしない
+--   ・レビューの投稿（post_review）と同時に走っても「レビューのある注文は戻さない」を守るため、post_review を作り直し、
+--     注文の行を for share で押さえてから状態を見る（ほかは 0004 のまま）。戻しが先なら、投稿は戻しの確定を待ってから
+--     取り消し済みを見て断る。投稿が先なら、戻しは投稿の確定を待ってからレビューを見て止まる
 -- =============================================================================
 
 create table public.order_test_reverts (
@@ -132,3 +135,40 @@ end;
 $$;
 revoke all on function public.admin_revert_test_order(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.admin_revert_test_order(uuid, uuid) to service_role;
+
+-- レビューを書く（0004 のまま。注文の行を for share で押さえてから状態を見る所だけ変えた）
+create or replace function public.post_review(p_order uuid, p_rating integer, p_body text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_o  public.orders;
+  v_id uuid;
+begin
+  if p_rating not between 1 and 5 or char_length(coalesce(p_body, '')) > 500 then
+    raise exception 'pantia:bad_review' using errcode = '22023';
+  end if;
+  select * into v_o from public.orders
+  where id = p_order and buyer_id = (select auth.uid()) and status = 'completed'
+  for share;
+  if not found or not exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.status = 'active') then
+    raise exception 'pantia:bad_state';
+  end if;
+  begin
+    insert into public.reviews (order_id, seller_id, buyer_id, listing_id, title, category, rating, body)
+    values (v_o.id, v_o.seller_id, v_o.buyer_id, v_o.listing_id, v_o.title, v_o.category, p_rating, btrim(coalesce(p_body, '')))
+    returning id into v_id;
+  exception when unique_violation then
+    raise exception 'pantia:already_reviewed';
+  end;
+  update public.profiles set rating_sum = rating_sum + p_rating, rating_count = rating_count + 1 where id = v_o.seller_id;
+  perform public.notify(v_o.seller_id, 'review', 'レビューが届きました', '★' || p_rating || '　' || v_o.title,
+    '/sellers/' || v_o.seller_id::text);
+  perform public.audit(v_o.buyer_id, 'review.post', 'review', v_id::text, jsonb_build_object('order_no', v_o.order_no, 'rating', p_rating));
+  return v_id;
+end;
+$$;
+revoke all on function public.post_review(uuid, integer, text) from public, anon;
+grant execute on function public.post_review(uuid, integer, text) to authenticated;

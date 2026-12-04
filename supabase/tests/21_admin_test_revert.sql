@@ -249,6 +249,16 @@ begin
   perform pg_temp.ng('V01 レビューがある注文は止める', null, 'service_role',
     format('select public.admin_revert_test_order(%L, %L)', adm, o), 'revert_review');
   perform pg_temp.chk('V02 止めたあとデータはそのまま', pg_temp.snap(o) = snap0, pg_temp.snap(o));
+  -- 同時に走ったとき: レビューの投稿は注文の行を押さえてから状態を見る（戻しの for update と並ぶ）
+  perform pg_temp.chk('V03 post_review は注文の行を for share で押さえる',
+    (select prosrc from pg_proc where oid = to_regprocedure('public.post_review(uuid,integer,text)')) like '%for share%', '');
+  select * into s, b, l from pg_temp.cast3('戻し後レビュー');
+  o := pg_temp.order_to(b, l, 'completed');
+  r := pg_temp.rv(adm, o);
+  perform pg_temp.ng('V04 戻したあとの注文にはレビューを書けない', b, 'authenticated',
+    format('select public.post_review(%L, 5, %L)', o, 'x'), 'bad_state');
+  perform pg_temp.ok('V05 ふつうの取引完了の注文には今までどおり書ける', b, 'authenticated',
+    format('select public.post_review(%L, 4, %L)', pg_temp.order_to(b, pg_temp.listing(s), 'completed'), 'ありがとう'));
 
   -- 止める: 売上が入ったあとの振込申請 -------------------------------------------------------------------
   select * into s, b, l from pg_temp.cast3('振込');
