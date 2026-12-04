@@ -138,6 +138,10 @@
   box-shadow: var(--glass-shadow);
 }
 
+/* 目次の項目は縦に1つずつ並べる。上の `.pg-terms nav`（見本の頭のメニュー用の横並び）が目次の nav にも効き、
+   PC で項目が横一列に押し込まれて字が縦に積まれていた（先方の声 ㊲ 2026-12-04。スマホは目次を隠すので出ない） */
+.pg-terms .toc nav { display: block; }
+
 .pg-terms .toc-title {
   font-size: 11px;
   font-weight: 800;
