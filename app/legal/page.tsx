@@ -1,4 +1,4 @@
-/* 特定商取引法に基づく表記。（ ）の所は運営会社の情報が決まったら入れる（コードの中の PLACEHOLDER を直す） */
+/* 特定商取引法に基づく表記。運営者の情報は、運営会社から受け取った特商法の文（2026-12-07）のとおり */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Hero, Section, StaticShell, Table } from "@/components/static/StaticParts";
@@ -17,11 +17,6 @@ const TOC = [
   { id: "l2", label: "2. 代金と支払い" },
   { id: "l3", label: "3. 引き渡し・返品" },
 ];
-
-/** 運営会社の情報が決まるまでの仮の表示。赤字で出す */
-function Fill({ children }: { children: string }) {
-  return <span className="pt-fill">（{children}）</span>;
-}
 
 export default async function LegalPage() {
   const s = await getSettings();
@@ -43,12 +38,12 @@ export default async function LegalPage() {
           head={["項目", "内容"]}
           rows={[
             ["サービス名", SITE_NAME],
-            ["運営会社", <Fill key="c">運営会社名</Fill>],
-            ["運営責任者", <Fill key="r">運営責任者の氏名</Fill>],
-            ["所在地", <Fill key="a">所在地</Fill>],
-            ["電話番号", <><Fill>電話番号</Fill>（お問い合わせは、なるべくフォームからお願いします）</>],
-            ["メールアドレス", <Fill key="m">メールアドレス</Fill>],
-            ["お問い合わせ", <><Link href="/contact">お問い合わせフォーム</Link>（対応時間：<Fill>対応時間</Fill>）</>],
+            ["運営事業者（販売業者）", "株式会社スタイルオブクリエイト"],
+            ["運営統括責任者", "長谷山 雄哉"],
+            ["所在地", <span key="a">〒980-0013<br />宮城県仙台市青葉区花京院2-1-61 オークツリー仙台2階</span>],
+            ["電話番号", <span key="t">070-8556-1794<br />※お電話でのお問い合わせは受け付けておりません。お問い合わせは下記メールアドレスまでお願いいたします。</span>],
+            ["メールアドレス", <a key="m" href="mailto:info@pan-tia.com">info@pan-tia.com</a>],
+            ["お問い合わせ", <Link key="c" href="/contact">お問い合わせフォーム</Link>],
           ]}
         />
       </Section>

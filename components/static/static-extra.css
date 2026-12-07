@@ -20,9 +20,6 @@
 .pg-terms .contact-card a:hover { text-decoration: underline; }
 .pg-terms .pt-contact-lines { font-size: 13px; color: var(--text-sub); line-height: 2; font-weight: 600; }
 
-/* 運営の情報がまだ入っていない所（特商法） */
-.pg-terms .pt-fill { color: var(--err); font-weight: 800; }
-
 /* ── よくある質問（ヘルプ） ── */
 .pg-terms .pt-faq { display: flex; flex-direction: column; gap: 8px; }
 .pg-terms .pt-faq details {
