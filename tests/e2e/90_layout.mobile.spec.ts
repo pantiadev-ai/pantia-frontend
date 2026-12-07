@@ -40,6 +40,20 @@ test.describe("横にはみ出さない（ログインしていない）", () =>
   });
 });
 
+// 2026-12-08 画面の点検: 375px で特商法の表の右が隠れ、動かせる手がかりも無かった。2列の表は折り返して入れ物に収める
+test("特商法・利用規約・プライバシー・購入の流れの2列の表は、スマホで右が隠れず入れ物に収まる", async ({ page }) => {
+  for (const path of ["/legal", "/terms", "/privacy", "/how-to-buy"]) {
+    await page.goto(path);
+    const hidden = await page.locator(".pt-table-wrap").evaluateAll((els) =>
+      els
+        .filter((el) => el.querySelectorAll("thead th").length <= 2)
+        .map((el) => ({ head: el.querySelector("thead")?.textContent ?? "", over: el.scrollWidth - el.clientWidth }))
+        .filter((t) => t.over > 1),
+    );
+    expect(hidden, `${path} で右が隠れている表`).toEqual([]);
+  }
+});
+
 // プロフィールの板がカバーの下の端に 48px かぶさっていた。客先から「重ねないで並べて」（2026-11-10）
 test("出品者のページのプロフィールの板は、カバーに重ならず、少し間を空けて下に並ぶ", async ({ page }) => {
   const seller = await freshUser("mob-cov", { role: "seller" });

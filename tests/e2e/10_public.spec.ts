@@ -558,6 +558,21 @@ test.describe("静的なページ", () => {
     await expect(page.locator("tr", { hasText: "支払い方法" })).toBeVisible();
   });
 
+  test("特商法のページに運営事業者の情報が出て、仮の表示（赤字の（ ））と対応時間の欄が無い", async ({ page }) => {
+    await page.goto("/legal");
+    const row = (label: string) => page.locator("tr", { has: page.locator("td, th", { hasText: new RegExp(`^${label}$`) }) });
+    await expect(row("運営事業者（販売業者）")).toContainText("株式会社スタイルオブクリエイト");
+    await expect(row("運営統括責任者")).toContainText("長谷山 雄哉");
+    await expect(row("所在地")).toContainText("〒980-0013");
+    await expect(row("所在地")).toContainText("宮城県仙台市青葉区花京院2-1-61 オークツリー仙台2階");
+    await expect(row("電話番号")).toContainText("070-8556-1794");
+    await expect(row("電話番号")).toContainText("お電話でのお問い合わせは受け付けておりません");
+    await expect(row("メールアドレス").getByRole("link", { name: "info@pan-tia.com" })).toHaveAttribute("href", "mailto:info@pan-tia.com");
+    await expect(row("お問い合わせ").getByRole("link", { name: "お問い合わせフォーム" })).toHaveAttribute("href", "/contact");
+    await expect(page.locator(".pt-fill")).toHaveCount(0);
+    await expect(page.getByText("対応時間")).toHaveCount(0);
+  });
+
   // 購入の流れ（先方の依頼 2026-12-07）。支払い方法・期限・振込先・料金は、文に書き込まず設定から出す
   test("購入の流れのページは、支払い方法・期限・振込先・オプションの料金・自動の取引完了の日数を DB の設定から出す", async ({ page }) => {
     type Row = {

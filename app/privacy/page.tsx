@@ -181,7 +181,7 @@ export default function PrivacyPage() {
         <Sub title="お問い合わせ先">
           <div className="contact-card">
             <div className="pt-contact-lines">
-              <div>🏢 運営：特定商取引法に基づく表記の「運営会社」（<Link href="/legal">こちら</Link>）</div>
+              <div>🏢 運営：特定商取引法に基づく表記の「運営事業者（販売業者）」（<Link href="/legal">こちら</Link>）</div>
               <div>
                 📋 お問い合わせフォーム：<Link href="/contact">こちら</Link>
               </div>
