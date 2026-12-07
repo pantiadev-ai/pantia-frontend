@@ -55,7 +55,7 @@ export default async function HowToBuyPage() {
 
   return (
     <StaticShell toc={TOC} updated={UPDATED}>
-      <Hero icon="🛍" title="購入の流れ" updated={`最終更新：${UPDATED}`}>
+      <Hero icon="🛒" title="購入の流れ" updated={`最終更新：${UPDATED}`}>
         {SITE_NAME}でのお買い物の手順をご案内します。
         <br />
         会員登録から商品の受け取り・取引の完了まで、すべてオンラインで完結します。
@@ -105,7 +105,7 @@ export default async function HowToBuyPage() {
         </RuleList>
       </Section>
 
-      <Section id="step2" num={2} kicker="STEP 2" icon="🪪" title="本人確認（18歳以上の確認）">
+      <Section id="step2" num={2} kicker="STEP 2" icon="🔞" title="本人確認（18歳以上の確認）">
         <div className="prose">
           <p>
             購入の前に、本人確認が必要です。登録が終わると本人確認へ進めます。あとからでも、

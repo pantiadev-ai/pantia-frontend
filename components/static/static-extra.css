@@ -11,12 +11,15 @@
 .pg-terms .rule-list + .pt-table-wrap,
 .pg-terms .pt-table-wrap + .rule-list,
 .pg-terms .prose + .rule-list,
-.pg-terms .prose + .pt-table-wrap { margin-top: 14px; }
+.pg-terms .prose + .pt-table-wrap,
+.pg-terms .prose + .pt-faq { margin-top: 14px; }
 .pg-terms .ri-text a,
 .pg-terms .tos-table a,
+.pg-terms .flow-desc a,
 .pg-terms .contact-card a { color: var(--primary); font-weight: 700; text-decoration: none; }
 .pg-terms .ri-text a:hover,
 .pg-terms .tos-table a:hover,
+.pg-terms .flow-desc a:hover,
 .pg-terms .contact-card a:hover { text-decoration: underline; }
 .pg-terms .pt-contact-lines { font-size: 13px; color: var(--text-sub); line-height: 2; font-weight: 600; }
 
