@@ -1,8 +1,7 @@
 /* ヘルプ（よくある質問）。答えの数は設定・環境変数から取る */
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { Hero, Section, StaticShell } from "@/components/static/StaticParts";
+import { Hero, Q, Section, StaticShell } from "@/components/static/StaticParts";
 import { KYC_DOCS_TEXT, kycMethodText, kycStorageText, payLimitText, payMethods } from "@/components/static/facts";
 import { yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
@@ -25,15 +24,6 @@ const TOC = [
   { id: "h9", label: "9. アカウント・退会" },
   { id: "h10", label: "10. 困ったときは" },
 ];
-
-function Q({ q, children }: { q: string; children: ReactNode }) {
-  return (
-    <details>
-      <summary>{q}</summary>
-      <div className="pt-faq-a">{children}</div>
-    </details>
-  );
-}
 
 export default async function HelpPage() {
   const s = await getSettings();
@@ -115,6 +105,11 @@ export default async function HelpPage() {
       </Section>
 
       <Section id="h4" num={4} icon="🛍" title="購入・支払い">
+        <div className="prose">
+          <p>
+            会員登録から商品の受け取りまでの手順は、<Link href="/how-to-buy">購入の流れ</Link>にまとめています。
+          </p>
+        </div>
         <div className="pt-faq">
           <Q q="購入するには？">
             <p>購入者として登録し、本人確認を済ませてから、商品をカートに入れて購入の手続きに進みます。</p>

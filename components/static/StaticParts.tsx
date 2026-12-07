@@ -31,10 +31,25 @@ export function Hero({ icon, title, updated, children }: { icon: string; title: 
   );
 }
 
-export function Section({ id, num, icon, title, children }: { id: string; num: number; icon: string; title: string; children: ReactNode }) {
+/** kicker … 見出しの上の小さい字（既定は「Section 01」。購入の流れは「STEP 1」） */
+export function Section({
+  id,
+  num,
+  icon,
+  title,
+  kicker,
+  children,
+}: {
+  id: string;
+  num: number;
+  icon: string;
+  title: string;
+  kicker?: string;
+  children: ReactNode;
+}) {
   return (
     <section className="tos-section fade-in" id={id} aria-labelledby={`${id}-title`}>
-      <div className="section-num">Section {String(num).padStart(2, "0")}</div>
+      <div className="section-num">{kicker ?? `Section ${String(num).padStart(2, "0")}`}</div>
       <h2 className="section-title" id={`${id}-title`}>
         <span className="section-icon" aria-hidden="true">
           {icon}
@@ -69,6 +84,36 @@ export function Rule({ kind, icon, children }: { kind: "ok" | "ng" | "note"; ico
 
 export function RuleList({ children }: { children: ReactNode }) {
   return <div className="rule-list">{children}</div>;
+}
+
+/** 番号つきの手順（利用規約 8 の「基本的な取引の流れ」と同じ形） */
+export function Flow({ steps }: { steps: { title: string; desc: ReactNode }[] }) {
+  return (
+    <ol className="flow">
+      {steps.map((s, i) => (
+        <li className="flow-step" key={s.title}>
+          <div className="flow-left">
+            <div className="flow-num">{i + 1}</div>
+            {i < steps.length - 1 ? <div className="flow-line" /> : null}
+          </div>
+          <div className="flow-content">
+            <div className="flow-title">{s.title}</div>
+            <div className="flow-desc">{s.desc}</div>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** よくある質問の1問（押すと開く）。ヘルプ・購入の流れで使う */
+export function Q({ q, children }: { q: string; children: ReactNode }) {
+  return (
+    <details>
+      <summary>{q}</summary>
+      <div className="pt-faq-a">{children}</div>
+    </details>
+  );
 }
 
 /** 表。スマホで横にはみ出すときは、表だけ横に動かせるようにする */
