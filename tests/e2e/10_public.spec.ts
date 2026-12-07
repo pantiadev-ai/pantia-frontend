@@ -515,6 +515,7 @@ test.describe("静的なページ", () => {
     { path: "/privacy", h1: "プライバシーポリシー" },
     { path: "/legal", h1: "特定商取引法に基づく表記" },
     { path: "/contact", h1: "お問い合わせ" },
+    { path: "/how-to-buy", h1: "購入の流れ" },
   ];
   for (const p of PAGES) {
     test(`${p.path} を開くと、見出しと題名が出る`, async ({ page }) => {
@@ -526,7 +527,7 @@ test.describe("静的なページ", () => {
   }
 
   // PC の左の目次は縦に1項目ずつ並ぶ（先方の声 ㊲ 2026-12-04。見出しのメニュー用の nav の指定が目次にも効き、横一列で字が縦に積まれていた）
-  for (const path of ["/privacy", "/terms", "/help", "/contact"]) {
+  for (const path of ["/privacy", "/terms", "/help", "/contact", "/how-to-buy"]) {
     test(`${path} の PC の目次は、項目が縦に並び、箱からはみ出さない`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto(path);
@@ -555,6 +556,66 @@ test.describe("静的なページ", () => {
     await page.goto("/legal");
     await expect(page.getByText(/サービス手数料 \d+(\.\d)?%/)).toBeVisible();
     await expect(page.locator("tr", { hasText: "支払い方法" })).toBeVisible();
+  });
+
+  // 購入の流れ（先方の依頼 2026-12-07）。支払い方法・期限・振込先・料金は、文に書き込まず設定から出す
+  test("購入の流れのページは、支払い方法・期限・振込先・オプションの料金・自動の取引完了の日数を DB の設定から出す", async ({ page }) => {
+    type Row = {
+      transfer_enabled: boolean;
+      transfer_bank: string;
+      transfer_branch: string;
+      transfer_type: string;
+      transfer_number: string;
+      transfer_holder: string;
+      extend_fee_per_day: number;
+      video_fee: number;
+      anonymous_fee: number;
+      auto_complete_days: number;
+    };
+    const COLS =
+      "transfer_enabled, transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder, extend_fee_per_day, video_fee, anonymous_fee, auto_complete_days";
+    const [before] = await sql<Row>(`select ${COLS} from public.site_settings`);
+    const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    const t = tok();
+    // 試験用の、実在しない口座
+    const acct = { bank: `E2E流れ銀行${t}`, branch: `流れ${t}支店`, number: String(Date.now()).slice(-7), holder: `E2E ナガレ${t}` };
+    try {
+      // 振込を受け付けていない間は、振込先を出さない
+      await sql(`update public.site_settings set transfer_enabled = false where id`);
+      await page.goto("/how-to-buy");
+      await expect(page.getByRole("heading", { level: 1, name: /購入の流れ/ })).toBeVisible();
+      await expect(page.getByTestId("howto-transfer-account")).toHaveCount(0);
+
+      await sql(`update public.site_settings set transfer_bank = ${lit(acct.bank)}, transfer_branch = ${lit(acct.branch)}, transfer_type = 'checking',
+                   transfer_number = ${lit(acct.number)}, transfer_holder = ${lit(acct.holder)}, transfer_enabled = true where id`);
+      await page.goto("/how-to-buy");
+      const pay = page.locator("#step4");
+      await expect(pay.getByTestId("howto-pay-methods")).toContainText("銀行振込");
+      await expect(pay).toContainText("銀行振込は72時間");
+      const account = pay.getByTestId("howto-transfer-account");
+      await expect(account).toContainText(`${acct.bank} ${acct.branch}`);
+      await expect(account).toContainText(`当座 ${acct.number}`);
+      await expect(account).toContainText(acct.holder);
+      await expect(pay).toContainText(`1日${yen(before.extend_fee_per_day)}`);
+      await expect(pay).toContainText(yen(before.video_fee));
+      await expect(pay).toContainText(yen(before.anonymous_fee));
+      await expect(page.locator("#step6")).toContainText(`${before.auto_complete_days}日`);
+    } finally {
+      await sql(`update public.site_settings set transfer_enabled = ${lit(before.transfer_enabled)}, transfer_bank = ${lit(before.transfer_bank)},
+                   transfer_branch = ${lit(before.transfer_branch)}, transfer_type = ${lit(before.transfer_type)},
+                   transfer_number = ${lit(before.transfer_number)}, transfer_holder = ${lit(before.transfer_holder)} where id`);
+    }
+  });
+
+  test("フッターとヘルプの「購入の流れ」から、購入の流れのページへ行ける", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("footer").getByRole("link", { name: "購入の流れ" }).click();
+    await expect(page).toHaveURL(/\/how-to-buy$/);
+    await expect(page.getByRole("heading", { level: 1, name: /購入の流れ/ })).toBeVisible();
+
+    await page.goto("/help");
+    await page.locator("#h4").getByRole("link", { name: "購入の流れ" }).click();
+    await expect(page).toHaveURL(/\/how-to-buy$/);
   });
 });
 
@@ -638,6 +699,7 @@ test.describe("robots.txt と sitemap.xml", () => {
       const xml = await res.text();
       expect(xml).toContain(`/items/${pub}`);
       expect(xml).toContain(`/sellers/${seller.id}`);
+      expect(xml).toContain("/how-to-buy</loc>");
       expect(xml).not.toContain(`/items/${draft}`);
       expect(xml).not.toContain(`/items/${priv}`);
       expect(xml).not.toContain(`/sellers/${hidden.id}`);

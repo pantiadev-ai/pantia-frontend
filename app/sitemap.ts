@@ -41,6 +41,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${site}/sellers`, lastModified: now, changeFrequency: "daily", priority: 0.8 },
     { url: `${site}/ranking`, lastModified: now, changeFrequency: "daily", priority: 0.6 },
     { url: `${site}/tweets`, lastModified: now, changeFrequency: "hourly", priority: 0.6 },
+    { url: `${site}/how-to-buy`, changeFrequency: "monthly", priority: 0.5 },
   ];
 
   const items: MetadataRoute.Sitemap = (listings.data ?? []).map((l) => ({

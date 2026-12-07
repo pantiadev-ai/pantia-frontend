@@ -3,7 +3,7 @@ import { cast, loginAs, seedListing } from "./_db";
 import { e2eEnv } from "./_env";
 import { expect, test } from "./_fixtures";
 
-const PUBLIC_PAGES = ["/", "/items", "/sellers", "/ranking", "/help", "/terms", "/privacy", "/legal", "/contact", "/auth", "/tweets"];
+const PUBLIC_PAGES = ["/", "/items", "/sellers", "/ranking", "/help", "/terms", "/privacy", "/legal", "/contact", "/how-to-buy", "/auth", "/tweets"];
 
 test.describe("公開の画面", () => {
   for (const path of PUBLIC_PAGES) {

@@ -27,6 +27,7 @@ const PUBLIC_EXACT = new Set([
   "/privacy",
   "/legal",
   "/help",
+  "/how-to-buy",
   "/robots.txt",
   "/sitemap.xml",
 ]);

@@ -18,7 +18,7 @@ async function expectNoOverflow(page: Page, path: string) {
 }
 
 test.describe("横にはみ出さない（ログインしていない）", () => {
-  for (const path of ["/", "/items", "/sellers", "/ranking", "/ranking?tab=listings", "/tweets", "/help", "/terms", "/privacy", "/legal", "/contact", "/auth", "/auth?tab=register", "/auth/reset"]) {
+  for (const path of ["/", "/items", "/sellers", "/ranking", "/ranking?tab=listings", "/tweets", "/help", "/terms", "/privacy", "/legal", "/contact", "/how-to-buy", "/auth", "/auth?tab=register", "/auth/reset"]) {
     test(`${path} をスマホで開くと、横にはみ出さない`, async ({ page }) => {
       await expectNoOverflow(page, path);
     });

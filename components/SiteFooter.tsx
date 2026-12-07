@@ -13,6 +13,7 @@ export default function SiteFooter({ variant }: { variant: FooterVariant }) {
           <Link className="footer-link" href="/terms">利用規約</Link>
           <Link className="footer-link" href="/privacy">プライバシーポリシー</Link>
           <Link className="footer-link" href="/legal">特定商取引法</Link>
+          <Link className="footer-link" href="/how-to-buy">購入の流れ</Link>
           <Link className="footer-link" href="/help">ヘルプ</Link>
           <Link className="footer-link" href="/contact">お問い合わせ</Link>
         </div>

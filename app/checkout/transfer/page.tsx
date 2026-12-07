@@ -1,6 +1,6 @@
 /* /checkout/transfer?group=<注文のまとまり> 運営の口座への振込の案内（振込先・振込名義・金額・期限）。
    本人の振込の行だけを読む（bank_transfers の RLS＋購入者で絞る）。振込先の口座は利用者に列の権限が無いので、
-   本人だと確かめたあとに service_role で読む。入金は運営が管理画面で確かめる。 */
+   本人だと確かめたあとに service_role で読む（lib/transfer-account.ts）。入金は運営が管理画面で確かめる。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -12,27 +12,9 @@ import { requireViewer } from "@/lib/auth";
 import { dateTimeJst, orderNo, yen } from "@/lib/format";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
+import { loadTransferAccount } from "@/lib/transfer-account";
 
 export const metadata: Metadata = { title: "お振込のご案内", robots: { index: false } };
-
-type Account = { bank: string; branch: string; type: string; number: string; holder: string };
-
-async function loadAccount(): Promise<Account | null> {
-  const { data, error } = await createServiceClient()
-    .from("site_settings")
-    .select("transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder")
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!data || !data.transfer_bank || !data.transfer_number) return null;
-  return {
-    bank: data.transfer_bank,
-    branch: data.transfer_branch,
-    type: data.transfer_type === "checking" ? "当座" : "普通",
-    number: data.transfer_number,
-    holder: data.transfer_holder,
-  };
-}
 
 export default async function TransferPage({ searchParams }: PageProps<"/checkout/transfer">) {
   const sp = await searchParams;
@@ -61,7 +43,7 @@ export default async function TransferPage({ searchParams }: PageProps<"/checkou
 
   const waiting = !transfer.confirmed_at && rows.some((o) => o.status === "pending");
   const expires = rows.find((o) => o.status === "pending")?.expires_at ?? null;
-  const account = waiting ? await loadAccount() : null;
+  const account = waiting ? await loadTransferAccount() : null;
 
   return (
     <div className="pg-app">
