@@ -1,8 +1,18 @@
 /* 規約などの画面だけの追加の見た目（styles/terms.css は直さない）。.pg-terms の下だけに効く */
 
-/* 表がスマホで横にはみ出すときは、表だけ横に動かす */
+/* 表がスマホで横にはみ出すときは、表だけ横に動かす。最小の幅を持たせるのは3列以上の表だけ。
+   2列の表（項目・内容）は折り返して入れ物に収める（2026-12-08、375px で特商法の表の右が 115px 隠れ、動かせる手がかりも無かった） */
 .pg-terms .pt-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.pg-terms .pt-table-wrap .tos-table { min-width: 420px; }
+.pg-terms .pt-table-wrap .tos-table:has(thead th:nth-child(3)) { min-width: 420px; }
+.pg-terms .tos-table td { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .pg-terms .tos-table th,
+  .pg-terms .tos-table td { padding-left: 10px; padding-right: 10px; }
+  .pg-terms .tos-table td.td-label { width: 34%; }
+}
+
+/* 手順の補足の文。見本の薄い色（--text-muted）では白い地に 2.9:1 で読みにくいので、本文の色に寄せる */
+.pg-terms ol.flow .flow-desc { color: var(--text-sub); }
 
 .pg-terms .page-hero-title { line-height: 1.35; }
 .pg-terms ol.flow,
@@ -19,9 +29,6 @@
 .pg-terms .tos-table a:hover,
 .pg-terms .contact-card a:hover { text-decoration: underline; }
 .pg-terms .pt-contact-lines { font-size: 13px; color: var(--text-sub); line-height: 2; font-weight: 600; }
-
-/* 運営の情報がまだ入っていない所（特商法） */
-.pg-terms .pt-fill { color: var(--err); font-weight: 800; }
 
 /* ── よくある質問（ヘルプ） ── */
 .pg-terms .pt-faq { display: flex; flex-direction: column; gap: 8px; }
