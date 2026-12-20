@@ -371,6 +371,17 @@ test.describe("郵便局留めと配送方法", () => {
       [0, 0, 3000],
       [fee, 600, 2000 + fee + 600],
     ]);
+
+    // 購入者への通知とチャット: 実際に返す額と、料金が同じ箱のほかの注文へ移ったこと（0033。「全額返金」と書かない）
+    const [note] = await sql<{ body: string }>(
+      `select body from public.notifications where user_id = ${lit(buyer.id)} and link = ${lit(`/orders/${first.id}`)} and title = '注文がキャンセルされました'`,
+    );
+    expect(note?.body).toContain("¥3,000 を返金します。送料・匿名配送の料金は、同じ箱で届くほかの注文に移りました。");
+    expect(note?.body).not.toContain("全額");
+    const [chat] = await sql<{ body: string }>(
+      `select body from public.messages where order_id = ${lit(first.id)} and kind = 'system' and body like '%キャンセルされました%'`,
+    );
+    expect(chat?.body).toContain("（¥3,000 を返金します。送料・匿名配送の料金は、同じ箱で届くほかの注文に移りました）");
   });
 
   test("出品の画面の価格設定に送料の行き先の一言、クール便の説明に配送方法の決まりが出る", async ({ page, context }) => {

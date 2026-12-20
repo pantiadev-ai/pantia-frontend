@@ -445,4 +445,23 @@ select 40, '匿名配送の料金は箱に1回（0032）。create_checkout は�
        when (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%box_fee_give(%late_payment%' then 'NG'
        when not exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_shipping_on_cancel' and tgenabled <> 'D') then 'NG'
        else 'OK' end, ''
+union all
+select 41, '取り消しの返金の文は実際の返金額（0033）。seller_cancel_order・admin_cancel_order は「全額返金」と書かず、箱の料金を移したあとの額と「移りました」を refund_notice で書く。search_path を固定し、権限は前のまま',
+  case when to_regprocedure('public.refund_notice(public.orders,public.orders)') is null
+         or to_regprocedure('public.seller_cancel_order(uuid,text)') is null or to_regprocedure('public.admin_cancel_order(uuid,uuid,text)') is null then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) not like '%を返金します%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) not like '%同じ箱で届くほかの注文に移りました%' then 'NG'
+       -- 2つの取り消しは「全額返金」と書かず、文を refund_notice で作る。取り消したあとの行（trigger が料金を移したあと）を returning で読む
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_cancel_order(uuid,text)'), to_regprocedure('public.admin_cancel_order(uuid,uuid,text)'))
+                    and (p.prosrc like '%全額返金%' or p.prosrc not like '%refund_notice(%' or p.prosrc not like '%returning * into%'
+                         or not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when coalesce(array_to_string((select proconfig from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')), ','), '')
+              not like '%search_path=%' then 'NG'
+       when has_function_privilege('anon', 'public.refund_notice(public.orders,public.orders)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.refund_notice(public.orders,public.orders)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
 order by no;

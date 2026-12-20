@@ -84,7 +84,7 @@ export async function completeOrder(orderId: string): Promise<ActionResult> {
   });
 }
 
-/** 出品者: 発送の前に取り消す（全額を返金） */
+/** 出品者: 発送の前に取り消す（その注文の代金を返金。送料・匿名配送の料金は、同じ箱の取引中の注文があればそちらへ移る。0032・0033） */
 export async function sellerCancelOrder(orderId: string, reason: string): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();
