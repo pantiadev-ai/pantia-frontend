@@ -23,7 +23,7 @@ import { refreshGroupForBuyer, resumeUrlForBuyer } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
 import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { POST_OFFICE_NOTES, postOfficeLabel, SELLER_POST_OFFICE_NOTE, shipMethodOf } from "@/lib/shipping";
+import { autoCompleteDaysFor, POST_OFFICE_NOTES, postOfficeLabel, SELLER_POST_OFFICE_NOTE, shipMethodOf } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -60,7 +60,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   const supabase = await createClient();
   const otherId = isBuyer ? order.seller_id : order.buyer_id;
   // 入金前の出品者には、購入者の名前もお届け先も読まない（お届け先は RLS でも paid〜shipped だけ）
-  const [settings, names, addressRes, reviewRes] = await Promise.all([
+  const [settings, names, addressRes, reviewRes, boxRes] = await Promise.all([
     getSettings(),
     publicNames(otherId && !sellerPending ? [otherId] : []),
     sellerPending
@@ -71,7 +71,18 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
           .eq("order_id", id)
           .maybeSingle(),
     supabase.from("reviews").select("rating, body, created_at").eq("order_id", id).maybeSingle(),
+    // 同じ箱で届く注文（同じ購入・同じ出品者・同じ匿名配送か。0030）。RLS で当事者の分だけ
+    supabase
+      .from("orders")
+      .select("id, order_no, title, status")
+      .eq("shipment_id", order.shipment_id)
+      .neq("id", id)
+      .order("order_no"),
   ]);
+  if (boxRes.error) console.error("[orders] box", boxRes.error.message);
+  const box = boxRes.data ?? [];
+  // まとめて進められる、同じ箱のほかの注文（準備は支払い済みだけ、発送は支払い済み・準備中）
+  const boxOthers = box.filter((b) => (order.status === "paid" ? b.status === "paid" : b.status === "paid" || b.status === "preparing")).length;
   if (addressRes.error) console.error("[orders] address", addressRes.error.message);
   const address = addressRes.data;
   const review = reviewRes.data;
@@ -91,10 +102,12 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   const ship = shipMethodOf(order.ship_method);
   const shipTo = order.shipping_fee_to as ShippingFeeTo;
   const postOffice = address?.delivery === "post_office";
-  const autoDue = order.shipped_at ? new Date(new Date(order.shipped_at).getTime() + settings.autoCompleteDays * 86_400_000) : null;
+  // 郵便局留めは発送から14日（局の保管の間に完了させない。0031）
+  const autoDays = autoCompleteDaysFor(order.delivery, settings.autoCompleteDays);
+  const autoDue = order.shipped_at ? new Date(new Date(order.shipped_at).getTime() + autoDays * 86_400_000) : null;
   const autoNote = autoDue
     ? `受け取りの連絡がないときは、${dateTimeJst(autoDue)}ごろに自動で取引を完了します。`
-    : `発送から${settings.autoCompleteDays}日たつと、自動で取引を完了します。`;
+    : `発送から${autoDays}日たつと、自動で取引を完了します。`;
 
   return (
     <div className="pg-app">
@@ -192,7 +205,13 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 {ship && (
                   <>
                     <dt>送料（{ship.label}）</dt>
-                    <dd>{ship.cod ? "着払い（受け取りのときに払う）" : yen(order.shipping_fee)}</dd>
+                    <dd>
+                      {ship.cod
+                        ? "着払い（受け取りのときに払う）"
+                        : order.shipping_fee === 0 && box.length > 0
+                          ? `${yen(0)}（同じ箱の注文で払い済み）`
+                          : yen(order.shipping_fee)}
+                    </dd>
                   </>
                 )}
                 <dt>合計（税込）</dt>
@@ -280,7 +299,25 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
             </section>
 
             {isSeller && (order.status === "paid" || order.status === "preparing") && (
-              <SellerActions orderId={order.id} status={order.status} defaultCarrier={ship?.carrier} />
+              <SellerActions orderId={order.id} status={order.status} defaultCarrier={ship?.carrier} boxOthers={boxOthers} />
+            )}
+            {box.length > 0 && (
+              <section className="card" data-testid="box-orders">
+                <h2 className="section-title">同じ箱で届く注文</h2>
+                <p className="hint">
+                  同じ出品者の商品は、1つの箱でまとめて届きます。送料は1回で、この箱の最初の注文に付いています。
+                </p>
+                <ul>
+                  {box.map((b) => (
+                    <li key={b.id}>
+                      <Link href={`/orders/${b.id}`}>
+                        {orderNo(b.order_no)} {b.title}
+                      </Link>
+                      （{ORDER_STATUS[b.status]?.label ?? b.status}）
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
             {isBuyer && order.status === "shipped" && <BuyerReceive orderId={order.id} autoCompleteNote={autoNote} />}
             {isBuyer && order.status === "completed" && !review && <ReviewForm orderId={order.id} />}
@@ -318,7 +355,8 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                     <p className="sub" data-testid="ship-method">
                       配送方法：{ship.label}
                       {isSeller && ship.cod && "。送料着払いで発送してください（購入者が受け取りのときに払います）。"}
-                      {isSeller && !ship.cod && `。送料 ${yen(order.shipping_fee)} は購入者が払い済みです。`}
+                      {isSeller && !ship.cod && order.shipping_fee > 0 && `。送料 ${yen(order.shipping_fee)} は購入者が払い済みです。`}
+                      {isSeller && !ship.cod && order.shipping_fee === 0 && box.length > 0 && "。送料は同じ箱の注文で払い済みです。"}
                     </p>
                   )}
                   {forwarding ? (
@@ -337,7 +375,9 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                           宛先は、下の郵便局の住所・「{postOfficeLabel(address.post_office)}」・購入者の氏名です（購入者の自宅の住所はお知らせしません）。
                         </p>
                       )}
-                      {postOffice && isBuyer && <p className="hint">郵便局留めです。出品者には、郵便局の住所と受取人の氏名だけが伝わります。</p>}
+                      {postOffice && isBuyer && !order.anonymous && (
+                        <p className="hint">郵便局留めです。出品者には、郵便局の住所と受取人の氏名だけが伝わります。</p>
+                      )}
                       <p data-testid="order-address">
                         〒{address.postal}
                         <br />

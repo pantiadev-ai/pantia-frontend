@@ -1,17 +1,38 @@
 "use client";
 /* お届け先と支払い方法を入れて注文する。サーバーが注文を作り、決済会社の画面の URL を返すので、そこへ移る。
-   受け取り方は「自宅など」と「郵便局留め」（先方の依頼 2026-12-20）。郵便局留めは日本郵便の配送方法だけ選べる。
-   送料は配送方法で決まり、注文（商品1点）ごとにかかる。ここの合計は見せるためだけ（額は DB の create_checkout が決める） */
+   受け取り方は「自宅など」と「郵便局留め」（先方の依頼 2026-12-20）。
+   配送方法は発送のまとまり（箱 = 出品者 × 匿名配送か）ごとに1つ選ぶ。送料は箱に1回（社長の答え 2026-12-20）。
+   選べる物は lib/shipping.ts の shipMethodsFor（郵便局留めはレターパックだけ・匿名配送は着払いなし・
+   クール便の商品が入った箱はクール ヤマト宅急便だけ）。選べる物が無い箱は理由を出す（shipBlockReason）。
+   ここの合計は見せるためだけ（額は DB の create_checkout が決める） */
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { PREFECTURES } from "@/components/account/options";
 import { FormMessage, useAction } from "@/components/useAction";
 import { placeOrder } from "@/lib/actions/checkout";
 import { yen } from "@/lib/format";
-import { POST_OFFICE_NOTES, shipFeeText, shipMethodOf, shipMethodsFor, type Delivery, type ShipMethod } from "@/lib/shipping";
+import {
+  POST_OFFICE_NOTES,
+  shipAllowed,
+  shipBlockReason,
+  shipFeeText,
+  shipMethodOf,
+  shipMethodsFor,
+  type Delivery,
+  type ShipMethod,
+} from "@/lib/shipping";
 
 export type AddressValue = { name: string; postal: string; prefecture: string; address1: string; address2: string; phone: string };
 export type MethodChoice = { value: "card" | "bank" | "paypay" | "transfer" | "mock"; label: string; note: string };
+/** 発送のまとまり（箱）。同じ出品者・同じ匿名配送かの物は1つの箱で届き、送料は1回 */
+export type ShipUnitChoice = {
+  key: string;
+  sellerName: string;
+  anonymous: boolean;
+  /** クール便の商品が入っている */
+  cool: boolean;
+  listingIds: string[];
+};
 
 type PostOfficeValue = { postOffice: string; postal: string; prefecture: string; address1: string; name: string; phone: string };
 
@@ -24,7 +45,7 @@ export default function CheckoutForm({
   initialAddress,
   closed,
   itemsTotal,
-  itemCount,
+  units,
 }: {
   listingIds: string[];
   methods: MethodChoice[];
@@ -33,14 +54,14 @@ export default function CheckoutForm({
   closed: boolean;
   /** 商品（オプション・匿名配送を含む）の合計。送料は含まない */
   itemsTotal: number;
-  /** 注文の数（送料は1点ごと） */
-  itemCount: number;
+  /** 発送のまとまり（送料は箱に1回） */
+  units: ShipUnitChoice[];
 }) {
   const { pending, error, message, run, setError } = useAction();
   const [delivery, setDelivery] = useState<Delivery>("home");
   const [addr, setAddr] = useState<AddressValue>(initialAddress ?? EMPTY);
   const [po, setPo] = useState<PostOfficeValue>(EMPTY_PO);
-  const [ship, setShip] = useState<ShipMethod | "">("");
+  const [ships, setShips] = useState<Record<string, ShipMethod | "">>({});
   const [method, setMethod] = useState<MethodChoice["value"] | "">(methods.length === 1 ? methods[0]!.value : "");
   const [save, setSave] = useState(initialAddress === null);
   const [agree, setAgree] = useState(false);
@@ -49,19 +70,26 @@ export default function CheckoutForm({
   const set = (k: keyof AddressValue) => (e: { target: { value: string } }) => setAddr((a) => ({ ...a, [k]: e.target.value }));
   const setP = (k: keyof PostOfficeValue) => (e: { target: { value: string } }) => setPo((a) => ({ ...a, [k]: e.target.value }));
 
-  const shipChoices = shipMethodsFor(delivery);
-  const chosen = shipMethodOf(ship);
-  const shippingTotal = (chosen?.fee ?? 0) * itemCount;
+  const chosen = units.map((u) => shipMethodOf(ships[u.key]));
+  const shippingTotal = chosen.reduce((sum, m) => sum + (m?.fee ?? 0), 0);
+  const paidBoxes = chosen.filter((m) => m && !m.cod).length;
+  const allChosen = chosen.every((m) => m !== null);
+  const allCod = allChosen && chosen.every((m) => m?.cod);
+  const blocked = units.map((u) => shipBlockReason(delivery, u)).find((r) => r !== null) ?? null;
 
   function chooseDelivery(d: Delivery) {
     setDelivery(d);
-    // 郵便局留めに切り替えたら、選べない配送方法（ヤマト）を外す
-    if (d === "post_office" && ship && shipMethodOf(ship)?.carrier !== "japanpost") setShip("");
+    // 受け取り方を替えたら、その受け取り方で選べない配送方法（郵便局留めなら着払い・ヤマト）を外す
+    setShips((cur) => Object.fromEntries(units.map((u) => [u.key, shipAllowed(cur[u.key], d, u) ? cur[u.key]! : ""])));
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
     // 配送方法を選んだかは、お届け先の欄と一緒にサーバーで確かめる（画面の上の欄の誤りを先に出す）
+    if (blocked) {
+      setError(blocked);
+      return;
+    }
     if (!method) {
       setError("支払い方法を選んでください。");
       return;
@@ -75,7 +103,8 @@ export default function CheckoutForm({
         placeOrder({
           listingIds,
           method,
-          ship,
+          // 箱の物には箱の配送方法を入れる（DB は同じ箱の物が同じ配送方法かを確かめる）
+          ships: Object.fromEntries(units.flatMap((u) => u.listingIds.map((id) => [id, ships[u.key] ?? ""]))),
           address: delivery === "home" ? { delivery, ...addr } : { delivery, ...po },
           saveAddress: delivery === "home" && save,
         }),
@@ -176,31 +205,36 @@ export default function CheckoutForm({
 
       <hr className="divider" />
       <h2 className="section-title">配送方法</h2>
-      <div className="stack" role="radiogroup" aria-label="配送方法">
-        {shipChoices.map((m) => (
-          <label className="check" key={m.value}>
-            <input type="radio" name="ship" value={m.value} checked={ship === m.value} onChange={() => setShip(m.value)} />
-            <span>
-              <span className="strong">{m.label}</span>
-              <span className="hint" style={{ display: "block" }}>
-                {shipFeeText(m)}
-              </span>
-            </span>
-          </label>
-        ))}
-      </div>
-      {delivery === "post_office" && <p className="hint">郵便局留めで選べるのは、日本郵便の配送方法だけです。</p>}
+      {units.map((u) => (
+        <ShipUnitField
+          key={u.key}
+          unit={u}
+          many={units.length > 1}
+          delivery={delivery}
+          value={ships[u.key] ?? ""}
+          onChange={(m) => setShips((cur) => ({ ...cur, [u.key]: m }))}
+        />
+      ))}
+      {delivery === "post_office" && <p className="hint">郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。</p>}
       <dl className="kv" aria-label="お支払いの合計">
         <dt>商品の合計</dt>
         <dd>{yen(itemsTotal)}</dd>
-        <dt>送料{chosen && itemCount > 1 && !chosen.cod ? `（${yen(chosen.fee)} × ${itemCount}点）` : ""}</dt>
-        <dd>{!chosen ? "配送方法を選んでください" : chosen.cod ? "着払い（受け取りのときに払う）" : yen(shippingTotal)}</dd>
+        <dt>送料{paidBoxes > 1 ? `（${paidBoxes}箱分）` : ""}</dt>
+        <dd>
+          {!allChosen
+            ? "配送方法を選んでください"
+            : allCod
+              ? "着払い（受け取りのときに払う）"
+              : `${yen(shippingTotal)}${chosen.some((m) => m?.cod) ? "（ほかは着払い）" : ""}`}
+        </dd>
         <dt>お支払い合計（税込）</dt>
         <dd className="strong" data-testid="checkout-total">
           {yen(itemsTotal + shippingTotal)}
         </dd>
       </dl>
-      {itemCount > 1 && <p className="hint">送料は、商品1点（注文1件）ごとにかかります。出品者ごとに別々に発送されます。</p>}
+      <p className="hint">
+        送料は、同じ出品者の商品ならまとめて1回です（1つの箱で届きます）。出品者が違う商品・匿名配送の商品は、別の箱で届きます。
+      </p>
 
       <hr className="divider" />
       <h2 className="section-title">お支払い方法</h2>
@@ -241,6 +275,56 @@ export default function CheckoutForm({
         {leaving ? "お支払いの画面へ移動しています…" : pending ? "注文を作っています…" : "注文を確定してお支払いへ"}
       </button>
     </form>
+  );
+}
+
+/** 1つの箱の配送方法。箱が2つ以上なら、どの出品者の箱かを見出しに出す。選べる物が無ければ理由を出す */
+function ShipUnitField({
+  unit,
+  many,
+  delivery,
+  value,
+  onChange,
+}: {
+  unit: ShipUnitChoice;
+  many: boolean;
+  delivery: Delivery;
+  value: ShipMethod | "";
+  onChange: (m: ShipMethod) => void;
+}) {
+  const name = many ? `配送方法（${unit.sellerName}さん${unit.anonymous ? "・匿名配送" : ""}）` : "配送方法";
+  const choices = shipMethodsFor(delivery, unit);
+  const reason = shipBlockReason(delivery, unit);
+  return (
+    <div className="stack">
+      {many && (
+        <p className="strong">
+          {unit.sellerName}さんから{unit.anonymous ? "（匿名配送）" : ""}・{unit.listingIds.length}点
+        </p>
+      )}
+      {reason ? (
+        <p className="notice warn" role="note" aria-label={`${name}の注意`}>
+          {reason}
+        </p>
+      ) : (
+        <div className="stack" role="radiogroup" aria-label={name}>
+          {choices.map((m) => (
+            <label className="check" key={m.value}>
+              <input type="radio" name={`ship-${unit.key}`} value={m.value} checked={value === m.value} onChange={() => onChange(m.value)} />
+              <span>
+                <span className="strong">{m.label}</span>
+                <span className="hint" style={{ display: "block" }}>
+                  {shipFeeText(m)}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      {unit.listingIds.length > 1 && <p className="hint">この{unit.listingIds.length}点は1つの箱で届き、送料は1回です。</p>}
+      {unit.anonymous && !reason && <p className="hint">匿名配送の商品は、運営の転送先を経由するため、着払いを選べません。</p>}
+      {unit.cool && !reason && <p className="hint">クール便の商品が入っているので、クール ヤマト宅急便（送料着払い）で送ります。</p>}
+    </div>
   );
 }
 

@@ -17,9 +17,9 @@ test("購入の画面で郵便局留めを選んでも、出品者の取引画�
   expect(o.scrollWidth, `購入の画面が横にはみ出している: ${o.culprits.join(" / ")}`).toBeLessThanOrEqual(o.innerWidth + 1);
 
   // 出品者の取引画面（郵便局留め・支払い済み）
-  const items = JSON.stringify([{ listing_id: id, options: {} }]);
+  const items = JSON.stringify([{ listing_id: id, options: {}, ship: "letterpack_light" }]);
   const addr = JSON.stringify({ delivery: "post_office", post_office: "試験郵便局", name: "試験 花子", postal: "160-0023",
-    prefecture: "東京都", address1: "新宿区試験町9-9-9", address2: "", phone: "", ship: "letterpack_light" });
+    prefecture: "東京都", address1: "新宿区試験町9-9-9", address2: "", phone: "" });
   const [c] = await sql<{ group_id: string; total: number; id: string }>(`
     with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(addr)}::jsonb) as r)
     select r ->> 'group_id' as group_id, (r ->> 'total')::int as total, r -> 'order_ids' ->> 0 as id from c`);

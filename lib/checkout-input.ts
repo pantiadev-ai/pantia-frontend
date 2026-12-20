@@ -3,14 +3,16 @@
    ・電話番号は、全角を半角にしてから数字だけを残す（前の決まりで通っていた「090.1234.5678」のような書き方も、そのまま通す）。
    ・誤りの文は、最初に違う欄を画面の欄の名前で名指しする（「お届け先を確かめてください」だけだと、どこを直すか分からない）。
    ・受け取り方は「自宅など（home）」と「郵便局留め（post_office）」。書かなければ home（今までの画面と同じ）。
-     郵便局留めは、受取郵便局名・局の郵便番号と住所・受取人の氏名が必須、電話番号は任意。日本郵便の配送方法だけ選べる。
+     郵便局留めは、受取郵便局名・局の郵便番号と住所・受取人の氏名が必須、電話番号は任意。レターパック（プラス・ライト）だけ選べる。
      DB の create_checkout も同じ決まりで確かめる（supabase/migrations/20261220000030）。
-   ・配送方法（ship）は必須。値段は DB が配送方法から決める（画面の額は使わない）。
+   ・配送方法（ships）は買う物ごとに必須。値段は DB が配送方法から決める（画面の額は使わない）。
+     匿名配送の箱は着払いを出さない・クール便は箱にクール便の商品があるときだけ、は DB の create_checkout が確かめる
+     （ここでは箱の中身を知らない。画面は lib/shipping.ts の shipMethodsFor で絞った物だけ出す）。
    ・サーバーの部品を読まない形にしてある（tests/unit から直に試すため）。 */
 import { z } from "zod";
 import { normalizePostal, toHalfWidth } from "../components/account/options.ts";
 import { isUuid } from "./search.ts";
-import { normalizePostOffice, SHIP_VALUES, shipMethodOf } from "./shipping.ts";
+import { normalizePostOffice, POST_OFFICE_SHIPS, SHIP_VALUES } from "./shipping.ts";
 
 /** 電話番号を数字だけにする（DB はハイフン無しの 0 から始まる10〜11桁）。形が違えば null */
 function checkoutPhone(s: string): string | null {
@@ -65,22 +67,31 @@ const Address = z.preprocess(
   z.discriminatedUnion("delivery", [Home, PostOffice]),
 );
 
+const SHIP_MESSAGE = "配送方法を選んでください。";
+const POST_OFFICE_ONLY = "郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。";
+
 const PlaceInput = z
   .object({
     listingIds: z.array(z.string().refine(isUuid)).min(1).max(10),
     method: z.enum(["card", "bank", "paypay", "transfer", "mock"]),
-    // お届け先が先（画面の上の欄の誤りを先に出す）。配送方法は画面で未選択なら "" が来る
+    // お届け先が先（画面の上の欄の誤りを先に出す）。配送方法は買う物ごと（出品 id → 配送方法）。
+    // 画面は箱（同じ出品者・匿名配送か）ごとに1つ選ばせ、箱の物に同じ値を入れて送る。未選択なら "" が来る
     address: Address,
-    ship: z.string().pipe(z.enum(SHIP_VALUES)),
+    ships: z.record(z.string().refine(isUuid), z.string().pipe(z.enum(SHIP_VALUES))),
     saveAddress: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    // 買う物の全部に配送方法がある
+    if (v.listingIds.some((id) => !v.ships[id])) ctx.addIssue({ code: "custom", path: ["ships"], message: SHIP_MESSAGE });
+    // 買わない物の配送方法は混ぜない
+    if (Object.keys(v.ships).some((id) => !v.listingIds.includes(id))) {
+      ctx.addIssue({ code: "custom", path: ["listingIds"], message: "" });
+    }
+  });
 
 export type PlaceOrderInput = z.input<typeof PlaceInput>;
 export type PlaceOrderData = z.output<typeof PlaceInput>;
-
-const SHIP_MESSAGE = "配送方法を選んでください。";
-const JAPANPOST_ONLY = "郵便局留めで選べるのは、日本郵便の配送方法だけです。";
 
 const FIELD_MESSAGES: Record<string, string> = {
   name: "お名前を入れてください（30字まで）。",
@@ -104,7 +115,7 @@ const POST_OFFICE_MESSAGES: Record<string, string> = {
 
 function messageOf(path: readonly PropertyKey[] | undefined, postOffice: boolean): string {
   const [top, field] = path ?? [];
-  if (top === "ship") return SHIP_MESSAGE;
+  if (top === "ships") return SHIP_MESSAGE;
   if (top !== "address") return "カートの中身と支払い方法を確かめてください。";
   const messages = postOffice ? POST_OFFICE_MESSAGES : FIELD_MESSAGES;
   return (typeof field === "string" && messages[field]) || "お届け先を確かめてください。";
@@ -121,9 +132,12 @@ function isPostOffice(input: unknown): boolean {
 export function parsePlaceInput(input: unknown): { ok: true; data: PlaceOrderData } | { ok: false; message: string } {
   const parsed = PlaceInput.safeParse(input);
   if (!parsed.success) return { ok: false, message: messageOf(parsed.error.issues[0]?.path, isPostOffice(input)) };
-  // 郵便局留めは日本郵便だけ（DB も pantia:bad_ship で止める）
-  if (parsed.data.address.delivery === "post_office" && shipMethodOf(parsed.data.ship)?.carrier !== "japanpost") {
-    return { ok: false, message: JAPANPOST_ONLY };
+  // 郵便局留めはレターパックだけ（DB も pantia:bad_ship で止める）
+  if (
+    parsed.data.address.delivery === "post_office" &&
+    Object.values(parsed.data.ships).some((ship) => !POST_OFFICE_SHIPS.includes(ship))
+  ) {
+    return { ok: false, message: POST_OFFICE_ONLY };
   }
   return { ok: true, data: parsed.data };
 }

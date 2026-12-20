@@ -46,8 +46,10 @@ async function fillAndPlace(page: Page): Promise<void> {
   await page.getByLabel("都道府県").selectOption(ADDRESS.prefecture);
   await page.getByLabel("市区町村・番地").fill(ADDRESS.address1);
   await page.getByLabel("電話番号").fill(ADDRESS.phone);
-  // 配送方法（2026-12-20〜 必須）。着払いなら合計は今までと同じ
-  await page.getByRole("radio", { name: /送料着払いゆうパック/ }).check();
+  // 配送方法（2026-12-20〜 必須。箱 = 出品者ごとに1つ）。最初の選択肢は着払いゆうパックなので、合計は今までと同じ
+  for (const group of await page.getByRole("radiogroup", { name: /配送方法/ }).all()) {
+    await group.getByRole("radio").first().check();
+  }
   await page.getByRole("checkbox", { name: /を確かめました/ }).check();
   await page.getByRole("button", { name: "注文を確定してお支払いへ" }).click();
 }

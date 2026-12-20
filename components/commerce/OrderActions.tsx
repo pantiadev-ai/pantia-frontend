@@ -9,13 +9,26 @@ import { completeOrder, postReview, prepareOrder, sellerCancelOrder, shipOrder }
 import { CARRIERS } from "@/lib/labels";
 
 /** defaultCarrier: 購入者が選んだ配送方法の配送会社（郵便局留めなら日本郵便）。最初から選んでおく */
-export function SellerActions({ orderId, status, defaultCarrier }: { orderId: string; status: string; defaultCarrier?: string }) {
+export function SellerActions({
+  orderId,
+  status,
+  defaultCarrier,
+  boxOthers = 0,
+}: {
+  orderId: string;
+  status: string;
+  defaultCarrier?: string;
+  /** 同じ箱でまだ発送していない、ほかの注文の数（0030。1つの箱で送り、送料は1回） */
+  boxOthers?: number;
+}) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
   const [carrier, setCarrier] = useState<string>(defaultCarrier ?? "");
   const [tracking, setTracking] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [wholeBox, setWholeBox] = useState(true);
+  const together = boxOthers > 0 && wholeBox;
   const refresh = () => router.refresh();
 
   function ship(e: FormEvent) {
@@ -23,7 +36,7 @@ export function SellerActions({ orderId, status, defaultCarrier }: { orderId: st
     if (!carrier) return setError("配送会社を選んでください。");
     if (!tracking.trim()) return setError("追跡番号を入れてください。");
     if (!window.confirm("発送の連絡をします。購入者にお知らせが届きます。よろしいですか？")) return;
-    run(() => shipOrder(orderId, carrier, tracking), refresh);
+    run(() => shipOrder(orderId, carrier, tracking, together), refresh);
   }
 
   function cancel(e: FormEvent) {
@@ -41,6 +54,12 @@ export function SellerActions({ orderId, status, defaultCarrier }: { orderId: st
         <>
           {/* ①→② の順に進める（先方の声 ㉚ 2026-12-01）。①の前は②を押せない。DB は paid からの発送も受け付けるが、画面では順番を守らせる */}
           <p className="sub">支払いが済みました。次の順に進めてください。</p>
+          {boxOthers > 0 && (
+            <label className="check">
+              <input type="checkbox" checked={wholeBox} onChange={(e) => setWholeBox(e.target.checked)} />
+              <span>同じ箱の注文（ほか{boxOthers}件）もまとめて進める（1つの箱で送り、発送の連絡も1回）</span>
+            </label>
+          )}
           <ol className="ship-steps">
             <li className={`ship-step${status === "paid" ? " current" : " done"}`} data-testid="ship-step-1">
               <div className="ship-step-head">
@@ -54,7 +73,7 @@ export function SellerActions({ orderId, status, defaultCarrier }: { orderId: st
                   <p className="hint">
                     押すと、購入者に「発送の準備に入りました」と届きます。まだ発送したことにはならないので、先に押して大丈夫です。
                   </p>
-                  <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => prepareOrder(orderId), refresh)}>
+                  <button type="button" className="btn primary" disabled={pending} onClick={() => run(() => prepareOrder(orderId, together), refresh)}>
                     発送の準備を始める
                   </button>
                 </div>

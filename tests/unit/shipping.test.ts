@@ -5,6 +5,10 @@ import {
   normalizePostOffice,
   postOfficeLabel,
   SHIP_METHODS,
+  autoCompleteDaysFor,
+  POST_OFFICE_AUTO_COMPLETE_DAYS,
+  shipAllowed,
+  shipBlockReason,
   shipMethodOf,
   shipMethodsFor,
   shipFeeText,
@@ -37,12 +41,47 @@ test("名前は先方の文のとおり（条件のかっこ書きつき）", ()
   );
 });
 
-test("郵便局留めで選べるのは日本郵便の3つだけ。自宅などは5つ全部", () => {
-  assert.deepEqual(
-    shipMethodsFor("post_office").map((m) => m.value),
-    ["yupack_cod", "letterpack_plus", "letterpack_light"],
-  );
-  assert.equal(shipMethodsFor("home").length, 5);
+const PLAIN = { anonymous: false, cool: false };
+const values = (ms: { value: string }[]) => ms.map((m) => m.value);
+
+test("郵便局留めで選べるのはレターパックの2つだけ。自宅などはクール便を除く4つ", () => {
+  assert.deepEqual(values(shipMethodsFor("post_office", PLAIN)), ["letterpack_plus", "letterpack_light"]);
+  assert.deepEqual(values(shipMethodsFor("home", PLAIN)), ["yupack_cod", "letterpack_plus", "letterpack_light", "yamato_cod"]);
+});
+
+test("クール便の商品が入った箱は、クール ヤマト宅急便だけ（DB の ship_method_allowed と同じ）", () => {
+  assert.deepEqual(values(shipMethodsFor("home", { anonymous: false, cool: true })), ["yamato_cool_cod"]);
+});
+
+test("クール便の商品は、匿名配送とも郵便局留めとも一緒に選べない。理由を出す", () => {
+  assert.deepEqual(values(shipMethodsFor("post_office", { anonymous: false, cool: true })), []);
+  assert.deepEqual(values(shipMethodsFor("home", { anonymous: true, cool: true })), []);
+  assert.match(shipBlockReason("post_office", { anonymous: false, cool: true }) ?? "", /郵便局留め/);
+  assert.match(shipBlockReason("home", { anonymous: true, cool: true }) ?? "", /匿名配送/);
+  assert.equal(shipBlockReason("home", { anonymous: false, cool: true }), null);
+  assert.equal(shipBlockReason("home", PLAIN), null);
+});
+
+test("匿名配送の箱は着払いを出さない（レターパックの2つだけ）", () => {
+  assert.deepEqual(values(shipMethodsFor("home", { anonymous: true, cool: false })), ["letterpack_plus", "letterpack_light"]);
+  assert.deepEqual(values(shipMethodsFor("post_office", { anonymous: true, cool: false })), ["letterpack_plus", "letterpack_light"]);
+});
+
+test("選べるかを1つずつ確かめる", () => {
+  assert.equal(shipAllowed("letterpack_plus", "home", { anonymous: true, cool: false }), true);
+  assert.equal(shipAllowed("yupack_cod", "home", { anonymous: true, cool: false }), false);
+  assert.equal(shipAllowed("yupack_cod", "post_office", PLAIN), false);
+  assert.equal(shipAllowed("yamato_cool_cod", "home", PLAIN), false);
+  assert.equal(shipAllowed("letterpack_plus", "home", { anonymous: false, cool: true }), false);
+  assert.equal(shipAllowed("yamato_cod", "post_office", PLAIN), false);
+  assert.equal(shipAllowed("sagawa", "home", PLAIN), false);
+});
+
+test("郵便局留めの自動の取引完了は発送から14日（設定の日数のほうが長ければ設定の日数）", () => {
+  assert.equal(POST_OFFICE_AUTO_COMPLETE_DAYS, 14);
+  assert.equal(autoCompleteDaysFor("post_office", 7), 14);
+  assert.equal(autoCompleteDaysFor("post_office", 20), 20);
+  assert.equal(autoCompleteDaysFor("home", 7), 7);
 });
 
 test("知らない配送方法は null", () => {
@@ -76,4 +115,6 @@ test("規約・表記の送料の文に、レターパックの額と着払い�
   assert.match(t, /レターパックプラス ¥600/);
   assert.match(t, /レターパックライト ¥430/);
   assert.match(t, /着払い/);
+  assert.match(t, /同じ出品者の商品は、まとめて1回/);
+  assert.match(t, /匿名配送/);
 });

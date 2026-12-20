@@ -48,7 +48,7 @@ export default async function PayoutPage() {
       .order("requested_at", { ascending: false })
       .limit(HISTORY_LIMIT),
     // 受け取り待ち：発送済みで、まだ取引が完了していない（売上は完了したときに申請できる額に入る）
-    supabase.from("orders").select("seller_net, shipped_at").eq("seller_id", viewer.id).eq("status", "shipped"),
+    supabase.from("orders").select("seller_net, shipped_at, delivery").eq("seller_id", viewer.id).eq("status", "shipped"),
   ]);
   if (bankRes.error) console.error("[payout] bank", bankRes.error.message);
   if (payoutsRes.error) console.error("[payout] history", payoutsRes.error.message);
@@ -114,7 +114,7 @@ export default async function PayoutPage() {
             <strong>
               受け取り待ち（発送済み）{yen(pending.amount)}（{num(pending.count)}件）
             </strong>
-            ：{pendingSalesNote(settings.autoCompleteDays, pending.earliest)}
+            ：{pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"))}
           </div>
         )}
         <PayoutRequestForm

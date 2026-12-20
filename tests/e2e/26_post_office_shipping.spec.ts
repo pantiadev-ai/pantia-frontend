@@ -1,7 +1,9 @@
-/* 郵便局留めと配送方法（担当 B・0030。先方の依頼 2026-12-20）。
-   ・購入の画面: 受け取り方に「郵便局留め」。選んだときだけ受取先の欄と注意書きが出て、配送方法は日本郵便の3つだけになる
-   ・配送方法で送料が決まり、合計に足される（商品1点ごと）
-   ・出品者の取引画面: 郵便局留めなら自宅住所ではなく「局の住所・〇〇郵便局留・購入者の氏名」と「日本郵便で発送して」の注意
+/* 郵便局留めと配送方法（担当 B・0030・0031。先方の依頼と社長の答え 2026-12-20）。
+   ・購入の画面: 受け取り方に「郵便局留め」。選んだときだけ受取先の欄と注意書きが出て、配送方法はレターパックの2つだけになる
+   ・配送方法は発送のまとまり（箱 = 出品者 × 匿名配送か）ごとに選ぶ。送料は箱に1回
+   ・匿名配送は着払いなし。クール便の商品はクール ヤマト宅急便だけ（匿名配送・郵便局留めとは一緒に選べない）
+   ・出品者の取引画面: 郵便局留めなら自宅住所ではなく「局の住所・〇〇郵便局留・購入者の氏名」と「日本郵便で発送して」の注意。
+     同じ箱の注文はまとめて発送の準備・発送ができる（追跡番号は1つ）
    試験の値は作り物（実在しない局・番地）。 */
 import type { Page } from "@playwright/test";
 import { freshUser, lit, loginAs, seedListing, sql, type Cast } from "./_db";
@@ -16,9 +18,29 @@ const PO = {
   address1: "新宿区試験町9-9-9",
   name: "試験 花子",
 };
+const PO_ADDRESS = {
+  delivery: "post_office",
+  post_office: PO.postOffice,
+  name: PO.name,
+  postal: PO.postal,
+  prefecture: PO.prefecture,
+  address1: PO.address1,
+  address2: "",
+  phone: "",
+};
 
-async function seedCart(user: Cast, listingId: string): Promise<void> {
-  await sql(`insert into public.cart_items (user_id, listing_id) values (${lit(user.id)}, ${lit(listingId)}) on conflict do nothing`);
+async function seedCart(user: Cast, listingId: string, options: Record<string, unknown> = {}): Promise<void> {
+  await sql(
+    `insert into public.cart_items (user_id, listing_id, options) values (${lit(user.id)}, ${lit(listingId)}, ${lit(JSON.stringify(options))}::jsonb) on conflict do nothing`,
+  );
+}
+
+async function fillHome(page: Page): Promise<void> {
+  await page.getByLabel("お名前").fill(ADDRESS.name);
+  await page.getByLabel("郵便番号").fill(ADDRESS.postal);
+  await page.getByLabel("都道府県").selectOption(ADDRESS.prefecture);
+  await page.getByLabel("市区町村・番地").fill(ADDRESS.address1);
+  await page.getByLabel("電話番号").fill(ADDRESS.phone);
 }
 
 async function fillPostOffice(page: Page): Promise<void> {
@@ -30,17 +52,21 @@ async function fillPostOffice(page: Page): Promise<void> {
   await page.getByLabel("受取人氏名（フルネーム）").fill(PO.name);
 }
 
-/** 郵便局留め・支払い済みの注文を DB の関数で作る */
-async function seedPaidPostOffice(buyer: Cast, listingId: string, ship = "letterpack_plus"): Promise<{ orderId: string; total: number }> {
-  const items = JSON.stringify([{ listing_id: listingId, options: {} }]);
-  const addr = JSON.stringify({ delivery: "post_office", post_office: PO.postOffice, name: PO.name, postal: PO.postal,
-    prefecture: PO.prefecture, address1: PO.address1, address2: "", phone: "", ship });
-  const [c] = await sql<{ group_id: string; total: number; id: string }>(`
-    with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(addr)}::jsonb) as r)
-    select r ->> 'group_id' as group_id, (r ->> 'total')::int as total, r -> 'order_ids' ->> 0 as id from c`);
+/** 支払い済みの注文を DB の関数で作る（配送方法は物ごと。既定は郵便局留め・レターパックプラス） */
+async function seedPaid(
+  buyer: Cast,
+  listingIds: string[],
+  ship = "letterpack_plus",
+  address: Record<string, string> = PO_ADDRESS,
+): Promise<{ orderIds: string[]; total: number }> {
+  const items = JSON.stringify(listingIds.map((id) => ({ listing_id: id, options: {}, ship })));
+  const [c] = await sql<{ group_id: string; total: number; ids: string[] }>(`
+    with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(JSON.stringify(address))}::jsonb) as r)
+    select r ->> 'group_id' as group_id, (r ->> 'total')::int as total,
+           array(select jsonb_array_elements_text(r -> 'order_ids')) as ids from c`);
   const [m] = await sql<{ r: string }>(`select public.mark_group_paid(${lit(c.group_id)}, 'e2e', ${Number(c.total)}) as r`);
   if (m.r !== "paid") throw new Error(`支払い済みにできませんでした: ${m.r}`);
-  return { orderId: c.id, total: Number(c.total) };
+  return { orderIds: c.ids, total: Number(c.total) };
 }
 
 const kv = (page: Page, label: string) =>
@@ -49,8 +75,10 @@ const kv = (page: Page, label: string) =>
     .filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) })
     .locator("xpath=following-sibling::dd[1]");
 
+const submitButton = (page: Page) => page.getByRole("button", { name: "注文を確定してお支払いへ" });
+
 test.describe("郵便局留めと配送方法", () => {
-  test("郵便局留めを選ぶと受取先の欄と注意書きが出て、配送方法は日本郵便だけ。レターパックの送料が合計に入って注文できる", async ({ page, context }) => {
+  test("郵便局留めを選ぶと受取先の欄と注意書きが出て、配送方法はレターパックだけ。送料が合計に入って注文できる", async ({ page, context }) => {
     const { seller, buyer } = await freshPair();
     const id = await seedListing(seller, { title: `E2E局留め ${rand()}`, price: 3000 });
     await seedCart(buyer, id);
@@ -58,42 +86,42 @@ test.describe("郵便局留めと配送方法", () => {
     await page.goto(`/checkout?items=${id}`);
 
     const ships = page.getByRole("radiogroup", { name: "配送方法" }).getByRole("radio");
-    // 自宅などに届けるときは5つ。郵便局留めの欄は出ない
-    await expect(ships).toHaveCount(5);
+    // 自宅などに届けるときは4つ（クール便の商品でないので、クール ヤマト宅急便は出ない）。郵便局留めの欄は出ない
+    await expect(ships).toHaveCount(4);
+    await expect(page.getByRole("radio", { name: /クール/ })).toHaveCount(0);
     await expect(page.getByLabel("受取郵便局名")).toHaveCount(0);
-    await page.getByRole("radio", { name: /ヤマト宅急便/ }).first().check();
+    await page.getByRole("radio", { name: /送料着払いゆうパック/ }).check();
 
     await page.getByRole("radio", { name: /郵便局留め/ }).check();
-    await expect(ships).toHaveCount(3);
-    await expect(page.getByRole("radio", { name: /ヤマト/ })).toHaveCount(0);
+    await expect(ships).toHaveCount(2);
+    await expect(page.getByRole("radio", { name: /ヤマト|ゆうパック/ })).toHaveCount(0);
     // 自宅のお届け先の欄は消え、郵便局の欄と注意書きが出る
     await expect(page.getByLabel("お名前")).toHaveCount(0);
     const note = page.getByRole("note", { name: "郵便局留めの注意" });
-    await expect(note).toContainText("日本郵便");
+    await expect(note).toContainText("レターパック");
     await expect(note).toContainText("本人確認書類");
     await expect(note).toContainText("原則10日間");
     await expect(page.getByLabel("電話番号（任意）")).toBeVisible();
 
     // 欄の誤りは郵便局留めの欄の名前で返す
     await page.getByRole("checkbox", { name: /を確かめました/ }).check();
-    const submit = page.getByRole("button", { name: "注文を確定してお支払いへ" });
-    await submit.click();
+    await submitButton(page).click();
     await expect(formAlert(page)).toHaveText("受取郵便局名は「〇〇郵便局」の形で入れてください（30字まで）。");
 
     await fillPostOffice(page);
-    await submit.click();
-    // 郵便局留めに切り替えたので、選んでいたヤマトは外れている
+    await submitButton(page).click();
+    // 郵便局留めに切り替えたので、選んでいた着払いゆうパックは外れている
     await expect(formAlert(page)).toHaveText("配送方法を選んでください。");
 
     await page.getByRole("radio", { name: /レターパックプラス/ }).check();
     await expect(kv(page, "お支払い合計（税込）")).toHaveText("¥3,600");
-    await submit.click();
+    await submitButton(page).click();
     await expect(page).toHaveURL(/\/checkout\/mock\?group=[0-9a-f-]{36}$/);
     const group = new URL(page.url()).searchParams.get("group")!;
-    const [o] = await sql<{ id: string; ship_method: string; shipping_fee: number; total: number; seller_net: number; fee: number }>(
-      `select id, ship_method, shipping_fee, total, seller_net, fee from public.orders where group_id = ${lit(group)}`,
+    const [o] = await sql<{ id: string; ship_method: string; shipping_fee: number; total: number; seller_net: number; fee: number; delivery: string }>(
+      `select id, ship_method, shipping_fee, total, seller_net, fee, delivery from public.orders where group_id = ${lit(group)}`,
     );
-    expect(o).toMatchObject({ ship_method: "letterpack_plus", shipping_fee: 600, total: 3600 });
+    expect(o).toMatchObject({ ship_method: "letterpack_plus", shipping_fee: 600, total: 3600, delivery: "post_office" });
     // 送料の行き先は仮に出品者（手数料なし）
     expect(o.seller_net).toBe(3000 - o.fee + 600);
     const [a] = await sql<{ delivery: string; post_office: string; name: string; postal: string; phone: string }>(
@@ -105,7 +133,7 @@ test.describe("郵便局留めと配送方法", () => {
     expect(saved.n).toBe(0);
   });
 
-  test("まとめ買いでは送料が1点ごとにかかり、合計に出る（レターパックライト × 2点）", async ({ page, context }) => {
+  test("同じ出品者の2点は1つの箱で、送料は1回（レターパックライト ¥430）", async ({ page, context }) => {
     const { seller, buyer } = await freshPair();
     const a = await seedListing(seller, { price: 3000 });
     const b = await seedListing(seller, { price: 2000 });
@@ -113,35 +141,98 @@ test.describe("郵便局留めと配送方法", () => {
     await seedCart(buyer, b);
     await loginAs(context, buyer);
     await page.goto(`/checkout?items=${a},${b}`);
-    await page.getByLabel("お名前").fill(ADDRESS.name);
-    await page.getByLabel("郵便番号").fill(ADDRESS.postal);
-    await page.getByLabel("都道府県").selectOption(ADDRESS.prefecture);
-    await page.getByLabel("市区町村・番地").fill(ADDRESS.address1);
-    await page.getByLabel("電話番号").fill(ADDRESS.phone);
+    await fillHome(page);
+    // 箱は1つなので、配送方法の欄も1つ
+    await expect(page.getByRole("radiogroup", { name: /配送方法/ })).toHaveCount(1);
+    await expect(page.getByText("この2点は1つの箱で届き、送料は1回です。")).toBeVisible();
     await page.getByRole("radio", { name: /レターパックライト/ }).check();
-    await expect(kv(page, "送料（¥430 × 2点）")).toHaveText("¥860");
-    await expect(kv(page, "お支払い合計（税込）")).toHaveText("¥5,860");
+    await expect(kv(page, "送料")).toHaveText("¥430");
+    await expect(kv(page, "お支払い合計（税込）")).toHaveText("¥5,430");
     await page.getByRole("checkbox", { name: /を確かめました/ }).check();
-    await page.getByRole("button", { name: "注文を確定してお支払いへ" }).click();
+    await submitButton(page).click();
     await expect(page).toHaveURL(/\/checkout\/mock\?group=[0-9a-f-]{36}$/);
     const group = new URL(page.url()).searchParams.get("group")!;
-    const rows = await sql<{ shipping_fee: number; total: number }>(
-      `select shipping_fee, total from public.orders where group_id = ${lit(group)} order by total`,
+    const rows = await sql<{ shipping_fee: number; total: number; ship_method: string; same_box: boolean }>(
+      `select shipping_fee, total, ship_method,
+              (select count(distinct shipment_id) = 1 from public.orders where group_id = ${lit(group)}) as same_box
+       from public.orders where group_id = ${lit(group)} order by total`,
     );
     expect(rows).toEqual([
-      { shipping_fee: 430, total: 2430 },
-      { shipping_fee: 430, total: 3430 },
+      { shipping_fee: 0, total: 2000, ship_method: "letterpack_light", same_box: true },
+      { shipping_fee: 430, total: 3430, ship_method: "letterpack_light", same_box: true },
     ]);
+  });
+
+  test("出品者が違えば箱ごとに配送方法を選び、送料も箱ごと。匿名配送の箱は着払いを出さない", async ({ page, context }) => {
+    const { seller, buyer } = await freshPair();
+    const other = await freshUser("b-sel", { role: "seller" });
+    const a = await seedListing(seller, { price: 3000, set: "anonymous_ok = true" });
+    const b = await seedListing(other, { price: 2000 });
+    await seedCart(buyer, a, { anonymous: true });
+    await seedCart(buyer, b);
+    await loginAs(context, buyer);
+    await page.goto(`/checkout?items=${a},${b}`);
+    await fillHome(page);
+    const groups = page.getByRole("radiogroup", { name: /配送方法/ });
+    await expect(groups).toHaveCount(2);
+    const anon = page.getByRole("radiogroup", { name: /匿名配送/ });
+    // 匿名配送の箱はレターパックの2つだけ
+    await expect(anon.getByRole("radio")).toHaveCount(2);
+    await expect(anon.getByRole("radio", { name: /着払い/ })).toHaveCount(0);
+    await anon.getByRole("radio", { name: /レターパックプラス/ }).check();
+    // 匿名配送でない箱（別の出品者）は着払いも選べる
+    const plain = page.getByRole("radiogroup", { name: /^配送方法（(?!.*匿名配送).*）$/ });
+    await expect(plain.getByRole("radio")).toHaveCount(4);
+    await plain.getByRole("radio", { name: /レターパックライト/ }).check();
+    await expect(kv(page, "送料（2箱分）")).toHaveText("¥1,030");
+    await page.getByRole("checkbox", { name: /を確かめました/ }).check();
+    await submitButton(page).click();
+    await expect(page).toHaveURL(/\/checkout\/mock\?group=[0-9a-f-]{36}$/);
+    const group = new URL(page.url()).searchParams.get("group")!;
+    const rows = await sql<{ anonymous: boolean; ship_method: string; shipping_fee: number }>(
+      `select anonymous, ship_method, shipping_fee from public.orders where group_id = ${lit(group)} order by anonymous`,
+    );
+    expect(rows).toEqual([
+      { anonymous: false, ship_method: "letterpack_light", shipping_fee: 430 },
+      { anonymous: true, ship_method: "letterpack_plus", shipping_fee: 600 },
+    ]);
+  });
+
+  test("クール便の商品はクール ヤマト宅急便だけ。匿名配送・郵便局留めとは一緒に選べず、理由が出る", async ({ page, context }) => {
+    const { seller, buyer } = await freshPair();
+    const cool = await seedListing(seller, { price: 3000, set: "cool_shipping = true, anonymous_ok = true" });
+    await seedCart(buyer, cool);
+    await loginAs(context, buyer);
+    await page.goto(`/checkout?items=${cool}`);
+    const ships = page.getByRole("radiogroup", { name: "配送方法" }).getByRole("radio");
+    await expect(ships).toHaveCount(1);
+    await expect(ships.first()).toHaveAccessibleName(/クール ヤマト宅急便/);
+
+    // 郵便局留めにすると選べる物が無くなり、理由が出る（注文もできない）
+    await fillPostOffice(page);
+    await expect(page.getByRole("radiogroup", { name: "配送方法" })).toHaveCount(0);
+    const reason = page.getByRole("note", { name: "配送方法の注意" });
+    await expect(reason).toContainText("クール便の商品は、クール ヤマト宅急便（送料着払い）だけで送ります。郵便局留めとは一緒に選べません。");
+    await page.getByRole("checkbox", { name: /を確かめました/ }).check();
+    await submitButton(page).click();
+    await expect(formAlert(page)).toContainText("郵便局留めとは一緒に選べません");
+
+    // 匿名配送を付けたカートも同じ
+    await sql(`update public.cart_items set options = '{"anonymous":true}'::jsonb where user_id = ${lit(buyer.id)} and listing_id = ${lit(cool)}`);
+    await page.goto(`/checkout?items=${cool}`);
+    await expect(page.getByRole("note", { name: "配送方法の注意" })).toContainText("匿名配送とは一緒に選べません。カートで匿名配送を外すと買えます。");
   });
 
   test("出品者の取引画面: 郵便局留めは局の住所・〇〇郵便局留・購入者の氏名と「日本郵便で発送して」が出て、配送会社は日本郵便が選ばれている", async ({ page, context }) => {
     const { seller, buyer } = await freshPair();
     const id = await seedListing(seller, { price: 3000 });
-    const { orderId } = await seedPaidPostOffice(buyer, id);
+    const {
+      orderIds: [orderId],
+    } = await seedPaid(buyer, [id]);
 
     await loginAs(context, seller);
     await page.goto(`/orders/${orderId}`);
-    await expect(page.getByText("郵便局留めの注文です。日本郵便（ゆうパック・レターパック等）で発送してください。")).toBeVisible();
+    await expect(page.getByText("郵便局留めの注文です。日本郵便（購入者が選んだレターパック）で発送してください。")).toBeVisible();
     await expect(page.getByText(`〒${PO.postal}`)).toBeVisible();
     const address = page.getByTestId("order-address");
     await expect(address).toContainText(`${PO.prefecture}${PO.address1}`);
@@ -165,7 +256,10 @@ test.describe("郵便局留めと配送方法", () => {
   test("着払いの注文は、出品者に「送料着払いで発送して」と出て、合計に送料は入らない", async ({ page, context }) => {
     const { seller, buyer } = await freshPair();
     const id = await seedListing(seller, { price: 3000 });
-    const { orderId, total } = await seedPaidPostOffice(buyer, id, "yupack_cod");
+    const {
+      orderIds: [orderId],
+      total,
+    } = await seedPaid(buyer, [id], "yupack_cod", ADDRESS);
     expect(total).toBe(3000);
     await loginAs(context, seller);
     await page.goto(`/orders/${orderId}`);
@@ -173,10 +267,38 @@ test.describe("郵便局留めと配送方法", () => {
     await expect(kv(page, "送料（日本郵便 送料着払いゆうパック）")).toHaveText("着払い（受け取りのときに払う）");
   });
 
-  test("出品の画面の価格設定に、送料の行き先の一言が出る", async ({ page, context }) => {
+  test("出品者は同じ箱の注文を、まとめて発送の準備・発送できる（追跡番号は1つ）", async ({ page, context }) => {
+    const { seller, buyer } = await freshPair();
+    const a = await seedListing(seller, { price: 3000 });
+    const b = await seedListing(seller, { price: 2000 });
+    const { orderIds } = await seedPaid(buyer, [a, b], "letterpack_light", ADDRESS);
+    page.on("dialog", (d) => void d.accept());
+    await loginAs(context, seller);
+    await page.goto(`/orders/${orderIds[1]}`);
+    // 送料の付いていない方の注文: 同じ箱の注文と、送料は払い済みの一言が出る
+    await expect(page.getByTestId("box-orders")).toBeVisible();
+    await expect(page.getByTestId("ship-method")).toContainText("送料は同じ箱の注文で払い済みです");
+    const together = page.getByRole("checkbox", { name: /同じ箱の注文（ほか1件）もまとめて進める/ });
+    await expect(together).toBeChecked();
+    await page.getByRole("button", { name: "発送の準備を始める" }).click();
+    await expect(page.getByText("同じ箱の注文（2件）を発送準備中にしました。")).toBeVisible();
+    await page.getByLabel("追跡番号").fill("E2E-BOX-0001");
+    await page.getByRole("button", { name: "発送を連絡する" }).click();
+    await expect(page.getByText("同じ箱の注文（2件）を発送済みにしました。購入者にお知らせしました。")).toBeVisible();
+    const rows = await sql<{ status: string; tracking_no: string; carrier: string }>(
+      `select status, tracking_no, carrier from public.orders where id in (${orderIds.map(lit).join(", ")})`,
+    );
+    expect(rows).toEqual([
+      { status: "shipped", tracking_no: "E2E-BOX-0001", carrier: "japanpost" },
+      { status: "shipped", tracking_no: "E2E-BOX-0001", carrier: "japanpost" },
+    ]);
+  });
+
+  test("出品の画面の価格設定に送料の行き先の一言、クール便の説明に配送方法の決まりが出る", async ({ page, context }) => {
     const seller = await freshUser("b-sel", { role: "seller" });
     await loginAs(context, seller);
     await page.goto("/listings/new");
     await expect(page.getByText(/送料（¥600・¥430）が受け取り額に足されます（手数料はかかりません）/)).toBeVisible();
+    await expect(page.getByText(/ONの商品は、クール ヤマト宅急便（送料着払い）だけで送ります/)).toBeVisible();
   });
 });

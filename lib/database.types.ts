@@ -1017,6 +1017,7 @@ export type Database = {
           category: string
           completed_at: string | null
           created_at: string
+          delivery: string
           expires_at: string
           extras_fee: number
           fee: number
@@ -1036,6 +1037,7 @@ export type Database = {
           refunded_at: string | null
           seller_id: string
           seller_net: number
+          shipment_id: string
           ship_method: string | null
           shipped_at: string | null
           shipping_fee: number
@@ -1063,6 +1065,7 @@ export type Database = {
           category: string
           completed_at?: string | null
           created_at?: string
+          delivery?: string
           expires_at: string
           extras_fee?: number
           fee: number
@@ -1082,6 +1085,7 @@ export type Database = {
           refunded_at?: string | null
           seller_id: string
           seller_net: number
+          shipment_id?: string
           ship_method?: string | null
           shipped_at?: string | null
           shipping_fee?: number
@@ -1109,6 +1113,7 @@ export type Database = {
           category?: string
           completed_at?: string | null
           created_at?: string
+          delivery?: string
           expires_at?: string
           extras_fee?: number
           fee?: number
@@ -1128,6 +1133,7 @@ export type Database = {
           refunded_at?: string | null
           seller_id?: string
           seller_net?: number
+          shipment_id?: string
           ship_method?: string | null
           shipped_at?: string | null
           shipping_fee?: number
@@ -2528,6 +2534,7 @@ export type Database = {
         Returns: undefined
       }
       prepare_order: { Args: { p_order: string }; Returns: undefined }
+      prepare_shipment: { Args: { p_order: string }; Returns: number }
       proxy_mark_handed_over: { Args: { p_user: string }; Returns: boolean }
       quote_listing: {
         Args: { p_listing: string; p_opts: Json }
@@ -2590,6 +2597,10 @@ export type Database = {
       ship_order: {
         Args: { p_carrier: string; p_order: string; p_tracking: string }
         Returns: undefined
+      }
+      ship_shipment: {
+        Args: { p_carrier: string; p_order: string; p_tracking: string }
+        Returns: number
       }
       spam_hold: { Args: { p_text: string }; Returns: boolean }
       submit_kyc: {

@@ -47,14 +47,21 @@ function transferGroups(
 }
 
 /** 金額の欄: 購入者が払った額（total）。オプションがあれば、うちオプションの額も出す（先方の声 ㊳ 2026-12-04。内訳は詳細で見る） */
-function OrderAmount({ total, basePrice }: { total: number; basePrice: number }) {
-  const options = total - basePrice;
+/** 合計と内訳（オプション・送料は別に出す。送料は同じ箱の最初の注文にだけ付く。0030） */
+function OrderAmount({ total, basePrice, shippingFee }: { total: number; basePrice: number; shippingFee: number }) {
+  const options = total - basePrice - shippingFee;
+  const note = { fontSize: 12, fontWeight: 400, whiteSpace: "nowrap" } as const;
   return (
     <>
       {yen(total)}
       {options > 0 && (
-        <div className="adm-muted" style={{ fontSize: 12, fontWeight: 400, whiteSpace: "nowrap" }}>
+        <div className="adm-muted" style={note}>
           うちオプション {yen(options)}
+        </div>
+      )}
+      {shippingFee > 0 && (
+        <div className="adm-muted" style={note}>
+          うち送料 {yen(shippingFee)}
         </div>
       )}
     </>
@@ -79,7 +86,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
   const [from, to] = rangeOf(page);
 
   const service = createServiceClient();
-  const cols = "id, order_no, title, total, base_price, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
+  const cols = "id, order_no, title, total, base_price, shipping_fee, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
   let query = service.from("orders").select(cols, { count: "exact" });
   if (status) query = query.eq("status", status);
   if (method) query = query.eq("payment_method", method);
@@ -229,7 +236,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     <td>{who(o.buyer_id)}</td>
                     <td>{excerpt(o.title, 24)}</td>
                     <td className="adm-price">
-                      <OrderAmount total={o.total} basePrice={o.base_price} />
+                      <OrderAmount total={o.total} basePrice={o.base_price} shippingFee={o.shipping_fee} />
                     </td>
                     <td>{labelOf(PAYMENT_METHODS, o.payment_method) || o.payment_method}</td>
                     <td className="adm-muted">{dateTimeJst(o.cancelled_at)}</td>
@@ -336,7 +343,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     <td>{who(o.seller_id)}</td>
                     <td>{excerpt(o.title, 24)}</td>
                     <td className="adm-price">
-                      <OrderAmount total={o.total} basePrice={o.base_price} />
+                      <OrderAmount total={o.total} basePrice={o.base_price} shippingFee={o.shipping_fee} />
                     </td>
                     <td className="adm-muted">{dateTimeJst(o.created_at)}</td>
                     <td>

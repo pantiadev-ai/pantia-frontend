@@ -28,6 +28,8 @@ export type CartLine = {
   imageUrl: string | null;
   sellerId: string | null;
   sellerName: string;
+  /** 出品で「クール便で発送」が付いている（クール ヤマト宅急便を選べる） */
+  coolShipping: boolean;
   options: ItemOptions;
   quote: Quote | null;
   /** 買えない理由（売り切れ・公開終了・オプションが使えなくなった等）。買えるなら null */
@@ -71,7 +73,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   const ids = rows.map((r) => r.listing_id);
   const { data: listings, error: lErr } = await supabase
     .from("listings")
-    .select("id, title, image_paths, seller_id, status")
+    .select("id, title, image_paths, seller_id, status, cool_shipping")
     .in("id", ids);
   if (lErr) throw new Error(lErr.message);
   const byId = new Map((listings ?? []).map((l) => [l.id, l]));
@@ -87,6 +89,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
         imageUrl: l ? listingImage(l.image_paths[0]) : null,
         sellerId: l?.seller_id ?? null,
         sellerName: l ? displayName(authors.get(l.seller_id)?.publicName) : "",
+        coolShipping: l?.cool_shipping ?? false,
         options,
         quote: null,
         problem: null,
@@ -113,7 +116,7 @@ export async function savedAddress(userId: string) {
 
 /** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない） */
 export const ORDER_COLUMNS =
-  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, ship_method, shipping_fee, shipping_fee_to";
+  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to";
 
 /** 選んだオプションの短い言い方。有料オプションの名前は extras（カートは見積もりの物）か、注文の写しから */
 export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {
