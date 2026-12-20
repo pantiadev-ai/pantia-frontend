@@ -14,7 +14,7 @@ import {
 import { yen } from "@/lib/format";
 import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { autoCompleteDaysFor, shippingChargeText } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -274,7 +274,8 @@ export default async function TermsPage() {
           <div className="prose">
             <p>
               着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、匿名配送は{yen(s.anonymousFee)}
-              です（写真・手紙は無料）。どれも商品の代金と一緒にお支払いいただきます。
+              です（写真・手紙は無料）。どれも商品の代金と一緒にお支払いいただきます。匿名配送の料金は、{ANONYMOUS_FEE_PER_BOX}。
+              同じ箱の一部の注文が取り消しになったときは、送料と匿名配送の料金は、取引中の残りの注文に付け替えます（残りが無いときは、取り消した注文と一緒に返金します）。
             </p>
           </div>
         </Sub>
@@ -331,7 +332,7 @@ export default async function TermsPage() {
         </Sub>
         <RuleList>
           <Rule kind="ok" icon="📦">
-            <strong>匿名配送オプション（推奨・{yen(s.anonymousFee)}）：</strong>
+            <strong>匿名配送オプション（推奨・{yen(s.anonymousFee)}・{ANONYMOUS_FEE_PER_BOX_SHORT}）：</strong>
             出品者は代行センターへ送り、代行センターから購入者へ転送します。出品者に購入者の住所は見えず、購入者に届く荷物の差出人は「代行センター」になります
           </Rule>
           <Rule kind="note">

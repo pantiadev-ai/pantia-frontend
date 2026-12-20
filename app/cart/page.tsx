@@ -44,6 +44,9 @@ export default async function CartPage() {
               sellerName: l.sellerName,
               optionText: optionLabels(l.options, l.quote?.extras),
               total: l.quote?.total ?? null,
+              sellerId: l.sellerId,
+              anonymous: l.options.anonymous === true,
+              anonymousFee: l.quote?.anonymousFee ?? 0,
               problem: l.problem,
             }))}
           />

@@ -2,6 +2,7 @@
 /* お届け先と支払い方法を入れて注文する。サーバーが注文を作り、決済会社の画面の URL を返すので、そこへ移る。
    受け取り方は「自宅など」と「郵便局留め」（先方の依頼 2026-12-20）。
    配送方法は発送のまとまり（箱 = 出品者 × 匿名配送か）ごとに1つ選ぶ。送料は箱に1回（社長の答え 2026-12-20）。
+   匿名配送の料金も箱に1回（0032。社長の答え 2026-12-20）。itemsTotal は箱に1回にした額をページが渡す。
    選べる物は lib/shipping.ts の shipMethodsFor（郵便局留めはレターパックだけ・匿名配送は着払いなし・
    クール便の商品が入った箱はクール ヤマト宅急便だけ）。選べる物が無い箱は理由を出す（shipBlockReason）。
    ここの合計は見せるためだけ（額は DB の create_checkout が決める） */
@@ -24,7 +25,7 @@ import {
 
 export type AddressValue = { name: string; postal: string; prefecture: string; address1: string; address2: string; phone: string };
 export type MethodChoice = { value: "card" | "bank" | "paypay" | "transfer" | "mock"; label: string; note: string };
-/** 発送のまとまり（箱）。同じ出品者・同じ匿名配送かの物は1つの箱で届き、送料は1回 */
+/** 発送のまとまり（箱）。同じ出品者・同じ匿名配送かの物は1つの箱で届き、送料（匿名配送の箱は匿名配送の料金も）は1回 */
 export type ShipUnitChoice = {
   key: string;
   sellerName: string;
@@ -52,7 +53,7 @@ export default function CheckoutForm({
   initialAddress: AddressValue | null;
   /** メンテナンス中など、受け付けないとき */
   closed: boolean;
-  /** 商品（オプション・匿名配送を含む）の合計。送料は含まない */
+  /** 商品（オプション・匿名配送を含む。匿名配送の料金は箱に1回）の合計。送料は含まない */
   itemsTotal: number;
   /** 発送のまとまり（送料は箱に1回） */
   units: ShipUnitChoice[];
@@ -234,6 +235,7 @@ export default function CheckoutForm({
       </dl>
       <p className="hint">
         送料は、同じ出品者の商品ならまとめて1回です（1つの箱で届きます）。出品者が違う商品・匿名配送の商品は、別の箱で届きます。
+        匿名配送の料金も、1つの箱につき1回です。
       </p>
 
       <hr className="divider" />
@@ -321,7 +323,11 @@ function ShipUnitField({
           ))}
         </div>
       )}
-      {unit.listingIds.length > 1 && <p className="hint">この{unit.listingIds.length}点は1つの箱で届き、送料は1回です。</p>}
+      {unit.listingIds.length > 1 && (
+        <p className="hint">
+          この{unit.listingIds.length}点は1つの箱で届き、{unit.anonymous ? "送料と匿名配送の料金" : "送料"}は1回です。
+        </p>
+      )}
       {unit.anonymous && !reason && <p className="hint">匿名配送の商品は、運営の転送先を経由するため、着払いを選べません。</p>}
       {unit.cool && !reason && <p className="hint">クール便の商品が入っているので、クール ヤマト宅急便（送料着払い）で送ります。</p>}
     </div>

@@ -8,6 +8,7 @@ import { addToCart } from "@/lib/actions/cart";
 import { quoteListing } from "@/lib/actions/catalogue";
 import { FormMessage, useAction } from "@/components/useAction";
 import { yen } from "@/lib/format";
+import { ANONYMOUS_FEE_PER_BOX } from "@/lib/shipping";
 import { optionLabel, type OptionKey } from "@/lib/listing-options";
 import type { PaidOption } from "@/lib/paid-options";
 import MessageButton from "./MessageButton";
@@ -243,6 +244,11 @@ export default function PurchasePanel(p: Props) {
           </span>
         </div>
         {breakdown ? <div className="purchase-note">🧾 <span>{breakdown}</span></div> : null}
+        {quote && quote.anonymousFee > 0 ? (
+          <div className="purchase-note" data-testid="anonymous-fee-note">
+            📦 <span>匿名配送の料金は、{ANONYMOUS_FEE_PER_BOX}。</span>
+          </div>
+        ) : null}
         {quoteError ? (
           <p className="pt-msg error" role="alert">
             {quoteError}

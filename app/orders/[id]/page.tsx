@@ -4,7 +4,9 @@
    出すのは商品・選ばれたオプション・金額の内訳・売上になる額と「発送しないで」の帯だけ。
    購入者の名前・お届け先・メッセージ・発送の操作は、入金のあとだけ。
    郵便局留め（0030）: 出品者には自宅住所ではなく「局の住所・〇〇郵便局留・購入者の氏名」を出す（受取先がそのまま order_addresses に入っている）。
-   配送方法と送料は入金前から両方に見せる。送料の行き先は注文に写した shipping_fee_to で書き分ける。 */
+   配送方法と送料は入金前から両方に見せる。送料の行き先は注文に写した shipping_fee_to で書き分ける。
+   匿名配送の料金も送料と同じく箱に1回（0032）。料金の付いていない注文には「同じ箱の注文で払い済み」と出す。
+   出品者の取り消しで料金が同じ箱の注文へ移るときは、確認の文に移る額と実際の返金の額を出す（lib/shipping.ts の boxFeeMove）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Fragment } from "react";
@@ -23,7 +25,16 @@ import { refreshGroupForBuyer, resumeUrlForBuyer } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
 import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { autoCompleteDaysFor, POST_OFFICE_NOTES, postOfficeLabel, SELLER_POST_OFFICE_NOTE, shipMethodOf } from "@/lib/shipping";
+import {
+  autoCompleteDaysFor,
+  boxFeeMove,
+  boxFeeMoveText,
+  POST_OFFICE_NOTES,
+  postOfficeLabel,
+  SELLER_POST_OFFICE_NOTE,
+  shipMethodOf,
+  type BoxOrder,
+} from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -74,13 +85,26 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     // 同じ箱で届く注文（同じ購入・同じ出品者・同じ匿名配送か。0030）。RLS で当事者の分だけ
     supabase
       .from("orders")
-      .select("id, order_no, title, status")
+      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee")
       .eq("shipment_id", order.shipment_id)
       .neq("id", id)
       .order("order_no"),
   ]);
   if (boxRes.error) console.error("[orders] box", boxRes.error.message);
   const box = boxRes.data ?? [];
+  // 同じ箱のほかの注文が匿名配送の料金を払っている（この注文は ¥0。0032）
+  const anonPaidInBox = order.anonymous && order.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
+  // 出品者が取り消すと、箱の料金（送料・匿名配送の料金）が同じ箱の注文へ移るか（DB の box_fee_target・box_fee_give と同じ決まり）
+  const asBox = (o: { id: string; order_no: number; status: string; anonymous: boolean; anonymous_fee: number; shipping_fee: number }): BoxOrder => ({
+    id: o.id,
+    orderNo: o.order_no,
+    status: o.status,
+    anonymous: o.anonymous,
+    anonymousFee: o.anonymous_fee,
+    shippingFee: o.shipping_fee,
+  });
+  const cancelMove = boxFeeMove(asBox(order), box.map(asBox));
+  const cancelNote = cancelMove ? boxFeeMoveText(cancelMove, order.total - cancelMove.shipping - cancelMove.anonymous) : null;
   // まとめて進められる、同じ箱のほかの注文（準備は支払い済みだけ、発送は支払い済み・準備中）
   const boxOthers = box.filter((b) => (order.status === "paid" ? b.status === "paid" : b.status === "paid" || b.status === "preparing")).length;
   if (addressRes.error) console.error("[orders] address", addressRes.error.message);
@@ -196,6 +220,12 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                     <dd>{yen(order.anonymous_fee)}</dd>
                   </>
                 )}
+                {anonPaidInBox && (
+                  <>
+                    <dt>匿名配送</dt>
+                    <dd>{yen(0)}（同じ箱の注文で払い済み）</dd>
+                  </>
+                )}
                 {extras.map((x) => (
                   <Fragment key={x.id}>
                     <dt>{x.name}</dt>
@@ -299,13 +329,20 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
             </section>
 
             {isSeller && (order.status === "paid" || order.status === "preparing") && (
-              <SellerActions orderId={order.id} status={order.status} defaultCarrier={ship?.carrier} boxOthers={boxOthers} />
+              <SellerActions
+                orderId={order.id}
+                status={order.status}
+                defaultCarrier={ship?.carrier}
+                boxOthers={boxOthers}
+                cancelNote={cancelNote}
+              />
             )}
             {box.length > 0 && (
               <section className="card" data-testid="box-orders">
                 <h2 className="section-title">同じ箱で届く注文</h2>
                 <p className="hint">
-                  同じ出品者の商品は、1つの箱でまとめて届きます。送料は1回で、この箱の最初の注文に付いています。
+                  同じ出品者の商品は、1つの箱でまとめて届きます。送料{order.anonymous ? "と匿名配送の料金" : ""}
+                  は箱に1回で、箱のうち料金の付いた注文1件に入っています（取り消しがあると、取引中の残りの注文へ移ります）。
                 </p>
                 <ul>
                   {box.map((b) => (

@@ -5,7 +5,7 @@ import { Hero, Section, StaticShell, Table } from "@/components/static/StaticPar
 import { payLimitText, payMethods } from "@/components/static/facts";
 import { yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
-import { shippingChargeText } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX_SHORT, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -59,7 +59,7 @@ export default async function LegalPage() {
             ["販売価格", "各商品ページに表示した金額（出品者が決めます）"],
             [
               "商品代金以外の料金",
-              `オプションを選んだ場合のみ：着用日数の延長 1日${yen(s.extendFeePerDay)}、動画 ${yen(s.videoFee)}、匿名配送 ${yen(s.anonymousFee)}。${shippingChargeText()}。インターネットの通信料はお客さまのご負担です`,
+              `オプションを選んだ場合のみ：着用日数の延長 1日${yen(s.extendFeePerDay)}、動画 ${yen(s.videoFee)}、匿名配送 ${yen(s.anonymousFee)}（${ANONYMOUS_FEE_PER_BOX_SHORT}）。${shippingChargeText()}。インターネットの通信料はお客さまのご負担です`,
             ],
             ["支払い方法", methods || "ただいま準備中です"],
             ["支払いの時期", payLimit ? `注文のときにお支払いください（期限：${payLimit}）` : "注文のときにお支払いください"],

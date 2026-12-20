@@ -419,4 +419,28 @@ select 39, '送料を入れた集計と郵便局留めの自動の取引完了�
          or has_function_privilege('authenticated', 'public.admin_dashboard(uuid,integer)', 'EXECUTE')
          or has_function_privilege('anon', 'public.seller_stats(text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 40, '匿名配送の料金は箱に1回（0032）。create_checkout は箱の最初の注文にだけ付ける。箱の料金を移す部品（取り消しの trigger と遅れた入金の mark_group_paid が使う）は search_path を固定して画面から呼べない',
+  case when to_regprocedure('public.box_fee_target(public.orders)') is null
+         or to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.box_fee_target(public.orders)'),
+                      to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'),
+                      to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)'), to_regprocedure('public.mark_group_paid(uuid,text,integer)'),
+                      to_regprocedure('public.orders_shipping_on_cancel()'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when has_function_privilege('anon', 'public.box_fee_target(public.orders)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.box_fee_target(public.orders)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.box_fee_give(uuid,public.orders,public.orders,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.box_fee_give(uuid,public.orders,public.orders,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.create_checkout(uuid,jsonb,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.mark_group_paid(uuid,text,integer)', 'EXECUTE') then 'NG'
+       -- 匿名配送の料金は箱の最初の注文にだけ（v_afee）。前の形（見積もりの料金をそのまま入れる）が残っていない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%v_afee := 0;%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) like '%(v_q ->> ''anonymous_fee'')::integer, (v_q ->> ''extras_fee'')%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%box_fee_give(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%order.anonymous_fee_moved%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%order.shipping_moved%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%box_fee_give(%late_payment%' then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_shipping_on_cancel' and tgenabled <> 'D') then 'NG'
+       else 'OK' end, ''
 order by no;
