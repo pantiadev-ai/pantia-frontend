@@ -15,6 +15,10 @@ create function pg_temp.it(p_listing uuid, p_anon boolean) returns jsonb languag
   select jsonb_build_object('listing_id', p_listing, 'options', case when p_anon then '{"anonymous":true}'::jsonb else '{}'::jsonb end,
                             'ship', 'letterpack_plus');
 $f$;
+-- 買う物1つ（匿名配送・配送方法を送らない前の画面の形。送料は 0。23 番の A10 と同じ）
+create function pg_temp.noship(p_listing uuid) returns jsonb language sql as $f$
+  select jsonb_build_object('listing_id', p_listing, 'options', '{"anonymous":true}'::jsonb);
+$f$;
 create function pg_temp.pay(p_group uuid) returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format('select public.mark_group_paid(%L, %L, %s)', p_group, 'mock:' || p_group::text,
     (select sum(total) from public.orders where group_id = p_group)));
@@ -43,8 +47,8 @@ $f$;
 
 do $t$
 declare
-  adm uuid; s1 uuid; b1 uuid; b2 uuid; b3 uuid; b4 uuid;
-  a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; a7 uuid; a8 uuid;
+  adm uuid; s1 uuid; b1 uuid; b2 uuid; b3 uuid; b4 uuid; b5 uuid; b6 uuid;
+  a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid; a7 uuid; a8 uuid; a9 uuid; a10 uuid; a11 uuid; a12 uuid;
   r text; g uuid; oa uuid; ob uuid; v text; c text;
 begin
   update public.site_settings set anonymous_fee = 900 where id;
@@ -59,6 +63,10 @@ begin
   a3 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); a4 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   a5 := pg_temp.listing(s1); a6 := pg_temp.listing(s1);
   a7 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); a8 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
+  a9 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); a10 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
+  a11 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); a12 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
+  b5 := pg_temp.mkuser('ごろう', 'buyer');
+  b6 := pg_temp.mkuser('ろくろう', 'buyer');
 
   -- 1. 出品者が料金の付いた注文を取り消す（箱の残りがある → 料金が移る）------------------------------------
   -- X ¥3,000 と Y ¥2,000 の例と同じ形（ここではどちらも ¥3,000）。A = ¥3,000 ＋ 匿名配送 ¥900 ＋ 送料 ¥600 = ¥4,500、B = ¥3,000
@@ -123,4 +131,44 @@ begin
     format('select (public.admin_cancel_order(%L, %L, %L) ->> %L)', adm, oa, '試験の取り消し', 'needs_refund'), 'false');
   v := pg_temp.notice(b4, oa);
   perform pg_temp.chk('N06b 入金前の取り消しの通知には、返金の文を書かない', v is not null and v not like '%返金%', coalesce(v, '(通知なし)'));
+
+  -- 7. 入金前の注文は、出品者は取り消せない（行は変わらない。#41 の点検 P2 の1件目の確かめ）-----------------------------
+  ob := pg_temp.oid(r, 1);
+  perform pg_temp.ng('N07 入金前（pending）の注文に出品者の取り消しを呼ぶと bad_state で止まる', s1, 'authenticated',
+    format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'), 'bad_state');
+  perform pg_temp.chk('N07b 止まった注文の行はそのまま（入金待ち・取り消しの印なし・返金の印なし・料金も同じ）',
+    (select o.status = 'pending' and o.cancelled_at is null and o.cancel_reason is null and not o.needs_refund
+            and o.anonymous_fee = 0 and o.shipping_fee = 0 and o.total = 3000 from public.orders o where o.id = ob),
+    (select format('%s anon %s ship %s total %s', o.status, o.anonymous_fee, o.shipping_fee, o.total) from public.orders o where o.id = ob));
+  perform pg_temp.chk('N07c 止まった注文には取り消しの通知を出さない', pg_temp.notice(b4, ob) is null, coalesce(pg_temp.notice(b4, ob), ''));
+
+  -- 8. 匿名配送の料金だけが移る（送料の無い箱。23 番の A10 と同じ下ごしらえ）→ 匿名配送の料金だけを書く ---------------------
+  r := pg_temp.co2(b5, jsonb_build_array(pg_temp.noship(a9), pg_temp.noship(a10)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
+  perform pg_temp.chk('N08 下ごしらえ（配送方法なしの2点を匿名配送で買って入金。送料 0・匿名配送の料金は1回）',
+    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 2 * 3000 + 900 and pg_temp.pay(g) = 'paid', r);
+  perform pg_temp.ok('N08b 出品者が匿名配送の料金の付いた注文を取り消す', s1, 'authenticated',
+    format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  v := pg_temp.notice(b5, oa); c := pg_temp.chat(oa);
+  perform pg_temp.chk('N08c 返金は匿名配送の料金を移したあとの ¥3,000（下ごしらえの確かめ）', pg_temp.yen(oa) = '¥3,000', pg_temp.yen(oa));
+  perform pg_temp.chk('N08d 匿名配送の料金だけが移ったときは、匿名配送の料金が移ったとだけ書く（送料とは書かない）',
+    v like '%¥3,000 を返金します。匿名配送の料金は、同じ箱で届くほかの注文に移りました。%' and v not like '%送料%' and v not like '%全額%', v);
+  perform pg_temp.chk('N08e チャットも同じ',
+    c like '%（¥3,000 を返金します。匿名配送の料金は、同じ箱で届くほかの注文に移りました）%' and c not like '%送料%', c);
+
+  -- 9. 古い箱（物ごとに匿名配送の料金が付いている。23 番の A11 と同じ下ごしらえ）で送料の付いた方を取り消す ----------------
+  --    送料だけが移り、匿名配送の料金は移さない（移す先にもう付いている）→ 送料だけを書き、返金額は匿名配送の料金を含む
+  r := pg_temp.co2(b6, jsonb_build_array(pg_temp.it(a11, true), pg_temp.it(a12, true)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
+  update public.orders set anonymous_fee = 900, total = total - anonymous_fee + 900 where id = ob;
+  perform pg_temp.chk('N09 下ごしらえ（前の決まりの箱・入金）', r not like 'ERR %' and pg_temp.pay(g) = 'paid', r);
+  perform pg_temp.ok('N09b 出品者が送料の付いた最初の注文を取り消す', s1, 'authenticated',
+    format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  v := pg_temp.notice(b6, oa); c := pg_temp.chat(oa);
+  perform pg_temp.chk('N09c 返金は匿名配送の料金を含む ¥3,900（送料だけが移る。下ごしらえの確かめ）',
+    (select o.anonymous_fee = 900 and o.shipping_fee = 0 and o.total = 3900 from public.orders o where o.id = oa), pg_temp.yen(oa));
+  perform pg_temp.chk('N09d 送料だけが移ったと書き、匿名配送の料金が移ったとは書かない。額は匿名配送の料金を含む',
+    v like '%¥3,900 を返金します。送料は、同じ箱で届くほかの注文に移りました。%' and v not like '%匿名配送%' and v not like '%全額%', v);
+  perform pg_temp.chk('N09e チャットも同じ',
+    c like '%（¥3,900 を返金します。送料は、同じ箱で届くほかの注文に移りました）%' and c not like '%匿名配送%', c);
 end $t$;

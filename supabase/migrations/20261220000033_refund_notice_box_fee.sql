@@ -56,6 +56,11 @@ begin
   select * into v_was from public.orders
   where id = p_order and seller_id = (select auth.uid()) and status in ('paid', 'preparing')
   for update;
+  -- 見つからない（入金前など）ときは、ここで止める。鍵を取らずに先へ進むと、すき間で入金された行を
+  -- 次の update が取り消し、v_was が空のまま「移りました」の一言が抜ける（#41 の点検 P2）
+  if not found then
+    raise exception 'pantia:bad_state';
+  end if;
   update public.orders
   set status = 'cancelled', cancelled_at = now(), cancel_reason = btrim(p_reason), needs_refund = true
   where id = p_order and seller_id = (select auth.uid()) and status in ('paid', 'preparing')
