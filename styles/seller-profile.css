@@ -182,6 +182,55 @@
   box-shadow: var(--glass-shadow);
 }
 
+/* ── 頭の写真（カバー、無ければアイコン。components/catalogue/HeadPhoto.tsx）──
+   2026-12-20 先方「女の子のTOP画像を大きく見たい。小さくてこれでは購入しないかな」。180px の帯で切れていた写真を、
+   PC は高さ 360〜480px、スマホは画面の端から端までの正方形で出す。写真は切らずに全体を出し（contain）、
+   左右・上下の余りは同じ写真をぼかして埋める。大きく出すのをやめるときは、この塊を消す */
+.pg-seller-profile .cover-photo {
+  display: block;
+  /* 72vh: 幅が 768px を超える横向きのスマホ（863×360 など）で、画面の高さいっぱいにならないように */
+  height: min(clamp(360px, 42vw, 480px), 72vh);
+  padding: 0;
+  background: #2b2230;
+  font: inherit;
+  /* 押すと開くが、カーソルは虫眼鏡にせず矢印のまま（改修リスト 行17・tests/unit/cursor.test.ts） */
+  cursor: default;
+}
+.pg-seller-profile .cover-photo-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(24px) brightness(0.8);
+  transform: scale(1.15);
+}
+.pg-seller-profile .cover-photo-img {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.pg-seller-profile .cover-photo-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  background: rgba(20, 16, 22, 0.62);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+.pg-seller-profile .cover-photo:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+@media (max-width: 768px) {
+  .pg-seller-profile .profile-cover.has-photo { padding: 0; }
+  .pg-seller-profile .cover-photo { height: min(100vw, 72vh); border-radius: 0; border-left: 0; border-right: 0; }
+}
+
 /* ── PROFILE MAIN LAYOUT ── */
 .pg-seller-profile .profile-main {
   max-width: 1060px;

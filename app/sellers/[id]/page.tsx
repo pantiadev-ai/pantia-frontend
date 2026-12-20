@@ -34,6 +34,7 @@ import MessageButton from "@/components/catalogue/MessageButton";
 import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
 import Pager from "@/components/catalogue/Pager";
 import ProfilePhotos from "@/components/catalogue/ProfilePhotos";
+import HeadPhoto from "@/components/catalogue/HeadPhoto";
 import SellerTabs, { type SellerTab } from "@/components/catalogue/SellerTabs";
 import { categoryIcon, initialOf, metaLine } from "@/components/catalogue/card-helpers";
 
@@ -118,6 +119,11 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
   const name = displayName(seller.publicName);
   const avatar = avatarImage(seller.avatarPath);
   const cover = avatarImage(seller.coverPath);
+  // 頭の写真: カバー、無ければアイコン。押して開く窓では両方を送れる（先方「女の子のTOP画像を大きく見たい」2026-12-20）
+  const headPhotos = [
+    cover ? { src: cover, alt: `${name}のカバー画像` } : null,
+    avatar ? { src: avatar, alt: `${name}のアイコン` } : null,
+  ].filter((p): p is { src: string; alt: string } => !!p);
   const photos = seller.photoPaths.map((p) => avatarImage(p)).filter((u): u is string => !!u);
   const online = pv.isOnline(seller.lastSeenAt);
   // 一度もログインしていない人（代理登録など）は空になる。空の札は出さず、表では「—」にする
@@ -313,8 +319,8 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
         <span>{name}</span>
       </div>
 
-      <div className="profile-cover fade-in">
-        <div className="cover-img">{cover ? <img src={cover} alt="" className="cat-cover-img" /> : "🌸 💕 ✨ 🎀 💗"}</div>
+      <div className={`profile-cover fade-in${headPhotos.length ? " has-photo" : ""}`}>
+        <HeadPhoto photos={headPhotos} name={name} />
       </div>
 
       <main className="profile-main fade-in">
