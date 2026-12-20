@@ -394,7 +394,9 @@ select 38, '発送のまとまり（0030）。同じ箱の注文の印・取り�
        when not exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_shipping_on_cancel' and tgenabled <> 'D')
          or to_regprocedure('public.orders_shipping_on_cancel()') is null then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%needs_refund%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%order.shipping_moved%' then 'NG'
+         -- 監査ログ order.shipping_moved は 0030 では trigger の中、0032 からは box_fee_give の中（40 で見る）
+         or ((select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%order.shipping_moved%'
+             and (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%box_fee_give(%') then 'NG'
        when to_regprocedure('public.prepare_shipment(uuid)') is null or to_regprocedure('public.ship_shipment(uuid,text,text)') is null then 'NG'
        when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.orders_shipping_on_cancel()'),
                       to_regprocedure('public.prepare_shipment(uuid)'), to_regprocedure('public.ship_shipment(uuid,text,text)'))

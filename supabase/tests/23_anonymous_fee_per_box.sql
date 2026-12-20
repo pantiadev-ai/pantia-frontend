@@ -274,7 +274,7 @@ begin
   r := pg_temp.co2(b2, jsonb_build_array(pg_temp.an(a17), pg_temp.an(t1)));
   g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
   -- 前の決まりの形にする（2件目にも料金。合計の決まり total = 小計 ＋ 匿名配送 ＋ 送料 は守る）
-  update public.orders set anonymous_fee = 900, total = total + 900 where id = ob;
+  update public.orders set anonymous_fee = 900, total = total - anonymous_fee + 900 where id = ob;
   perform pg_temp.chk('A11 下ごしらえ（前の決まりの箱・入金）', pg_temp.pay(g) = 'paid', pg_temp.money(ob));
   select sum(total) into v_sum from public.orders where group_id = g;
   perform pg_temp.ok('A11b 料金の付いた最初の注文を取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
@@ -287,7 +287,7 @@ begin
     not exists (select 1 from public.audit_logs a where a.action = 'order.anonymous_fee_moved' and a.target_id = oa::text), '');
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.an(a18), pg_temp.an(a19)));
   g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
-  update public.orders set anonymous_fee = 900, total = total + 900 where id = ob;
+  update public.orders set anonymous_fee = 900, total = total - anonymous_fee + 900 where id = ob;
   perform pg_temp.chk('A11f 下ごしらえ（前の決まりの箱・入金）', pg_temp.pay(g) = 'paid', pg_temp.money(ob));
   perform pg_temp.ok('A11g 前の決まりの箱で、送料の付いていない注文を取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'));
   perform pg_temp.chk('A11h その注文の匿名配送の料金は、その注文と一緒に返金する（移さない）',
