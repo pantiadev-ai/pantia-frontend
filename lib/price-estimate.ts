@@ -7,7 +7,7 @@
 import { yen } from "./format.ts";
 import { SHIP_METHODS } from "./shipping.ts";
 
-/** 送料の行き先。社長の答えまで仮に "seller"（出品者の売上に入れ、販売手数料はかけない）。
+/** 送料の行き先。"seller"（出品者の売上に入れ、販売手数料はかけない）に決定（2026-12-20 社長）。
     替えるときは DB の public.shipping_fee_to() も同じ値にする（postcheck 37・tests/unit/price-estimate.test.ts・supabase/tests/22 が見張る）
     ・"seller_fee": 出品者の売上に入れ、商品と同じ率の販売手数料をかける
     ・"operator": 運営が受け取る（出品者の売上に入れない） */

@@ -27,7 +27,7 @@
 --     注文ごとの 合計・手数料・売上 の式はそのまま合うので、入金の照らし合わせ（mark_group_paid の sum(total)）・
 --     返金（DB の total を読む）・取引の完了（台帳に seller_net）・テスト取引の戻し・振込申請は変えなくてよい
 --   ・合計 = 小計 ＋ 匿名配送 ＋ 送料。手数料と売上は public.order_money（送料の行き先は注文に写した shipping_fee_to）。
---     送料の行き先は社長の答えまで仮に 'seller'（出品者の売上に入れ、販売手数料はかけない）。
+--     送料の行き先は 'seller'（出品者の売上に入れ、販売手数料はかけない）に決定（2026-12-20 社長）。
 --     替えるのは public.shipping_fee_to と lib/price-estimate.ts の SHIPPING_FEE_TO の2つの値だけ（式は両方とも3つの分かれ道を持つ）
 --   ・返金する取り消し（needs_refund）で、送料の付いた注文を取り消したとき、同じ箱に取引中（支払い済み〜発送済み）の
 --     注文が残れば、送料はその注文へ移す（箱はまだ送るので、送料は返さない）。残りが無い・残りが全部取引完了なら移さず、
@@ -99,8 +99,8 @@ as $$
   select 14;
 $$;
 
--- 送料の行き先（社長の答えまで仮）。替えるときはここと lib/price-estimate.ts の SHIPPING_FEE_TO を同じ値にする
---   'seller'     出品者の売上に入れ、販売手数料はかけない（仮）
+-- 送料の行き先（決定 2026-12-20 社長: 'seller'）。替えるときはここと lib/price-estimate.ts の SHIPPING_FEE_TO を同じ値にする
+--   'seller'     出品者の売上に入れ、販売手数料はかけない（決定 2026-12-20 社長）
 --   'seller_fee' 出品者の売上に入れ、商品と同じ率の販売手数料をかける
 --   'operator'   運営が受け取る（出品者の売上に入れない）
 create or replace function public.shipping_fee_to()

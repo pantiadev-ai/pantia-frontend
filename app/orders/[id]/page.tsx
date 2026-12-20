@@ -223,7 +223,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                     <dd>−{yen(order.anonymous_fee)}</dd>
                   </>
                 )}
-                {/* 送料の行き先が運営のときだけ（今の仮の行き先は出品者。売上になる額にそのまま入る） */}
+                {/* 送料の行き先が運営のときだけ（行き先は出品者に決定 2026-12-20 社長。売上になる額にそのまま入るので、今は出ない） */}
                 {isSeller && operatorShipping(order.shipping_fee, shipTo) > 0 && (
                   <>
                     <dt>送料（運営が受け取ります）</dt>

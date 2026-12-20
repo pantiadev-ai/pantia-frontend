@@ -88,7 +88,7 @@ begin
     not public.ship_method_allowed('yamato_cool_cod', false, true, true) and not public.ship_method_allowed('yamato_cool_cod', true, false, true)
       and not public.ship_method_allowed('letterpack_plus', true, false, true) and not public.ship_method_allowed('letterpack_plus', false, true, true), '');
   perform pg_temp.chk('S00b5 局留めの自動の取引完了は14日', public.post_office_auto_complete_days() = 14, '');
-  perform pg_temp.chk('S00c 送料の行き先は仮に出品者（手数料なし）。lib/price-estimate.ts の SHIPPING_FEE_TO と同じ',
+  perform pg_temp.chk('S00c 送料の行き先は出品者（手数料なし。決定 2026-12-20 社長）。lib/price-estimate.ts の SHIPPING_FEE_TO と同じ',
     public.shipping_fee_to() = 'seller', public.shipping_fee_to());
   perform pg_temp.chk('S00d 式の3つの分かれ道（lib/price-estimate.ts の orderMoney と同じ値）',
     public.order_money(3000, 600, 0.15, 'seller') = jsonb_build_object('fee', 450, 'seller_net', 3150)

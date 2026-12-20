@@ -48,8 +48,8 @@ test("幅の書き方：同じなら1つ、違えば「〜」でつなぐ", () =
   assert.equal(rangeText({ min: 1530, max: 3655 }), "¥1,530 〜 ¥3,655");
 });
 
-// 送料の行き先（社長の答えまで仮）。DB の public.shipping_fee_to() と public.order_money と同じ分かれ道（supabase/tests/22 の S00c・S00d）
-test("送料の行き先は仮に「出品者の売上に入れ、手数料なし」（DB の shipping_fee_to と同じ）", () => {
+// 送料の行き先（決定 2026-12-20 社長: 出品者の売上・手数料なし）。DB の public.shipping_fee_to() と public.order_money と同じ分かれ道（supabase/tests/22 の S00c・S00d）
+test("送料の行き先は「出品者の売上に入れ、手数料なし」（決定 2026-12-20 社長。DB の shipping_fee_to と同じ）", () => {
   assert.equal(SHIPPING_FEE_TO, "seller");
 });
 

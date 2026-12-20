@@ -122,7 +122,7 @@ test.describe("郵便局留めと配送方法", () => {
       `select id, ship_method, shipping_fee, total, seller_net, fee, delivery from public.orders where group_id = ${lit(group)}`,
     );
     expect(o).toMatchObject({ ship_method: "letterpack_plus", shipping_fee: 600, total: 3600, delivery: "post_office" });
-    // 送料の行き先は仮に出品者（手数料なし）
+    // 送料の行き先は出品者（手数料なし。決定 2026-12-20 社長）
     expect(o.seller_net).toBe(3000 - o.fee + 600);
     const [a] = await sql<{ delivery: string; post_office: string; name: string; postal: string; phone: string }>(
       `select delivery, post_office, name, postal, phone from public.order_addresses where order_id = ${lit(o.id)}`,
