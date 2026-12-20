@@ -22,4 +22,6 @@ test("styles のどこにも zoom-in のカーソルが無い", () => {
 test("商品の大きい画像と出品者の写真は矢印のカーソル", () => {
   assert.match(cssBlock("item-detail.css", ".pg-item-detail .main-img"), /cursor:\s*default/);
   assert.match(cssBlock("seller-profile.css", ".pg-seller-profile .profile-photo"), /cursor:\s*default/);
+  // 出品者のページの頭の写真（押すと全画面で開く。2026-12-20）も虫眼鏡にしない
+  assert.match(cssBlock("seller-profile.css", ".pg-seller-profile .cover-photo"), /cursor:\s*default/);
 });
