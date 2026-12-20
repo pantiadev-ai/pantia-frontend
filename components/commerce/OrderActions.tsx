@@ -14,12 +14,15 @@ export function SellerActions({
   status,
   defaultCarrier,
   boxOthers = 0,
+  cancelNote = null,
 }: {
   orderId: string;
   status: string;
   defaultCarrier?: string;
   /** 同じ箱でまだ発送していない、ほかの注文の数（0030。1つの箱で送り、送料は1回） */
   boxOthers?: number;
+  /** 取り消すと箱の料金（送料・匿名配送の料金）が同じ箱の注文へ移るときの一言（0032。移る額と実際の返金の額）。移らなければ null */
+  cancelNote?: string | null;
 }) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
@@ -42,7 +45,8 @@ export function SellerActions({
   function cancel(e: FormEvent) {
     e.preventDefault();
     if (!reason.trim()) return setError("取り消す理由を書いてください。");
-    if (!window.confirm("この注文を取り消して、購入者に全額を返金します。元に戻せません。よろしいですか？")) return;
+    const refund = cancelNote ? `この注文を取り消します。${cancelNote}。` : "この注文を取り消して、購入者に全額を返金します。";
+    if (!window.confirm(`${refund}元に戻せません。よろしいですか？`)) return;
     run(() => sellerCancelOrder(orderId, reason.trim()), refresh);
   }
 
@@ -139,7 +143,10 @@ export function SellerActions({
                   取り消す理由<span className="req">必須</span>
                 </label>
                 <textarea id="cancel-reason" rows={3} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
-                <p className="hint">購入者に見えます（200文字まで）。取り消すと全額を返金し、商品は非公開に戻ります。</p>
+                <p className="hint">
+                  購入者に見えます（200文字まで）。
+                  {cancelNote ? `取り消すと、${cancelNote}。商品は非公開に戻ります。` : "取り消すと全額を返金し、商品は非公開に戻ります。"}
+                </p>
               </div>
               <div className="row wrap">
                 <button type="submit" className="btn danger" disabled={pending}>

@@ -11,7 +11,7 @@ import { Badge, Card, Dl, Empty } from "@/components/admin/parts";
 import { nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { orderExtras } from "@/lib/commerce";
 import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
-import { shipMethodOf } from "@/lib/shipping";
+import { boxFeeMove, boxFeeMoveText, boxOrderOf, shipMethodOf } from "@/lib/shipping";
 import { dateTimeJst, num, orderNo, yen } from "@/lib/format";
 import { CARRIERS, categoryLabel, labelOf, LEDGER_KINDS, PAYMENT_METHODS } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -51,12 +51,25 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
       .order("created_at", { ascending: false })
       .limit(30),
     service.from("orders").select("id, order_no").eq("group_id", o.group_id).neq("id", id).limit(20),
-    // 同じ箱（同じ購入・同じ出品者・同じ匿名配送か）の注文の数（0030）
-    service.from("orders").select("id", { count: "exact", head: true }).eq("shipment_id", o.shipment_id).neq("id", id),
+    // 同じ箱（同じ購入・同じ出品者・同じ匿名配送か）の注文（0030）。取り消しで箱の料金が移るかを見る（0032）
+    service
+      .from("orders")
+      .select("id, order_no, status, anonymous, anonymous_fee, shipping_fee")
+      .eq("shipment_id", o.shipment_id)
+      .neq("id", id)
+      .order("order_no")
+      .limit(20),
   ]);
   // 受け取り方は注文の写しを読む（住所・氏名・電話は読まない。お届け先が消えたあとも残る）
   const deliveryLabel = o.delivery === "post_office" ? "郵便局留め" : "自宅など";
-  const boxOthers = boxRes.count ?? 0;
+  if (boxRes.error) console.error("[admin] order box", boxRes.error.message);
+  const box = boxRes.data ?? [];
+  const boxOthers = box.length;
+  // 取り消すと、送料・匿名配送の料金が同じ箱の取引中の注文へ移る（DB の box_fee_target・box_fee_give と同じ決まり。返金はその分だけ減る）
+  const cancelMove = boxFeeMove(boxOrderOf(o), box.map(boxOrderOf));
+  const refundAmount = cancelMove ? o.total - cancelMove.shipping - cancelMove.anonymous : o.total;
+  // 匿名配送の料金は同じ箱のほかの注文が払っている（この注文は ¥0。0032）
+  const anonPaidInBox = o.anonymous && o.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
   if (ledger.error) console.error("[admin] order ledger", ledger.error.message);
   if (logs.error) console.error("[admin] order logs", logs.error.message);
   const names = await nicknamesOf(service, [o.seller_id, o.buyer_id, ...(logs.data ?? []).map((l) => l.actor_id), ...(ledger.data ?? []).map((e) => e.user_id)]);
@@ -118,7 +131,12 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
               ["匿名配送", o.anonymous ? "あり" : "なし"],
               ["受け取り方", deliveryLabel],
               ["配送方法", ship ? `${ship.label}${ship.cod ? "（着払い）" : ""}` : ""],
-              ["同じ箱の注文", boxOthers > 0 ? `ほか${num(boxOthers)}件（送料は箱の最初の注文に1回）` : ""],
+              [
+                "同じ箱の注文",
+                boxOthers > 0
+                  ? `ほか${num(boxOthers)}件（送料${o.anonymous ? "・匿名配送の料金" : ""}は箱に1回。料金の付いた注文1件に入る）`
+                  : "",
+              ],
               ["動画オプション", o.video_fee > 0 ? "あり" : "なし"],
               ["追加オプション", extras.map((x) => x.name).join("・")],
               ["支払いの期限", o.status === "pending" ? dateTimeJst(o.expires_at) : ""],
@@ -165,6 +183,12 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
             <div className="adm-statline">
               <span>匿名配送</span>
               <b>{yen(o.anonymous_fee)}</b>
+            </div>
+          )}
+          {anonPaidInBox && (
+            <div className="adm-statline">
+              <span>匿名配送（同じ箱の注文で払い済み）</span>
+              <b>{yen(0)}</b>
             </div>
           )}
           {extras.map((x) => (
@@ -233,7 +257,9 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
                 body={
                   o.status === "pending"
                     ? "支払い前の注文を取り消します。出品者・購入者に通知が届きます。"
-                    : `元に戻せません。支払い済みの ${yen(o.total)} を購入者に返金し、出品者の売上から取り消します。出品者・購入者に通知が届きます。`
+                    : cancelMove
+                      ? `元に戻せません。${boxFeeMoveText(cancelMove, refundAmount)}（購入者に返金し、出品者の売上から取り消します）。出品者・購入者に通知が届きます。`
+                      : `元に戻せません。支払い済みの ${yen(o.total)} を購入者に返金し、出品者の売上から取り消します。出品者・購入者に通知が届きます。`
                 }
                 reason="required"
                 reasonLabel="キャンセルの理由"

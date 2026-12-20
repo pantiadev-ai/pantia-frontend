@@ -1,5 +1,6 @@
 /* /checkout?items=<出品id,…> 購入の手続き（見本なし。pg-app の型）。
-   選んだ商品はカートから読み直す（画面の値段は使わない）。買えない物が混じっていればカートへ戻す。 */
+   選んだ商品はカートから読み直す（画面の値段は使わない）。買えない物が混じっていればカートへ戻す。
+   匿名配送の料金は箱に1回（0032）。DB の create_checkout と同じく、並べた順（items の順）で箱の最初の物にだけ付けて見せる */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -13,6 +14,7 @@ import { loadCart, MAX_PER_CHECKOUT, optionLabels, savedAddress } from "@/lib/co
 import { yen } from "@/lib/format";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
+import { ANONYMOUS_FEE_PER_BOX, chargeByBox, shipBoxKey } from "@/lib/shipping";
 
 export const metadata: Metadata = { title: "購入手続き", robots: { index: false } };
 
@@ -40,11 +42,21 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
     savedAddress(viewer.id),
     checkoutMethods(),
   ]);
-  const lines = cart.filter((l) => ids.includes(l.listingId));
+  // 並びは items の順（注文を作る順と同じ。匿名配送の料金を付ける「箱の最初の物」を DB と合わせる）
+  const lines = ids.flatMap((id) => cart.filter((l) => l.listingId === id));
   // カートから消えた・買えなくなった物があれば、カートで確かめてもらう
   if (lines.length !== ids.length || lines.some((l) => l.problem || !l.quote)) redirect("/cart");
 
-  const total = lines.reduce((s, l) => s + (l.quote?.total ?? 0), 0);
+  // 匿名配送の料金は箱に1回（同じ出品者の匿名配送の物は、最初の物にだけ付く）
+  const charges = chargeByBox(
+    lines.map((l) => ({
+      sellerId: l.sellerId,
+      anonymous: l.options.anonymous === true,
+      anonymousFee: l.quote?.anonymousFee ?? 0,
+      total: l.quote?.total ?? 0,
+    })),
+  );
+  const total = charges.reduce((s, c) => s + c.total, 0);
   const canBuy = viewer.role === "buyer" && viewer.kycStatus === "approved";
   const methods: MethodChoice[] = available.map((m) => ({ value: m, ...METHOD_TEXT[m] }));
   const anonymous = lines.some((l) => l.options.anonymous);
@@ -52,7 +64,7 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
   const units: ShipUnitChoice[] = [];
   for (const l of lines) {
     const anon = l.options.anonymous === true;
-    const key = `${l.sellerId ?? ""}:${anon}`;
+    const key = shipBoxKey(l.sellerId, anon);
     const u = units.find((x) => x.key === key);
     if (u) {
       u.listingIds.push(l.listingId);
@@ -89,7 +101,7 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
           <aside className="card">
             <h2 className="section-title">ご注文の内容</h2>
             <div className="stack">
-              {lines.map((l) => (
+              {lines.map((l, i) => (
                 <div key={l.listingId}>
                   <div className="strong ellipsis">{l.title}</div>
                   <div className="muted">
@@ -101,10 +113,11 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
                       商品 {yen(l.quote!.basePrice)}
                       {l.quote!.wornSurcharge > 0 && ` ＋ 着用延長 ${yen(l.quote!.wornSurcharge)}`}
                       {l.quote!.videoFee > 0 && ` ＋ 動画 ${yen(l.quote!.videoFee)}`}
-                      {l.quote!.anonymousFee > 0 && ` ＋ 匿名配送 ${yen(l.quote!.anonymousFee)}`}
+                      {charges[i]!.anonymousFee > 0 && ` ＋ 匿名配送 ${yen(charges[i]!.anonymousFee)}`}
+                      {l.quote!.anonymousFee > 0 && charges[i]!.anonymousFee === 0 && " ＋ 匿名配送 ¥0（同じ箱で1回）"}
                       {l.quote!.extrasFee > 0 && ` ＋ 追加オプション ${yen(l.quote!.extrasFee)}`}
                     </span>
-                    <span className="strong">{yen(l.quote!.total)}</span>
+                    <span className="strong">{yen(charges[i]!.total)}</span>
                   </div>
                 </div>
               ))}
@@ -116,7 +129,10 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
             </div>
             <p className="hint">送料は、選んだ配送方法で決まります（同じ出品者の商品はまとめて1回。着払いは受け取りのときに払います）。</p>
             {anonymous && (
-              <p className="hint">匿名配送の商品は、運営の転送先を経由してお届けします。出品者にお名前・ご住所は伝わりません。</p>
+              <p className="hint">
+                匿名配送の商品は、運営の転送先を経由してお届けします。出品者にお名前・ご住所は伝わりません。匿名配送の料金は、
+                {ANONYMOUS_FEE_PER_BOX}。
+              </p>
             )}
             <p className="hint">お支払いの期限までに払われなかった注文は、自動で取り消されます。</p>
           </aside>

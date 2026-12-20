@@ -152,6 +152,14 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       const ledger = int(d.ledger) ?? 0;
       return v("🧪", "yellow", "注文", `${by}${orderLabel}をテスト取引として戻しました${ledger < 0 ? `（売上の残高から ${yen(-ledger)} を引いた）` : ""}`);
     }
+    case "order.shipping_moved":
+    case "order.anonymous_fee_moved": {
+      // detail は {order_no, to_order_no, shipping_fee | anonymous_fee, via}（0030・0032）。via は 'cancel'（取り消し）か 'late_payment'（遅れた入金）
+      const what = row.action === "order.shipping_moved" ? `送料 ${yen(int(d.shipping_fee))}` : `匿名配送の料金 ${yen(int(d.anonymous_fee))}`;
+      const to = int(d.to_order_no);
+      const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
+      return v("📦", "blue", "注文", `${orderLabel}の${what}を、同じ箱の${to != null ? `注文 #${to}` : "注文"}へ移しました${when}`);
+    }
     case "order.seller_cancel":
       return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（出品者）${why}`);
     case "order.buyer_cancel_pending":

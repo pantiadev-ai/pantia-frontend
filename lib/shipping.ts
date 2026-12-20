@@ -4,11 +4,13 @@
    ・選べるかの決まりは shipAllowed の1か所（DB の public.ship_method_allowed と同じ。社長の答え 2026-12-20）:
      郵便局留めはレターパック（プラス・ライト）だけ／匿名配送は着払いなし／
      クール便の商品が入った箱はクール ヤマト宅急便だけ（匿名配送・郵便局留めとは一緒に選べない）。
-   ・発送のまとまり（箱）= 1回の購入 × 出品者 × 匿名配送か。送料は箱に1回（DB の create_checkout）。
+   ・発送のまとまり（箱）= 1回の購入 × 出品者 × 匿名配送か。送料と匿名配送の料金は箱に1回（DB の create_checkout。
+     匿名配送の料金は 0032。社長の答え 2026-12-20「箱に1回（推奨）」）。画面の合計は chargeByBox・boxedTotal で同じ付け方にする。
+   ・取り消しで箱の料金が同じ箱の残りへ移る決まりは boxFeeMove（DB の public.box_fee_target・box_fee_give と同じ）。
    ・郵便局留めの自動の取引完了は発送から14日（DB の public.post_office_auto_complete_days と同じ。postcheck 39）。
    ・送料の行き先（売上に入れるか）は lib/price-estimate.ts の SHIPPING_FEE_TO。
    ・サーバーの部品を読まない形にしてある（tests/unit から直に試すため）。 */
-import { yen } from "./format.ts";
+import { orderNo, yen } from "./format.ts";
 
 export type ShipMethod = "yupack_cod" | "letterpack_plus" | "letterpack_light" | "yamato_cod" | "yamato_cool_cod";
 export type Delivery = "home" | "post_office";
@@ -113,4 +115,82 @@ export function shippingChargeText(): string {
     .map((m) => `${m.label.replace(/^日本郵便 /, "").replace(/（.*$/, "")} ${yen(m.fee)}`)
     .join("・");
   return `送料は、購入の手続きで選ぶ配送方法で決まります。${paid}は商品の代金と一緒にお支払いいただき、着払い（ゆうパック・ヤマト宅急便・クール ヤマト宅急便）は、受け取りのときに配送会社へお支払いいただきます。同じ出品者の商品は、まとめて1回です（1つの箱で届きます。匿名配送の商品は別の箱）。郵便局留めと匿名配送の商品はレターパックだけ選べます。クール便の商品が入るときは、クール ヤマト宅急便だけで送ります（郵便局留め・匿名配送とは一緒に選べません）`;
+}
+
+/* 匿名配送の料金は箱に1回（0032） ------------------------------------------------------------------ */
+
+/** 匿名配送の料金の決まりの一言（規約・ヘルプ・購入の流れ・特商法・商品ページ・購入の画面で同じ文。額は書かない） */
+export const ANONYMOUS_FEE_PER_BOX = "同じ出品者の商品をまとめて買うときは、1つの箱につき1回です";
+/** かっこの中に書く短い形 */
+export const ANONYMOUS_FEE_PER_BOX_SHORT = "同じ出品者の商品は1つの箱につき1回";
+
+/** 発送のまとまり（箱）の鍵。DB の create_checkout と同じ（出品者:匿名配送か） */
+export function shipBoxKey(sellerId: string | null, anonymous: boolean): string {
+  return `${sellerId ?? ""}:${anonymous}`;
+}
+
+/** 物ごとの見積もり（quote_listing の答え。total は匿名配送の料金を含む） */
+export type BoxLine = { sellerId: string | null; anonymous: boolean; anonymousFee: number; total: number };
+
+/** 匿名配送の料金を箱に1回にした、物ごとの額（DB の create_checkout と同じ付け方。並べた順で箱の最初の物にだけ付け、
+    同じ箱のほかの物は ¥0）。返す並びは lines と同じ */
+export function chargeByBox(lines: readonly BoxLine[]): { anonymousFee: number; total: number }[] {
+  const charged = new Set<string>();
+  return lines.map((l) => {
+    if (!l.anonymous || l.anonymousFee <= 0) return { anonymousFee: l.anonymousFee, total: l.total };
+    const key = shipBoxKey(l.sellerId, true);
+    if (charged.has(key)) return { anonymousFee: 0, total: l.total - l.anonymousFee };
+    charged.add(key);
+    return { anonymousFee: l.anonymousFee, total: l.total };
+  });
+}
+
+/** 選んだ物の合計（匿名配送の料金は箱に1回。送料は含まない） */
+export function boxedTotal(lines: readonly BoxLine[]): number {
+  return chargeByBox(lines).reduce((sum, c) => sum + c.total, 0);
+}
+
+/** 同じ箱の注文（取り消しで料金が移るかを見るため） */
+export type BoxOrder = { id: string; orderNo: number; status: string; anonymous: boolean; anonymousFee: number; shippingFee: number };
+export type BoxFeeMove = { to: BoxOrder; shipping: number; anonymous: number };
+
+/** DB の注文の行（列の名前のまま）を BoxOrder にする */
+export function boxOrderOf(o: {
+  id: string;
+  order_no: number;
+  status: string;
+  anonymous: boolean;
+  anonymous_fee: number;
+  shipping_fee: number;
+}): BoxOrder {
+  return { id: o.id, orderNo: o.order_no, status: o.status, anonymous: o.anonymous, anonymousFee: o.anonymous_fee, shippingFee: o.shipping_fee };
+}
+
+const ACTIVE = new Set(["paid", "preparing", "shipped"]);
+
+/** 返金する取り消しで、同じ箱のほかの注文へ移る料金（DB の public.box_fee_target・box_fee_give と同じ決まり）。
+    ・移す先は同じ箱の取引中（支払い済み〜発送済み）の注文のうち最初の1件。残りが無い・全部完了なら移さない（null）
+    ・送料は全部移す。匿名配送の料金は、移す先が匿名配送の注文でまだ料金が無いときだけ移す（0032 より前の箱で二重にしない）
+    ・送料の無い注文は、匿名配送の料金を受け取れる注文だけを移す先にする */
+export function boxFeeMove(from: BoxOrder, others: readonly BoxOrder[]): BoxFeeMove | null {
+  if (from.shippingFee <= 0 && from.anonymousFee <= 0) return null;
+  const to = [...others]
+    .filter((o) => o.id !== from.id && ACTIVE.has(o.status))
+    .filter((o) => from.shippingFee > 0 || (from.anonymousFee > 0 && o.anonymous && o.anonymousFee === 0))
+    .sort((a, b) => a.orderNo - b.orderNo)[0];
+  if (!to) return null;
+  const anonymous = to.anonymous && to.anonymousFee === 0 ? from.anonymousFee : 0;
+  if (from.shippingFee <= 0 && anonymous <= 0) return null;
+  return { to, shipping: from.shippingFee, anonymous };
+}
+
+/** 取り消しの確認の一言（移る料金と、実際の返金の額）。refund は移したあとの返金の額 */
+export function boxFeeMoveText(move: BoxFeeMove, refund: number): string {
+  const what = [
+    move.shipping > 0 ? `送料 ${yen(move.shipping)}` : "",
+    move.anonymous > 0 ? `匿名配送の料金 ${yen(move.anonymous)}` : "",
+  ]
+    .filter(Boolean)
+    .join("・");
+  return `${what} は同じ箱の注文 ${orderNo(move.to.orderNo)} へ移し、返金は ${yen(refund)} です`;
 }

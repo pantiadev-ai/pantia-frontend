@@ -4,10 +4,12 @@
    ・匿名配送は着払いなし。クール便の商品はクール ヤマト宅急便だけ（匿名配送・郵便局留めとは一緒に選べない）
    ・出品者の取引画面: 郵便局留めなら自宅住所ではなく「局の住所・〇〇郵便局留・購入者の氏名」と「日本郵便で発送して」の注意。
      同じ箱の注文はまとめて発送の準備・発送ができる（追跡番号は1つ）
+   ・匿名配送の料金も箱に1回（0032。社長の答え 2026-12-20「箱に1回（推奨）」）。カート・購入の画面・取引画面・取り消しの確認で同じ額
    試験の値は作り物（実在しない局・番地）。 */
 import type { Page } from "@playwright/test";
 import { freshUser, lit, loginAs, seedListing, sql, type Cast } from "./_db";
 import { ADDRESS, formAlert, freshPair, rand } from "./_b";
+import { asAdmin } from "./_d";
 import { expect, test } from "./_fixtures";
 
 /** 作り物の郵便局留めの受取先 */
@@ -291,6 +293,83 @@ test.describe("郵便局留めと配送方法", () => {
     expect(rows).toEqual([
       { status: "shipped", tracking_no: "E2E-BOX-0001", carrier: "japanpost" },
       { status: "shipped", tracking_no: "E2E-BOX-0001", carrier: "japanpost" },
+    ]);
+  });
+
+  test("同じ出品者の2点を匿名配送で買うと、匿名配送の料金は箱に1回。取り消すと同じ箱の注文へ移り、確認の文に移る額と返金の額が出る", async ({
+    page,
+    context,
+  }) => {
+    const { seller, buyer } = await freshPair();
+    const [st] = await sql<{ anonymous_fee: number }>(`select anonymous_fee from public.site_settings`);
+    const fee = Number(st.anonymous_fee);
+    expect(fee).toBeGreaterThan(0);
+    const y = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    const a = await seedListing(seller, { price: 3000, set: "anonymous_ok = true" });
+    const b = await seedListing(seller, { price: 2000, set: "anonymous_ok = true" });
+    await seedCart(buyer, a, { anonymous: true });
+    await seedCart(buyer, b, { anonymous: true });
+    await loginAs(context, buyer);
+
+    // カート: 行は物ごとの見積もり（匿名配送の料金を含む）。合計は箱に1回
+    await page.goto("/cart");
+    await expect(page.getByTestId("cart-total")).toHaveText(y(3000 + 2000 + fee));
+    await expect(page.getByTestId("cart-anonymous-once")).toContainText(y(fee));
+
+    // 購入の画面: 箱は1つ。合計 = 商品 ＋ 匿名配送1回 ＋ 送料1回
+    await page.goto(`/checkout?items=${a},${b}`);
+    await fillHome(page);
+    await expect(page.getByRole("radiogroup", { name: /配送方法/ })).toHaveCount(1);
+    await expect(page.getByText("この2点は1つの箱で届き、送料と匿名配送の料金は1回です。")).toBeVisible();
+    await expect(page.getByText("＋ 匿名配送 ¥0（同じ箱で1回）")).toBeVisible();
+    await page.getByRole("radio", { name: /レターパックプラス/ }).check();
+    await expect(kv(page, "商品の合計")).toHaveText(y(3000 + 2000 + fee));
+    await expect(kv(page, "お支払い合計（税込）")).toHaveText(y(3000 + 2000 + fee + 600));
+    await page.getByRole("checkbox", { name: /を確かめました/ }).check();
+    await submitButton(page).click();
+    await expect(page).toHaveURL(/\/checkout\/mock\?group=[0-9a-f-]{36}$/);
+    const group = new URL(page.url()).searchParams.get("group")!;
+    const rows = await sql<{ id: string; order_no: number; listing_id: string; anonymous_fee: number; shipping_fee: number; total: number }>(
+      `select id, order_no::int, listing_id, anonymous_fee, shipping_fee, total from public.orders where group_id = ${lit(group)} order by order_no`,
+    );
+    expect(rows.map((r) => [r.listing_id, r.anonymous_fee, r.shipping_fee, r.total])).toEqual([
+      [a, fee, 600, 3000 + fee + 600],
+      [b, 0, 0, 2000],
+    ]);
+    const [m] = await sql<{ r: string }>(`select public.mark_group_paid(${lit(group)}, 'e2e', ${3000 + 2000 + fee + 600}) as r`);
+    expect(m.r).toBe("paid");
+    const [first, second] = rows;
+
+    // 取引画面: 料金の付いていない方は「同じ箱の注文で払い済み」。箱の一言は「料金の付いた注文1件」
+    await page.goto(`/orders/${second.id}`);
+    await expect(kv(page, "匿名配送")).toHaveText("¥0（同じ箱の注文で払い済み）");
+    await expect(page.getByTestId("box-orders")).toContainText("送料と匿名配送の料金は箱に1回で、箱のうち料金の付いた注文1件に入っています");
+
+    // 管理の取り消しの確認: 料金が同じ箱の注文へ移ることと、実際の返金の額
+    await asAdmin(context);
+    await page.goto(`/admin/orders/${first.id}`);
+    await page.getByRole("button", { name: "注文をキャンセル" }).click();
+    await expect(page.getByText(`送料 ¥600・匿名配送の料金 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です`)).toBeVisible();
+    await page.getByRole("button", { name: "やめる" }).click();
+
+    // 出品者が料金の付いた方を取り消す: 確認の文に移る額と返金の額が出て、DB でも移る
+    await loginAs(context, seller);
+    await page.goto(`/orders/${first.id}`);
+    await page.getByRole("button", { name: /この注文を取り消す/ }).click();
+    await expect(page.getByText(`取り消すと、送料 ¥600・匿名配送の料金 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です。`)).toBeVisible();
+    await page.getByLabel("取り消す理由").fill("在庫の都合（試験）");
+    const dialog = new Promise<string>((resolve) => page.once("dialog", (d) => { resolve(d.message()); void d.accept(); }));
+    await page.getByRole("button", { name: "取り消して返金する" }).click();
+    expect(await dialog).toContain(`匿名配送の料金 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です`);
+    await expect
+      .poll(async () => (await sql<{ status: string }>(`select status from public.orders where id = ${lit(first.id)}`))[0]?.status)
+      .toBe("cancelled");
+    const after = await sql<{ id: string; anonymous_fee: number; shipping_fee: number; total: number }>(
+      `select id, anonymous_fee, shipping_fee, total from public.orders where group_id = ${lit(group)} order by order_no`,
+    );
+    expect(after.map((r) => [r.anonymous_fee, r.shipping_fee, r.total])).toEqual([
+      [0, 0, 3000],
+      [fee, 600, 2000 + fee + 600],
     ]);
   });
 

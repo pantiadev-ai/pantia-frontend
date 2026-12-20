@@ -6,7 +6,7 @@ import { KYC_DOCS_TEXT, kycMethodText, kycStorageText, payLimitText, payMethods 
 import { yen } from "@/lib/format";
 import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { autoCompleteDaysFor } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -94,7 +94,7 @@ export default async function HelpPage() {
           </Q>
           <Q q="オプションの料金は？">
             <p>
-              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。匿名配送を受けると、購入者が{yen(s.anonymousFee)}を払います。
+              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。匿名配送を受けると、購入者が{yen(s.anonymousFee)}を払います（{ANONYMOUS_FEE_PER_BOX_SHORT}）。
             </p>
             <p>{shippingNetNote()}</p>
           </Q>
@@ -195,6 +195,10 @@ export default async function HelpPage() {
             <p>
               出品者は代行センターへ送り、代行センターから購入者へ転送します。出品者に購入者の住所は見えず、購入者に届く荷物の差出人は「代行センター」になります。料金は{yen(s.anonymousFee)}
               で、購入者が払います。
+            </p>
+            <p>
+              料金は、{ANONYMOUS_FEE_PER_BOX}。同じ出品者の商品を2点まとめて匿名配送で買っても、1つの箱で届くので{yen(s.anonymousFee)}
+              です（出品者が違えば、箱ごとにかかります）。同じ箱の一部の注文が取り消しになったときは、料金は取引中の残りの注文に付け替え、残りが無いときに返金します。
             </p>
           </Q>
           <Q q="どの商品でも使えますか？">

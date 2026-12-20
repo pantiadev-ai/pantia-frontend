@@ -10,7 +10,7 @@ import { MAX_PER_CHECKOUT } from "@/lib/commerce";
 import { publicEnv } from "@/lib/env";
 import { yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
-import { SHIP_METHODS, shipFeeText, shippingChargeText } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor, SHIP_METHODS, shipFeeText, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 import { loadTransferAccount, type TransferAccount } from "@/lib/transfer-account";
 
@@ -179,7 +179,7 @@ export default async function HowToBuyPage() {
             </Rule>
             <Rule kind="ok" icon="📦">
               <strong>匿名配送：</strong>
-              {yen(s.anonymousFee)}（出品者に購入者の住所が見えず、届く荷物の差出人は「代行センター」になります）
+              {yen(s.anonymousFee)}（{ANONYMOUS_FEE_PER_BOX_SHORT}。出品者に購入者の住所が見えず、届く荷物の差出人は「代行センター」になります）
             </Rule>
             <Rule kind="ok" icon="📸">
               <strong>着用写真・手紙同封：</strong>無料
@@ -300,7 +300,8 @@ export default async function HowToBuyPage() {
         </div>
         <RuleList>
           <Rule kind="note" icon="⏰">
-            受け取りの連絡がないときは、発送から{s.autoCompleteDays}日たつと自動で取引が完了します
+            受け取りの連絡がないときは、発送から{s.autoCompleteDays}日たつと自動で取引が完了します（郵便局留めは、保管の期間を見込んで
+            {autoCompleteDaysFor("post_office", s.autoCompleteDays)}日）
           </Rule>
           <Rule kind="ok" icon="⭐">
             取引が完了すると、注文の画面から出品者へのレビュー（星の評価と感想）を書けます（任意）

@@ -462,7 +462,9 @@ test.describe("注文", () => {
     await page.goto(`/admin/orders?q=${encodeURIComponent(title)}`);
     const row = rowOf(page, title);
     await expect(row).toContainText(y(o.total));
-    await expect(row).toContainText(`うちオプション ${y(o.total - 2800)}`);
+    // 匿名配送の料金はオプションと分けて出す（箱に1回。0032）
+    await expect(row).toContainText(`うちオプション ${y(2000)}`);
+    await expect(row).toContainText(`うち匿名配送 ${y(o.anonymous_fee)}`);
 
     await page.goto(`/admin/orders/${orderId}`);
     const line = (label: string) => page.locator(".adm-statline").filter({ has: page.getByText(label, { exact: true }) }).locator("b");
