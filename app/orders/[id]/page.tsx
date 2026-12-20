@@ -29,11 +29,11 @@ import {
   autoCompleteDaysFor,
   boxFeeMove,
   boxFeeMoveText,
+  boxOrderOf,
   POST_OFFICE_NOTES,
   postOfficeLabel,
   SELLER_POST_OFFICE_NOTE,
   shipMethodOf,
-  type BoxOrder,
 } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
@@ -95,15 +95,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   // 同じ箱のほかの注文が匿名配送の料金を払っている（この注文は ¥0。0032）
   const anonPaidInBox = order.anonymous && order.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
   // 出品者が取り消すと、箱の料金（送料・匿名配送の料金）が同じ箱の注文へ移るか（DB の box_fee_target・box_fee_give と同じ決まり）
-  const asBox = (o: { id: string; order_no: number; status: string; anonymous: boolean; anonymous_fee: number; shipping_fee: number }): BoxOrder => ({
-    id: o.id,
-    orderNo: o.order_no,
-    status: o.status,
-    anonymous: o.anonymous,
-    anonymousFee: o.anonymous_fee,
-    shippingFee: o.shipping_fee,
-  });
-  const cancelMove = boxFeeMove(asBox(order), box.map(asBox));
+  const cancelMove = boxFeeMove(boxOrderOf(order), box.map(boxOrderOf));
   const cancelNote = cancelMove ? boxFeeMoveText(cancelMove, order.total - cancelMove.shipping - cancelMove.anonymous) : null;
   // まとめて進められる、同じ箱のほかの注文（準備は支払い済みだけ、発送は支払い済み・準備中）
   const boxOthers = box.filter((b) => (order.status === "paid" ? b.status === "paid" : b.status === "paid" || b.status === "preparing")).length;

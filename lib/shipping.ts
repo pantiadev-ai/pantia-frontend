@@ -154,6 +154,18 @@ export function boxedTotal(lines: readonly BoxLine[]): number {
 export type BoxOrder = { id: string; orderNo: number; status: string; anonymous: boolean; anonymousFee: number; shippingFee: number };
 export type BoxFeeMove = { to: BoxOrder; shipping: number; anonymous: number };
 
+/** DB の注文の行（列の名前のまま）を BoxOrder にする */
+export function boxOrderOf(o: {
+  id: string;
+  order_no: number;
+  status: string;
+  anonymous: boolean;
+  anonymous_fee: number;
+  shipping_fee: number;
+}): BoxOrder {
+  return { id: o.id, orderNo: o.order_no, status: o.status, anonymous: o.anonymous, anonymousFee: o.anonymous_fee, shippingFee: o.shipping_fee };
+}
+
 const ACTIVE = new Set(["paid", "preparing", "shipped"]);
 
 /** 返金する取り消しで、同じ箱のほかの注文へ移る料金（DB の public.box_fee_target・box_fee_give と同じ決まり）。

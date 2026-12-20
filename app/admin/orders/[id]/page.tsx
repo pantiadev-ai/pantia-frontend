@@ -11,7 +11,7 @@ import { Badge, Card, Dl, Empty } from "@/components/admin/parts";
 import { nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { orderExtras } from "@/lib/commerce";
 import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
-import { boxFeeMove, boxFeeMoveText, shipMethodOf, type BoxOrder } from "@/lib/shipping";
+import { boxFeeMove, boxFeeMoveText, boxOrderOf, shipMethodOf } from "@/lib/shipping";
 import { dateTimeJst, num, orderNo, yen } from "@/lib/format";
 import { CARRIERS, categoryLabel, labelOf, LEDGER_KINDS, PAYMENT_METHODS } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -65,16 +65,8 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   if (boxRes.error) console.error("[admin] order box", boxRes.error.message);
   const box = boxRes.data ?? [];
   const boxOthers = box.length;
-  const asBox = (x: { id: string; order_no: number; status: string; anonymous: boolean; anonymous_fee: number; shipping_fee: number }): BoxOrder => ({
-    id: x.id,
-    orderNo: x.order_no,
-    status: x.status,
-    anonymous: x.anonymous,
-    anonymousFee: x.anonymous_fee,
-    shippingFee: x.shipping_fee,
-  });
   // 取り消すと、送料・匿名配送の料金が同じ箱の取引中の注文へ移る（DB の box_fee_target・box_fee_give と同じ決まり。返金はその分だけ減る）
-  const cancelMove = boxFeeMove(asBox(o), box.map(asBox));
+  const cancelMove = boxFeeMove(boxOrderOf(o), box.map(boxOrderOf));
   const refundAmount = cancelMove ? o.total - cancelMove.shipping - cancelMove.anonymous : o.total;
   // 匿名配送の料金は同じ箱のほかの注文が払っている（この注文は ¥0。0032）
   const anonPaidInBox = o.anonymous && o.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
