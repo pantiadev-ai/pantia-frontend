@@ -679,6 +679,29 @@ test.describe("静的なページ", () => {
     await page.goto("/privacy");
     await expect(page.locator("#p4")).toContainText("郵便局留めの注文では");
   });
+
+  // 出品者の取り消しで返すのは、その注文の代金（0033。同じ箱のほかの注文が届くときは、送料・匿名配送の料金はそちらへ移る）
+  test("利用規約 9・ヘルプ・購入の流れは、出品者の取り消しを「全額返金」と書かず、送料・匿名配送の料金が同じ箱のほかの注文へ移ることを書く", async ({ page }) => {
+    const moved = "同じ箱のほかの注文が届くときは、送料・匿名配送の料金はそちらに移ります";
+
+    await page.goto("/terms");
+    const row = page.locator("#s9 tr", { hasText: "出品者都合でのキャンセル（発送前）" });
+    await expect(row).toContainText("取り消した注文の代金を返金します");
+    await expect(row).toContainText(moved);
+    await expect(page.locator("main")).not.toContainText("全額");
+
+    await page.goto("/help");
+    const cancel = page.locator("#h4 details", { has: page.locator("summary", { hasText: "支払ったあとにキャンセルできますか？" }) });
+    await cancel.locator("summary").click();
+    await expect(cancel).toContainText("その注文の代金を返金します");
+    await expect(cancel).toContainText(moved);
+    await expect(page.locator("main")).not.toContainText("全額");
+
+    await page.goto("/how-to-buy");
+    await expect(page.locator("#faq")).toContainText("その注文の代金を返金します");
+    await expect(page.locator("#faq")).toContainText(moved);
+    await expect(page.locator("main")).not.toContainText("全額");
+  });
 });
 
 test.describe("お問い合わせ（/contact）", () => {
