@@ -14,7 +14,7 @@ import {
 import { yen } from "@/lib/format";
 import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { shippingChargeText } from "@/lib/shipping";
+import { autoCompleteDaysFor, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -313,7 +313,7 @@ export default async function TermsPage() {
             {[
               ["購入者が商品を購入・決済", "支払いが済むと、出品者へ通知が届きます"],
               ["出品者が商品を梱包・発送", "記載の発送目安で発送し、取引の画面の「発送」から配送会社と追跡番号を入力してください（購入者へ自動で知らせます）"],
-              ["購入者が受取確認", `商品を受け取ったら、取引の画面で受け取りの操作をお願いします（発送から${s.autoCompleteDays}日たつと自動で完了します）`],
+              ["購入者が受取確認", `商品を受け取ったら、取引の画面で受け取りの操作をお願いします（発送から${s.autoCompleteDays}日たつと自動で完了します。郵便局留めは、保管の期間を見込んで発送から${autoCompleteDaysFor("post_office", s.autoCompleteDays)}日）`],
               ["売上が出品者の残高に反映", "取引が完了すると、サービス手数料を差し引いた金額が残高に入ります"],
             ].map(([t, d], i, arr) => (
               <li className="flow-step" key={t}>
@@ -339,6 +339,36 @@ export default async function TermsPage() {
           </Rule>
           <Rule kind="note">配送中の紛失・破損については、配送会社への問い合わせをお願いします。当サービスが補填するものではありません</Rule>
         </RuleList>
+        <Sub title="郵便局留めで受け取る場合">
+          <div className="prose">
+            <p>
+              購入の画面で「郵便局留め」を選ぶと、ご自宅ではなく、指定した郵便局の窓口で商品を受け取れます。出品者にご自宅の住所は伝わりません。
+            </p>
+          </div>
+          <RuleList>
+            <Rule kind="ok" icon="📮">
+              <strong>日本郵便限定：</strong>
+              郵便局留めで選べる配送方法は、日本郵便のレターパックプラス・レターパックライトだけです（着払いのゆうパック・ヤマト宅急便は選べません。クール便の商品は郵便局留めにできません）。出品者は、購入者が選んだレターパックで、取引の画面に出る郵便局あてに発送してください
+            </Rule>
+            <Rule kind="note">
+              <strong>受取人の氏名は出品者に伝わります：</strong>
+              荷物のあて名に要るため、出品者には、受け取る郵便局の名前・住所と、受取人の氏名（フルネーム）が見えます
+            </Rule>
+            <Rule kind="note">
+              <strong>受け取りには本人確認書類が必要です：</strong>
+              郵便局の窓口で、本人確認書類（運転免許証など）を見せて受け取ります。受取人の氏名は、本人確認書類と同じ氏名で入力してください
+            </Rule>
+            <Rule kind="note" icon="⏰">
+              <strong>保管期限は原則10日間です：</strong>
+              郵便局に届いた日の翌日から原則10日間を過ぎると、商品は出品者へ戻ります。郵便局から到着の連絡はないため、追跡番号で到着を確かめ、早めに受け取ってください
+            </Rule>
+            <Rule kind="note" icon="⚠️">
+              <strong>保管期限切れは購入者の責任です：</strong>
+              保管期限が過ぎて受け取れなかった場合は、購入者の責任となります（戻ったときの扱いは<Link href="#s9">9. キャンセル・返品</Link>
+              をご覧ください）
+            </Rule>
+          </RuleList>
+        </Sub>
       </Section>
 
       <Section id="s9" num={9} icon="🔄" title="キャンセル・返品について">
@@ -360,6 +390,10 @@ export default async function TermsPage() {
             </>],
             ["出品者都合でのキャンセル（発送前）", "全額返金します"],
             ["購入者都合でのキャンセル希望（支払い後）", "発送前であれば出品者の同意のもと対応を検討しますが、確約はできません"],
+            ["郵便局留めの保管期限が過ぎ、商品が出品者へ戻った", <>
+              購入者のご都合として扱い、原則キャンセル・返金はできません。再送を希望するときは<Link href="/contact">サポート</Link>
+              へご連絡ください。出品者に確認のうえ、ご案内します。再送にかかる送料は購入者のご負担です
+            </>],
             ["「イメージと違った」等の理由", "商品の性質上、対応できません。購入前の十分な確認をお願いします"],
           ]}
         />
@@ -382,6 +416,9 @@ export default async function TermsPage() {
           </Rule>
           <Rule kind="ok" icon="🔐">
             <strong>住所情報：</strong>匿名配送を使うと、出品者・購入者のどちらにも相手の住所は見えません
+          </Rule>
+          <Rule kind="note" icon="📮">
+            <strong>郵便局留め：</strong>ご自宅の住所は出品者に見えません。ただし、荷物のあて名に要るため、受け取る郵便局の名前・住所と、受取人の氏名は出品者に見えます
           </Rule>
           <Rule kind="ok" icon="📸">
             <strong>画像の位置情報など（EXIF）</strong>は自動で消します
@@ -449,6 +486,9 @@ export default async function TermsPage() {
         </div>
         <RuleList>
           <Rule kind="note">ユーザー間の取引に起因するトラブル・損害（商品の品質・配送遅延・不着等）</Rule>
+          <Rule kind="note">
+            郵便局留めで、保管期限が過ぎた、または受け取りのときの本人確認書類に不備があった（書類がない・氏名があて名と合わないなど）ために、商品を受け取れなかったことによる損害
+          </Rule>
           <Rule kind="note">システムメンテナンス・障害による一時的なサービス停止</Rule>
           <Rule kind="note">ユーザー自身の不注意による個人情報の漏洩</Rule>
           <Rule kind="note">第三者によるサービスへの不正アクセス・サイバー攻撃による被害（当サービスが相当な対策を講じていた場合）</Rule>
