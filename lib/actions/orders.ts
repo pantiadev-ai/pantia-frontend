@@ -23,12 +23,19 @@ function refresh(orderId: string) {
   revalidatePath("/mypage/sales");
 }
 
-/** 出品者: 発送の準備に入る */
-export async function prepareOrder(orderId: string): Promise<ActionResult> {
+/** 出品者: 発送の準備に入る。wholeBox なら同じ箱（同じ購入・同じ出品者・同じ匿名配送か）の注文もまとめて（0030） */
+export async function prepareOrder(orderId: string, wholeBox = false): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();
     const id = checkedId(orderId);
-    const { error } = await (await createClient()).rpc("prepare_order", { p_order: id });
+    const supabase = await createClient();
+    if (wholeBox === true) {
+      const { data, error } = await supabase.rpc("prepare_shipment", { p_order: id });
+      throwDb(error);
+      refresh(id);
+      return { ok: true, message: `同じ箱の注文（${data ?? 1}件）を発送準備中にしました。` };
+    }
+    const { error } = await supabase.rpc("prepare_order", { p_order: id });
     throwDb(error);
     refresh(id);
     return { ok: true, message: "発送準備中にしました。" };
@@ -43,18 +50,22 @@ const Ship = z.object({
     .pipe(z.string().regex(/^[0-9A-Z-]{4,30}$/)),
 });
 
-/** 出品者: 発送した（運送会社と追跡番号） */
-export async function shipOrder(orderId: string, carrier: string, tracking: string): Promise<ActionResult> {
+/** 出品者: 発送した（運送会社と追跡番号）。wholeBox なら同じ箱の注文もまとめて（追跡番号は1つ。0030） */
+export async function shipOrder(orderId: string, carrier: string, tracking: string, wholeBox = false): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();
     const id = checkedId(orderId);
     const parsed = Ship.safeParse({ carrier, tracking });
     if (!parsed.success) throw new ActionError("運送会社と追跡番号を確かめてください（英数字とハイフン4〜30字）。");
-    const { error } = await (await createClient()).rpc("ship_order", {
-      p_order: id,
-      p_carrier: parsed.data.carrier,
-      p_tracking: parsed.data.tracking,
-    });
+    const args = { p_order: id, p_carrier: parsed.data.carrier, p_tracking: parsed.data.tracking };
+    const supabase = await createClient();
+    if (wholeBox === true) {
+      const { data, error } = await supabase.rpc("ship_shipment", args);
+      throwDb(error);
+      refresh(id);
+      return { ok: true, message: `同じ箱の注文（${data ?? 1}件）を発送済みにしました。購入者にお知らせしました。` };
+    }
+    const { error } = await supabase.rpc("ship_order", args);
     throwDb(error);
     refresh(id);
     return { ok: true, message: "発送済みにしました。購入者にお知らせしました。" };

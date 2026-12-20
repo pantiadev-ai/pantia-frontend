@@ -59,3 +59,22 @@ test("注記: 日数を入れ、目安があれば日本の日付で末尾に付
   assert.equal(pendingSalesNote(7, new Date("2026-11-17T15:20:00Z")), `${base}（最も早いもの：11/18ごろ）`);
   assert.ok(pendingSalesNote(3, null).includes("発送から3日で"));
 });
+
+test("郵便局留めの注文は発送から14日で数える（0031。局の保管の間に完了させない）", () => {
+  const r = pendingSales(
+    [
+      { seller_net: 1000, shipped_at: "2026-11-10T03:00:00Z", delivery: "post_office" },
+      { seller_net: 500, shipped_at: "2026-11-11T03:00:00Z", delivery: "home" },
+    ],
+    7,
+    NOW,
+  );
+  // 自宅の 11/11 発送（7日 → 11/18 の 0:20 の回）のほうが、局留めの 11/10 発送（14日 → 11/24）より早い
+  assert.equal(iso(r.earliest), "2026-11-18T15:20:00.000Z");
+  assert.equal(iso(pendingSales([{ seller_net: 1, shipped_at: "2026-11-10T03:00:00Z", delivery: "post_office" }], 7, NOW).earliest), "2026-11-24T15:20:00.000Z");
+});
+
+test("注記: 郵便局留めがあれば、その日数も書く", () => {
+  assert.ok(pendingSalesNote(7, null, true).includes("郵便局留めは14日"));
+  assert.ok(!pendingSalesNote(7, null).includes("郵便局留め"));
+});
