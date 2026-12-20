@@ -13,10 +13,13 @@ export async function seedPhoto(ownerId: string, w: number, h: number): Promise<
   return path;
 }
 
-/** アイコン（と、あればカバー）のある出品者 */
-export async function sellerWithPhotos(prefix: string, opts: { cover?: boolean } = {}): Promise<{ seller: Cast; avatar: string; cover: string | null }> {
+/** アイコン（avatar: false で無し）と、cover: true ならカバーもある出品者 */
+export async function sellerWithPhotos(
+  prefix: string,
+  opts: { cover?: boolean; avatar?: boolean } = {},
+): Promise<{ seller: Cast; avatar: string | null; cover: string | null }> {
   const seller = await freshUser(prefix, { role: "seller" });
-  const avatar = await seedPhoto(seller.id, 600, 600);
+  const avatar = opts.avatar === false ? null : await seedPhoto(seller.id, 600, 600);
   const cover = opts.cover ? await seedPhoto(seller.id, 1600, 1067) : null;
   await sql(`update public.profiles set avatar_path = ${lit(avatar)}, cover_path = ${lit(cover)} where id = ${lit(seller.id)}`);
   return { seller, avatar, cover };

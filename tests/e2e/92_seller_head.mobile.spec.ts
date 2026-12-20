@@ -9,7 +9,7 @@ test("スマホでは、頭の写真が画面の左右の端まで幅いっぱ�
   const { seller, avatar } = await sellerWithPhotos("mob-head");
   await page.goto(`/sellers/${seller.id}`);
   const head = page.getByRole("button", { name: /の写真を大きく見る$/ });
-  await expect(head.locator("img.cover-photo-img")).toHaveAttribute("src", pathRe(avatar));
+  await expect(head.locator("img.cover-photo-img")).toHaveAttribute("src", pathRe(avatar!));
   const b = await headBox(page);
   expect(Math.abs(b.left), "左の端から").toBeLessThanOrEqual(1);
   expect(b.width, "画面の幅いっぱい").toBeGreaterThanOrEqual(b.innerWidth - 1);

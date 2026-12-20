@@ -23,6 +23,9 @@ export default function PhotoViewer({ photos, index, label, onIndex, onClose }: 
     if (box.current && !box.current.open) box.current.showModal();
   }, []);
 
+  // 閉じるのは dialog の close() に任せ、親へは dialog の onClose だけで知らせる（Esc と同じ道）。
+  // 親が先に窓を消すと、開く前に押したボタンへフォーカスが戻らなかった
+  const close = () => box.current?.close();
   const many = photos.length > 1;
   const step = (d: -1 | 1) => onIndex((index + d + photos.length) % photos.length);
   const onKey = (e: KeyboardEvent<HTMLDialogElement>) => {
@@ -33,7 +36,7 @@ export default function PhotoViewer({ photos, index, label, onIndex, onClose }: 
   // 写真の外（暗い所）を押したら閉じる。写真やボタンを押したときは閉じない。
   // 写真の横の余りは窓ではなく中の箱なので、押された物が写真・ボタンかどうかで見分ける（窓そのものだけだと、スマホで押せる所がほとんど無かった）
   const onBackdrop = (e: MouseEvent<HTMLDialogElement>) => {
-    if (!(e.target as Element).closest("img, button")) onClose();
+    if (!(e.target as Element).closest("img, button")) close();
   };
   const photo = photos[index];
   if (!photo) return null;
@@ -42,7 +45,7 @@ export default function PhotoViewer({ photos, index, label, onIndex, onClose }: 
     <dialog ref={box} className="pt-photo-viewer" aria-label={label} onClose={onClose} onKeyDown={onKey} onClick={onBackdrop}>
       <div className="pt-photo-viewer-top">
         <p className="pt-photo-viewer-count">{many ? `${index + 1} / ${photos.length}` : ""}</p>
-        <button type="button" className="pt-photo-viewer-close" onClick={onClose}>
+        <button type="button" className="pt-photo-viewer-close" onClick={close}>
           <span aria-hidden="true">✕</span> 閉じる
         </button>
       </div>

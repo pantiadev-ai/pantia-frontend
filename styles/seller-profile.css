@@ -188,11 +188,13 @@
    左右・上下の余りは同じ写真をぼかして埋める。大きく出すのをやめるときは、この塊を消す */
 .pg-seller-profile .cover-photo {
   display: block;
-  height: clamp(360px, 42vw, 480px);
+  /* 72vh: 幅が 768px を超える横向きのスマホ（863×360 など）で、画面の高さいっぱいにならないように */
+  height: min(clamp(360px, 42vw, 480px), 72vh);
   padding: 0;
   background: #2b2230;
   font: inherit;
-  cursor: zoom-in;
+  /* 押すと開くが、カーソルは虫眼鏡にせず矢印のまま（改修リスト 行17・tests/unit/cursor.test.ts） */
+  cursor: default;
 }
 .pg-seller-profile .cover-photo-bg {
   position: absolute;
