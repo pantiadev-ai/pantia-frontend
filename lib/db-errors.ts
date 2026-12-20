@@ -34,6 +34,7 @@ const MESSAGES: Record<string, string> = {
   bad_report: "通報の内容を確かめてください。",
   bad_method: "この支払い方法は使えません。",
   bad_address: "お届け先を確かめてください。",
+  bad_ship: "配送方法を確かめてください（郵便局留めは日本郵便の配送方法だけ選べます）。",
   bad_amount: "入金額を確かめてください。",
   busy: "混み合っています。もう一度お試しください。",
   transfer_incomplete: "振込の受付をオンにするには、振込先をすべて入れてください。",

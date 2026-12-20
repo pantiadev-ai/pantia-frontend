@@ -46,6 +46,8 @@ async function fillAndPlace(page: Page): Promise<void> {
   await page.getByLabel("都道府県").selectOption(ADDRESS.prefecture);
   await page.getByLabel("市区町村・番地").fill(ADDRESS.address1);
   await page.getByLabel("電話番号").fill(ADDRESS.phone);
+  // 配送方法（2026-12-20〜 必須）。着払いなら合計は今までと同じ
+  await page.getByRole("radio", { name: /送料着払いゆうパック/ }).check();
   await page.getByRole("checkbox", { name: /を確かめました/ }).check();
   await page.getByRole("button", { name: "注文を確定してお支払いへ" }).click();
 }
@@ -478,7 +480,7 @@ test.describe("注文の見え方と権限", () => {
       await expect(kv("商品")).toHaveText("¥2,800");
       await expect(kv("着用写真集")).toHaveText("¥2,000");
       await expect(kv("匿名配送")).toHaveText(`¥${o.anonymous_fee.toLocaleString("ja-JP")}`);
-      await expect(kv("合計（送料・税込）")).toHaveText(`¥${o.total.toLocaleString("ja-JP")}`);
+      await expect(kv("合計（税込）")).toHaveText(`¥${o.total.toLocaleString("ja-JP")}`);
       // 合計から引いて売上になる額に合うように、運営が受け取る匿名配送の料金も出す
       await expect(kv("匿名配送の料金（運営が受け取ります）")).toHaveText(`−¥${o.anonymous_fee.toLocaleString("ja-JP")}`);
       await expect(kv("販売手数料")).toHaveText(`−¥${o.fee.toLocaleString("ja-JP")}`);

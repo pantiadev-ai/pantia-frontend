@@ -4,7 +4,9 @@
    ・注文は service_role で作る（create_checkout は service_role だけ）。その前に、ログイン・購入者・本人確認・回数を確かめる。
    ・決済会社の画面へは、画面が URL を受け取って移る（外へのリダイレクトを server action で返さない。CSP の form-action に触れない）。
    ・決済会社の準備に失敗したら、作った支払い待ちをその場で取り消す（1点物を押さえたままにしない）。
-   ・運営の口座への振込（transfer）は決済会社を通さない。create_checkout が振込名義の番号を決め、案内の画面へ移る。 */
+   ・運営の口座への振込（transfer）は決済会社を通さない。create_checkout が振込名義の番号を決め、案内の画面へ移る。
+   ・受け取り方（自宅など・郵便局留め）と配送方法は p_address で渡す。送料は create_checkout が配送方法から決める（0030）。
+     郵便局留めの受取先は「次回のために保存」しない（保存先は自宅などの1件だけ）。 */
 import { revalidatePath } from "next/cache";
 import {
   cancelProviderPayment,
@@ -35,7 +37,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     assertKyc(v);
     const parsed = parsePlaceInput(input);
     if (!parsed.ok) throw new ActionError(parsed.message);
-    const { listingIds, method, address, saveAddress } = parsed.data;
+    const { listingIds, method, ship, address, saveAddress } = parsed.data;
     if (!(await checkoutMethods()).includes(method)) throw new ActionError("この支払い方法は、いまは使えません。");
     const limit = await takeRateLimit([{ rule: RULES.checkoutUser, kind: "user", id: v.id }], { failClosed: true });
     if (!limit.ok) throw new ActionError(limit.message);
@@ -52,7 +54,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     const items: Json = ids.map((id) => ({ listing_id: id, options: cart.find((c) => c.listing_id === id)?.options ?? {} }));
 
     const service = createServiceClient();
-    const create = () => service.rpc("create_checkout", { p_buyer: v.id, p_items: items, p_method: method, p_address: address });
+    const home = { name: address.name, postal: address.postal, prefecture: address.prefecture, address1: address.address1, address2: address.address2, phone: address.phone };
+    const pAddress: Json = { ...home, delivery: address.delivery, post_office: address.postOffice, ship };
+    const create = () => service.rpc("create_checkout", { p_buyer: v.id, p_items: items, p_method: method, p_address: pAddress });
     let { data, error } = await create();
     const code = dbCode(error);
     if (code === "reserved" || code === "too_many_pending") {
@@ -67,8 +71,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     }
     const groupId = created.group_id;
 
-    if (saveAddress) {
-      const { error: saveErr } = await supabase.from("saved_addresses").upsert(address, { onConflict: "user_id" });
+    if (saveAddress && address.delivery === "home") {
+      const { error: saveErr } = await supabase.from("saved_addresses").upsert(home, { onConflict: "user_id" });
       // 住所の保存に失敗しても、購入は止めない
       if (saveErr) console.error("[checkout] お届け先を保存できませんでした", saveErr.code, saveErr.message);
     }

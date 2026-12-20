@@ -101,6 +101,7 @@ export default function CartList({ rows, max, canBuy }: { rows: CartRow[]; max: 
           <span className="price">{yen(sum)}</span>
         </div>
         <p className="hint">オプションを変えるときは、商品のページで選び直してカートに入れてください。</p>
+        <p className="hint">送料は、購入手続きで選ぶ配送方法で決まります（着払いは受け取りのときに払います）。</p>
         <hr className="divider" />
         <FormMessage error={error} message={message} />
         {canBuy ? (

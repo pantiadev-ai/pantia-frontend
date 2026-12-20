@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Hero, Q, Section, StaticShell } from "@/components/static/StaticParts";
 import { KYC_DOCS_TEXT, kycMethodText, kycStorageText, payLimitText, payMethods } from "@/components/static/facts";
 import { yen } from "@/lib/format";
+import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
 import { SITE_NAME } from "@/lib/site";
 
@@ -94,6 +95,7 @@ export default async function HelpPage() {
             <p>
               着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。匿名配送を受けると、購入者が{yen(s.anonymousFee)}を払います。
             </p>
+            <p>{shippingNetNote()}</p>
           </Q>
           <Q q="「購入前にメッセージ必須」とは？">
             <p>この設定にした商品は、購入者がメッセージで相談し、出品者が返信してから購入できるようになります。条件を先に話し合いたいときに使います。</p>

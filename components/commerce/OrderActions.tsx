@@ -8,10 +8,11 @@ import { startThread } from "@/lib/actions/chat";
 import { completeOrder, postReview, prepareOrder, sellerCancelOrder, shipOrder } from "@/lib/actions/orders";
 import { CARRIERS } from "@/lib/labels";
 
-export function SellerActions({ orderId, status }: { orderId: string; status: string }) {
+/** defaultCarrier: 購入者が選んだ配送方法の配送会社（郵便局留めなら日本郵便）。最初から選んでおく */
+export function SellerActions({ orderId, status, defaultCarrier }: { orderId: string; status: string; defaultCarrier?: string }) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
-  const [carrier, setCarrier] = useState<string>("");
+  const [carrier, setCarrier] = useState<string>(defaultCarrier ?? "");
   const [tracking, setTracking] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");

@@ -113,7 +113,7 @@ export async function savedAddress(userId: string) {
 
 /** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない） */
 export const ORDER_COLUMNS =
-  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at";
+  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, ship_method, shipping_fee, shipping_fee_to";
 
 /** 選んだオプションの短い言い方。有料オプションの名前は extras（カートは見積もりの物）か、注文の写しから */
 export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {

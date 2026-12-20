@@ -10,6 +10,7 @@ import { MAX_PER_CHECKOUT } from "@/lib/commerce";
 import { publicEnv } from "@/lib/env";
 import { yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
+import { SHIP_METHODS, shipFeeText, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 import { loadTransferAccount, type TransferAccount } from "@/lib/transfer-account";
 
@@ -135,7 +136,7 @@ export default async function HowToBuyPage() {
         </div>
         <RuleList>
           <Rule kind="ok">着用日数・サイズ・素材・色・商品説明</Rule>
-          <Rule kind="ok">価格（税込）。送料は価格に含まれます（ほかにかかるのは、選んだオプションの料金だけです）</Rule>
+          <Rule kind="ok">価格（税込）。ほかにかかるのは、選んだオプションの料金と、購入の手続きで選ぶ配送方法の送料です（着払いは受け取りのときに払います）</Rule>
           <Rule kind="ok">発送方法（匿名配送ができるか）と発送目安</Rule>
           <Rule kind="note">
             「この商品は購入の前に、出品者へメッセージでの相談が必要です」と書かれた商品は、「出品者に相談する」からメッセージを送り、出品者の返信があってから購入できます
@@ -151,8 +152,12 @@ export default async function HowToBuyPage() {
               desc: `商品ページで着用日数とオプションを選び、「今すぐ購入する」を押します。いくつかまとめて買うときは「カートに入れる」で集め、カートの「購入手続きへ」から進みます（1回に${MAX_PER_CHECKOUT}点まで）。`,
             },
             {
-              title: "お届け先を入力する",
-              desc: "購入手続きの画面で、お届け先（お名前・郵便番号・都道府県・市区町村・番地・建物名・部屋番号・電話番号）を入力します。「このお届け先を次回のために保存する」を選ぶと、次から入力を省けます。",
+              title: "受け取り方とお届け先を入力する",
+              desc: "購入手続きの画面で、受け取り方を選びます。「自宅などで受け取る」なら、お届け先（お名前・郵便番号・都道府県・市区町村・番地・建物名・部屋番号・電話番号）を入力します。「このお届け先を次回のために保存する」を選ぶと、次から入力を省けます。「郵便局留め」なら、受取郵便局名・郵便局の郵便番号と住所・受取人氏名（フルネーム）を入力します（電話番号は任意）。出品者には自宅の住所が伝わりません。",
+            },
+            {
+              title: "配送方法を選ぶ",
+              desc: "配送方法を選ぶと、送料を足したお支払い合計が出ます。郵便局留めで選べるのは、日本郵便の配送方法だけです。",
             },
             {
               title: "お支払い方法を選んで確定する",
@@ -183,6 +188,19 @@ export default async function HowToBuyPage() {
               <strong>出品者が決めた有料オプション：</strong>料金は商品ページに表示しています
             </Rule>
           </RuleList>
+        </Sub>
+        <Sub title="配送方法と送料">
+          <RuleList>
+            {SHIP_METHODS.map((m) => (
+              <Rule key={m.value} kind="ok" icon="🚚">
+                <strong>{m.label}：</strong>
+                {shipFeeText(m)}
+              </Rule>
+            ))}
+          </RuleList>
+          <div className="prose" style={{ marginTop: 10 }}>
+            <p>{shippingChargeText()}。</p>
+          </div>
         </Sub>
         <Sub title="お支払い方法">
           <div data-testid="howto-pay-methods">

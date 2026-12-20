@@ -914,9 +914,11 @@ export type Database = {
           address2: string
           buyer_id: string
           created_at: string
+          delivery: string
           name: string
           order_id: string
           phone: string
+          post_office: string
           postal: string
           prefecture: string
         }
@@ -925,9 +927,11 @@ export type Database = {
           address2?: string
           buyer_id: string
           created_at?: string
+          delivery?: string
           name: string
           order_id: string
           phone: string
+          post_office?: string
           postal: string
           prefecture: string
         }
@@ -936,9 +940,11 @@ export type Database = {
           address2?: string
           buyer_id?: string
           created_at?: string
+          delivery?: string
           name?: string
           order_id?: string
           phone?: string
+          post_office?: string
           postal?: string
           prefecture?: string
         }
@@ -1030,7 +1036,10 @@ export type Database = {
           refunded_at: string | null
           seller_id: string
           seller_net: number
+          ship_method: string | null
           shipped_at: string | null
+          shipping_fee: number
+          shipping_fee_to: string
           single_stock: boolean
           status: string
           subtotal: number
@@ -1073,7 +1082,10 @@ export type Database = {
           refunded_at?: string | null
           seller_id: string
           seller_net: number
+          ship_method?: string | null
           shipped_at?: string | null
+          shipping_fee?: number
+          shipping_fee_to?: string
           single_stock: boolean
           status?: string
           subtotal: number
@@ -1116,7 +1128,10 @@ export type Database = {
           refunded_at?: string | null
           seller_id?: string
           seller_net?: number
+          ship_method?: string | null
           shipped_at?: string | null
+          shipping_fee?: number
+          shipping_fee_to?: string
           single_stock?: boolean
           status?: string
           subtotal?: number

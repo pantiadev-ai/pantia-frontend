@@ -470,7 +470,7 @@ test.describe("注文", () => {
     await expect(line("着用写真集")).toHaveText(y(2000));
     await expect(line("匿名配送")).toHaveText(y(o.anonymous_fee));
     await expect(line("お支払い（購入者の合計）")).toHaveText(y(o.total));
-    await expect(line("手数料・売上の計算の元（匿名配送を除く）")).toHaveText(y(o.subtotal));
+    await expect(line("手数料・売上の計算の元（匿名配送・送料を除く）")).toHaveText(y(o.subtotal));
     await expect(line("出品者の受け取り")).toHaveText(y(o.seller_net));
     await expect(line("運営の受け取り（手数料＋匿名配送）")).toHaveText(y(o.fee + o.anonymous_fee));
     // 説明のない「小計」は出さない

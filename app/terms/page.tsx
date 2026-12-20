@@ -12,7 +12,9 @@ import {
   payMethods,
 } from "@/components/static/facts";
 import { yen } from "@/lib/format";
+import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
+import { shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -276,11 +278,17 @@ export default async function TermsPage() {
             </p>
           </div>
         </Sub>
+        <Sub title="送料">
+          <div className="prose">
+            <p>{shippingChargeText()}。</p>
+          </div>
+        </Sub>
         <Sub title="売上の受け取りについて">
           <div className="prose">
             <p>
               取引が完了すると、売上（商品の代金と、着用日数の延長・動画のオプション料金の合計から、サービス手数料{feePct}を引いた額）が残高に入ります。匿名配送の料金は配送の費用にあてるため、売上には入りません。
             </p>
+            <p>{shippingNetNote()}</p>
             <p>
               残高が{yen(s.minPayout)}以上になると振込を申請できます。申請のあと、運営が確認してご登録の口座へ振り込みます（目安：数営業日）。
               {s.payoutFee > 0

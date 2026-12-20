@@ -24,7 +24,7 @@ import {
   paidOptionsError,
   type PaidOption,
 } from "@/lib/paid-options";
-import { priceEstimate, rangeText } from "@/lib/price-estimate";
+import { priceEstimate, rangeText, shippingNetNote } from "@/lib/price-estimate";
 
 export type ListingFormValues = Omit<ListingInput, "image_paths">;
 export type ListingFormStatus = "draft" | "published" | "private";
@@ -648,6 +648,8 @@ export default function ListingForm({
                 ? "※ 見込みの額です。有料オプションは購入者が選んだ分だけ足され、同じ率の手数料がかかります（左はオプションなし、右は全部選ばれたとき）。"
                 : "※ 見込みの額です。下の「対応オプション」で有料オプションをつけると、ここに足されます。"}
             </div>
+            {/* 送料は購入者が購入の手続きで選ぶ（0030）。行き先は lib/price-estimate.ts の SHIPPING_FEE_TO */}
+            <div className="form-hint">※ {shippingNetNote()}</div>
           </div>
 
           {/* 4. オプション設定 */}

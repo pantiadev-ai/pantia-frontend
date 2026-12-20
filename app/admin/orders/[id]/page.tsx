@@ -1,5 +1,5 @@
 /* 注文の詳細（管理画面）。金額の内訳・決済・配送・流れと、運営によるキャンセル（→ 返金）。
-   送り先の住所は管理画面でも出さない（要るときは出品者・購入者に聞く）。 */
+   送り先の住所は管理画面でも出さない（要るときは出品者・購入者に聞く）。受け取り方（自宅など・郵便局留め）だけは出す（0030）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -10,6 +10,8 @@ import { orderBadge } from "@/components/admin/badges";
 import { Badge, Card, Dl, Empty } from "@/components/admin/parts";
 import { nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { orderExtras } from "@/lib/commerce";
+import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
+import { shipMethodOf } from "@/lib/shipping";
 import { dateTimeJst, num, orderNo, yen } from "@/lib/format";
 import { CARRIERS, categoryLabel, labelOf, LEDGER_KINDS, PAYMENT_METHODS } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -27,7 +29,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   const { data: o, error } = await service
     .from("orders")
     .select(
-      "id, order_no, group_id, listing_id, seller_id, buyer_id, title, category, image_path, total, subtotal, fee, fee_rate, seller_net, base_price, worn_days, worn_surcharge, video_fee, anonymous, anonymous_fee, options, extras_fee, payment_method, payment_ref, refund_ref, needs_refund, refunded_at, status, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at",
+      "id, order_no, group_id, listing_id, seller_id, buyer_id, title, category, image_path, total, subtotal, fee, fee_rate, seller_net, base_price, worn_days, worn_surcharge, video_fee, anonymous, anonymous_fee, options, extras_fee, payment_method, payment_ref, refund_ref, needs_refund, refunded_at, status, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, ship_method, shipping_fee, shipping_fee_to",
     )
     .eq("id", id)
     .maybeSingle();
@@ -35,7 +37,11 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   if (!o) notFound();
   const extras = orderExtras(o.options);
 
-  const [ledger, logs, siblings] = await Promise.all([
+  const ship = shipMethodOf(o.ship_method);
+  const shipTo = o.shipping_fee_to as ShippingFeeTo;
+  const opShipping = operatorShipping(o.shipping_fee, shipTo);
+
+  const [ledger, logs, siblings, deliveryRes] = await Promise.all([
     service.from("ledger_entries").select("id, user_id, amount, kind, note, created_at").eq("order_id", id).order("created_at", { ascending: true }).limit(50),
     service
       .from("audit_logs")
@@ -45,7 +51,10 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
       .order("created_at", { ascending: false })
       .limit(30),
     service.from("orders").select("id, order_no").eq("group_id", o.group_id).neq("id", id).limit(20),
+    // 受け取り方だけを読む（住所・氏名・電話は読まない）
+    service.from("order_addresses").select("delivery").eq("order_id", id).maybeSingle(),
   ]);
+  const deliveryLabel = deliveryRes.data ? (deliveryRes.data.delivery === "post_office" ? "郵便局留め" : "自宅など") : "";
   if (ledger.error) console.error("[admin] order ledger", ledger.error.message);
   if (logs.error) console.error("[admin] order logs", logs.error.message);
   const names = await nicknamesOf(service, [o.seller_id, o.buyer_id, ...(logs.data ?? []).map((l) => l.actor_id), ...(ledger.data ?? []).map((e) => e.user_id)]);
@@ -105,6 +114,8 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
               ],
               ["着用日数", o.worn_days > 0 ? `${num(o.worn_days)}日` : ""],
               ["匿名配送", o.anonymous ? "あり" : "なし"],
+              ["受け取り方", deliveryLabel],
+              ["配送方法", ship ? `${ship.label}${ship.cod ? "（着払い）" : ""}` : ""],
               ["動画オプション", o.video_fee > 0 ? "あり" : "なし"],
               ["追加オプション", extras.map((x) => x.name).join("・")],
               ["支払いの期限", o.status === "pending" ? dateTimeJst(o.expires_at) : ""],
@@ -159,6 +170,12 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
               <b>{yen(x.price)}</b>
             </div>
           ))}
+          {o.shipping_fee > 0 && (
+            <div className="adm-statline">
+              <span>送料（{ship?.label ?? o.ship_method}・{shipTo === "operator" ? "運営が受け取る" : "出品者の売上に入る"}）</span>
+              <b>{yen(o.shipping_fee)}</b>
+            </div>
+          )}
           {/* 先方の声 ㊳（2026-12-04）: 前は「小計」（匿名配送の料金を含まない額）を説明なしに出していて、
               匿名配送だけの注文では商品の値段と同じに見え、購入者の払った額と合わなかった。
               上の行を足すと購入者の合計。匿名配送の料金は運営が受け取るので、手数料と売上の計算には入れない */}
@@ -168,7 +185,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
           </div>
           {o.subtotal !== o.total && (
             <div className="adm-statline">
-              <span>手数料・売上の計算の元（匿名配送を除く）</span>
+              <span>手数料・売上の計算の元（匿名配送・送料を除く）</span>
               <b>{yen(o.subtotal)}</b>
             </div>
           )}
@@ -181,8 +198,8 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
             <b className="adm-ok-text">{yen(o.seller_net)}</b>
           </div>
           <div className="adm-statline">
-            <span>運営の受け取り（手数料＋匿名配送）</span>
-            <b>{yen(o.fee + o.anonymous_fee)}</b>
+            <span>運営の受け取り（手数料＋匿名配送{opShipping > 0 ? "＋送料" : ""}）</span>
+            <b>{yen(o.fee + o.anonymous_fee + opShipping)}</b>
           </div>
           <div style={{ marginTop: 14 }}>
             <Dl

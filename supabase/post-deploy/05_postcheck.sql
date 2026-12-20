@@ -342,4 +342,36 @@ select 36, 'テスト取引を戻す関数は管理（service_role）だけが�
          or has_table_privilege('anon', 'public.order_test_reverts', 'SELECT')
          or has_table_privilege('authenticated', 'public.order_test_reverts', 'SELECT') then 'NG'
        else 'OK' end, ''
+union all
+select 37, '郵便局留めと配送方法（0030）。送料の値・送料の行き先・式の部品は search_path を固定して画面から呼べない。create_checkout が受け取り方と配送方法を確かめる。合計と売上の決まりが送料を含む',
+  case when to_regprocedure('public.ship_method_fee(text)') is null or to_regprocedure('public.ship_method_japanpost(text)') is null
+         or to_regprocedure('public.shipping_fee_to()') is null or to_regprocedure('public.order_money(integer,integer,numeric)') is null then 'NG'
+       -- 画面（lib/shipping.ts の SHIP_METHODS）と同じ送料か
+       when public.ship_method_fee('yupack_cod') <> 0 or public.ship_method_fee('letterpack_plus') <> 600
+         or public.ship_method_fee('letterpack_light') <> 430 or public.ship_method_fee('yamato_cod') <> 0
+         or public.ship_method_fee('yamato_cool_cod') <> 0 then 'NG'
+       -- 画面（lib/price-estimate.ts の SHIPPING_FEE_TO）と同じ行き先か
+       when public.shipping_fee_to() <> 'seller' then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.ship_method_fee(text)'), to_regprocedure('public.ship_method_japanpost(text)'),
+                      to_regprocedure('public.shipping_fee_to()'), to_regprocedure('public.order_money(integer,integer,numeric)'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when has_function_privilege('anon', 'public.order_money(integer,integer,numeric)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.order_money(integer,integer,numeric)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.shipping_fee_to()', 'EXECUTE') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:bad_ship%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%public.order_money(%' then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.orders'::regclass
+               and conname in ('orders_total_ok', 'orders_seller_net_ok', 'orders_ship_method_check', 'orders_shipping_needs_method')) <> 4 then 'NG'
+       when exists (select 1 from pg_constraint where conrelid = 'public.orders'::regclass and contype = 'c'
+                      and pg_get_constraintdef(oid) like '%total = (subtotal + anonymous_fee))%') then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.order_addresses'::regclass
+               and conname in ('order_addresses_delivery_ok', 'order_addresses_phone_check', 'order_addresses_delivery_check', 'order_addresses_post_office_check')) <> 4 then 'NG'
+       -- お届け先の読み方は今までどおり（購入者は自分の分・出品者は匿名配送でない支払い済み〜発送済みだけ）
+       when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'order_addresses') <> 2
+         or (select qual from pg_policies where schemaname = 'public' and tablename = 'order_addresses' and policyname = 'order_addresses_seller') not like '%anonymous%'
+         or has_table_privilege('authenticated', 'public.order_addresses', 'INSERT')
+         or has_table_privilege('authenticated', 'public.order_addresses', 'UPDATE') then 'NG'
+       when not has_column_privilege('authenticated', 'public.orders', 'ship_method', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.orders', 'shipping_fee', 'SELECT') then 'NG'
+       else 'OK' end, ''
 order by no;

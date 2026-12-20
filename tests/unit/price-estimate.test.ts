@@ -1,7 +1,7 @@
 /* 出品のフォームの「価格設定」の見込み（lib/price-estimate.ts）。DB の listing_quote と place_order の式と同じか */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { priceEstimate, rangeText } from "../../lib/price-estimate.ts";
+import { operatorShipping, orderMoney, priceEstimate, rangeText, SHIPPING_FEE_TO, shippingNetNote } from "../../lib/price-estimate.ts";
 
 const base = { price: 1800, feeRate: 0.15, videoFee: null, extend: null, extras: [] };
 
@@ -46,4 +46,31 @@ test("延長できる日が無いとき（最大の日数が未選択）は、�
 test("幅の書き方：同じなら1つ、違えば「〜」でつなぐ", () => {
   assert.equal(rangeText({ min: 1530, max: 1530 }), "¥1,530");
   assert.equal(rangeText({ min: 1530, max: 3655 }), "¥1,530 〜 ¥3,655");
+});
+
+// 送料の行き先（社長の答えまで仮）。DB の public.shipping_fee_to() と public.order_money と同じ分かれ道（supabase/tests/22 の S00c・S00d）
+test("送料の行き先は仮に「出品者の売上に入れ、手数料なし」（DB の shipping_fee_to と同じ）", () => {
+  assert.equal(SHIPPING_FEE_TO, "seller");
+});
+
+test("式: 出品者（手数料なし）・出品者（手数料あり）・運営の3つの分かれ道。DB の order_money と同じ値", () => {
+  assert.deepEqual(orderMoney({ subtotal: 3000, shippingFee: 600, feeRate: 0.15 }), { fee: 450, sellerNet: 3150 });
+  assert.deepEqual(orderMoney({ subtotal: 3000, shippingFee: 600, feeRate: 0.15 }, "seller_fee"), { fee: 540, sellerNet: 3060 });
+  assert.deepEqual(orderMoney({ subtotal: 3000, shippingFee: 600, feeRate: 0.15 }, "operator"), { fee: 450, sellerNet: 2550 });
+  // 送料 0（着払い・前の注文）はどの行き先でも今までの式
+  for (const to of ["seller", "seller_fee", "operator"] as const) {
+    assert.deepEqual(orderMoney({ subtotal: 3500, shippingFee: 0, feeRate: 0.073 }, to), { fee: 256, sellerNet: 3244 });
+  }
+});
+
+test("運営が受け取る送料は、行き先が運営のときだけ", () => {
+  assert.equal(operatorShipping(600, "seller"), 0);
+  assert.equal(operatorShipping(600, "seller_fee"), 0);
+  assert.equal(operatorShipping(600, "operator"), 600);
+});
+
+test("出品の画面の送料の一言は、行き先で変わる", () => {
+  assert.match(shippingNetNote("seller"), /受け取り額に足されます（手数料はかかりません）/);
+  assert.match(shippingNetNote("seller_fee"), /同じ率の手数料/);
+  assert.match(shippingNetNote("operator"), /運営が受け取り/);
 });

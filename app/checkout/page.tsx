@@ -57,7 +57,7 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
           <Link href="/">ホーム</Link>›<Link href="/cart">カート</Link>›<span>購入手続き</span>
         </nav>
         <h1 className="page-title">購入手続き</h1>
-        <p className="page-sub">お届け先とお支払い方法を選んで、注文を確定してください。</p>
+        <p className="page-sub">受け取り方・お届け先・配送方法・お支払い方法を選んで、注文を確定してください。</p>
         {settings.maintenance && <p className="notice warn">ただいまメンテナンス中のため、購入を受け付けていません。</p>}
         {!canBuy && (
           <p className="notice warn">
@@ -65,7 +65,14 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
           </p>
         )}
         <div className="grid-side">
-          <CheckoutForm listingIds={ids} methods={canBuy ? methods : []} initialAddress={address} closed={settings.maintenance || !canBuy} />
+          <CheckoutForm
+            listingIds={ids}
+            methods={canBuy ? methods : []}
+            initialAddress={address}
+            closed={settings.maintenance || !canBuy}
+            itemsTotal={total}
+            itemCount={lines.length}
+          />
           <aside className="card">
             <h2 className="section-title">ご注文の内容</h2>
             <div className="stack">
@@ -91,9 +98,10 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
             </div>
             <hr className="divider" />
             <div className="row between">
-              <span className="strong">お支払い合計（送料・税込）</span>
+              <span className="strong">商品の合計（税込）</span>
               <span className="price">{yen(total)}</span>
             </div>
+            <p className="hint">送料は、選んだ配送方法で決まります（レターパックは商品1点ごとに足され、着払いは受け取りのときに払います）。</p>
             {anonymous && (
               <p className="hint">匿名配送の商品は、運営の転送先を経由してお届けします。出品者にお名前・ご住所は伝わりません。</p>
             )}
