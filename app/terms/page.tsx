@@ -14,7 +14,7 @@ import {
 import { yen } from "@/lib/format";
 import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { shippingChargeText } from "@/lib/shipping";
+import { autoCompleteDaysFor, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -313,7 +313,7 @@ export default async function TermsPage() {
             {[
               ["購入者が商品を購入・決済", "支払いが済むと、出品者へ通知が届きます"],
               ["出品者が商品を梱包・発送", "記載の発送目安で発送し、取引の画面の「発送」から配送会社と追跡番号を入力してください（購入者へ自動で知らせます）"],
-              ["購入者が受取確認", `商品を受け取ったら、取引の画面で受け取りの操作をお願いします（発送から${s.autoCompleteDays}日たつと自動で完了します）`],
+              ["購入者が受取確認", `商品を受け取ったら、取引の画面で受け取りの操作をお願いします（発送から${s.autoCompleteDays}日たつと自動で完了します。郵便局留めは、保管の期間を見込んで発送から${autoCompleteDaysFor("post_office", s.autoCompleteDays)}日）`],
               ["売上が出品者の残高に反映", "取引が完了すると、サービス手数料を差し引いた金額が残高に入ります"],
             ].map(([t, d], i, arr) => (
               <li className="flow-step" key={t}>
@@ -348,7 +348,7 @@ export default async function TermsPage() {
           <RuleList>
             <Rule kind="ok" icon="📮">
               <strong>日本郵便限定：</strong>
-              郵便局留めは、日本郵便（ゆうパック・レターパックなど）で送る場合だけ使えます。出品者は、取引の画面に出る郵便局あてに、日本郵便で発送してください
+              郵便局留めで選べる配送方法は、日本郵便のレターパックプラス・レターパックライトだけです（着払いのゆうパック・ヤマト宅急便は選べません。クール便の商品は郵便局留めにできません）。出品者は、購入者が選んだレターパックで、取引の画面に出る郵便局あてに発送してください
             </Rule>
             <Rule kind="note">
               <strong>受取人の氏名は出品者に伝わります：</strong>

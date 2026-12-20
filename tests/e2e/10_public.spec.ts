@@ -640,7 +640,7 @@ test.describe("静的なページ", () => {
 
     const s8 = page.locator("#s8");
     await expect(s8.getByRole("heading", { level: 3, name: "郵便局留めで受け取る場合" })).toBeVisible();
-    await expect(s8).toContainText("日本郵便（ゆうパック・レターパックなど）で送る場合だけ");
+    await expect(s8).toContainText("日本郵便のレターパックプラス・レターパックライトだけ");
     await expect(s8).toContainText("受取人の氏名（フルネーム）");
     await expect(s8).toContainText("本人確認書類");
     await expect(s8).toContainText("原則10日間");

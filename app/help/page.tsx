@@ -6,6 +6,7 @@ import { KYC_DOCS_TEXT, kycMethodText, kycStorageText, payLimitText, payMethods 
 import { yen } from "@/lib/format";
 import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
+import { autoCompleteDaysFor } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -154,7 +155,7 @@ export default async function HelpPage() {
             <p>取引の画面の「発送」から、配送会社（ヤマト運輸・佐川急便・日本郵便・その他）と追跡番号を入れてください。購入者に自動で知らせます。</p>
           </Q>
           <Q q="受け取ったら何をすればいい？（購入者）">
-            <p>取引の画面で受け取りの操作をしてください。操作がなくても、発送から{s.autoCompleteDays}日たつと自動で取引が完了します。</p>
+            <p>取引の画面で受け取りの操作をしてください。操作がなくても、発送から{s.autoCompleteDays}日たつと自動で取引が完了します（郵便局留めは、保管の期間を見込んで{autoCompleteDaysFor("post_office", s.autoCompleteDays)}日）。</p>
           </Q>
           <Q q="商品が届きません">
             <p>
@@ -169,7 +170,7 @@ export default async function HelpPage() {
             <p>荷物のあて名に要るため、受け取る郵便局の名前・住所と、受取人の氏名は出品者に見えます。</p>
           </Q>
           <Q q="郵便局留めで受け取るときの注意は？">
-            <p>・日本郵便（ゆうパック・レターパックなど）で送る場合だけ使えます</p>
+            <p>・配送方法は、日本郵便のレターパックプラス・レターパックライトだけ選べます。クール便の商品は郵便局留めにできません</p>
             <p>・受け取りのときに、郵便局の窓口で本人確認書類（運転免許証など）を見せます。受取人の氏名は、本人確認書類と同じ氏名で入れてください</p>
             <p>・保管期限は、郵便局に届いた日の翌日から原則10日間です。郵便局から到着の連絡はないため、追跡番号で到着を確かめてください</p>
           </Q>
@@ -182,7 +183,7 @@ export default async function HelpPage() {
           </Q>
           <Q q="郵便局留めの注文はどう送ればいい？（出品者）">
             <p>
-              日本郵便（ゆうパック・レターパックなど）で、取引の画面に出る郵便局あてに送ってください。あて名は「〇〇郵便局留」と受取人の氏名です。ヤマト運輸・佐川急便など、ほかの配送会社では郵便局留めにできません。
+              購入者が選んだ日本郵便のレターパック（プラス・ライト）で、取引の画面に出る郵便局あてに送ってください。あて名は「〇〇郵便局留」と受取人の氏名です。ヤマト運輸・佐川急便など、ほかの配送会社では郵便局留めにできません。
             </p>
           </Q>
         </div>
@@ -198,6 +199,7 @@ export default async function HelpPage() {
           </Q>
           <Q q="どの商品でも使えますか？">
             <p>出品者が匿名配送を受け付けている商品だけです。商品ページに表示があります。</p>
+            <p>匿名配送の配送方法は、日本郵便のレターパックプラス・レターパックライトだけ選べます（着払いは選べません）。クール便の商品は匿名配送にできません。</p>
           </Q>
           <Q q="通常配送だと何が見えますか？">
             <p>支払いから発送までの間だけ、出品者に購入者のお届け先が見えます。出品者から直接送るため、差出人の書き方によっては出品者の住所が伝わることがあります。</p>
