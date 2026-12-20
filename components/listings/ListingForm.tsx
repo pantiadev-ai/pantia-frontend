@@ -24,7 +24,7 @@ import {
   paidOptionsError,
   type PaidOption,
 } from "@/lib/paid-options";
-import { priceEstimate, rangeText } from "@/lib/price-estimate";
+import { priceEstimate, rangeText, shippingNetNote } from "@/lib/price-estimate";
 
 export type ListingFormValues = Omit<ListingInput, "image_paths">;
 export type ListingFormStatus = "draft" | "published" | "private";
@@ -311,7 +311,7 @@ export default function ListingForm({
     {
       key: "anonymous_ok",
       name: "📦 匿名配送対応",
-      desc: `会社経由の転送便で住所を秘匿できます（別途送料+${yen(anonymousFee)}）`,
+      desc: `会社経由の転送便で住所を秘匿できます（別途送料+${yen(anonymousFee)}）。匿名配送の注文は、レターパック（プラス・ライト）で転送先へ送ります`,
     },
     { key: "pre_message_ok", name: "💬 購入前メッセージ可", desc: "購入前に購入者からメッセージを受け付けます" },
     // 「限定で公開」を「全員に出て、買えるのがフォロワーだけ」と取り違えた客先がいた（2026-11-10）。見えない範囲まで書く
@@ -320,7 +320,12 @@ export default function ListingForm({
       name: "🔒 フォロワー限定公開",
       desc: "フォローしている人だけに見せます。フォローしていない人には、一覧にも商品のページにも出ません",
     },
-    { key: "cool_shipping", name: "❄️ クール便で発送", desc: "冷蔵・冷凍が必要な商品（体液系など）はONにしてください" },
+    // クール便の商品は、クール ヤマト宅急便だけで送る（社長の答え 2026-12-20。lib/shipping.ts の shipAllowed）
+    {
+      key: "cool_shipping",
+      name: "❄️ クール便で発送",
+      desc: "冷蔵・冷凍が必要な商品（体液系など）はONにしてください。ONの商品は、クール ヤマト宅急便（送料着払い）だけで送ります（匿名配送・郵便局留めでは買えません）",
+    },
   ];
 
   // 保存のボタンと文は、フォームの横と確認の画面の両方で使う
@@ -648,6 +653,8 @@ export default function ListingForm({
                 ? "※ 見込みの額です。有料オプションは購入者が選んだ分だけ足され、同じ率の手数料がかかります（左はオプションなし、右は全部選ばれたとき）。"
                 : "※ 見込みの額です。下の「対応オプション」で有料オプションをつけると、ここに足されます。"}
             </div>
+            {/* 送料は購入者が購入の手続きで選ぶ（0030）。行き先は lib/price-estimate.ts の SHIPPING_FEE_TO */}
+            <div className="form-hint">※ {shippingNetNote()}</div>
           </div>
 
           {/* 4. オプション設定 */}

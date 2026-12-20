@@ -342,4 +342,81 @@ select 36, 'テスト取引を戻す関数は管理（service_role）だけが�
          or has_table_privilege('anon', 'public.order_test_reverts', 'SELECT')
          or has_table_privilege('authenticated', 'public.order_test_reverts', 'SELECT') then 'NG'
        else 'OK' end, ''
+union all
+select 37, '郵便局留めと配送方法（0030）。送料の値・送料の行き先・式の部品は search_path を固定して画面から呼べない。create_checkout が受け取り方と配送方法を確かめる。合計と売上の決まりが送料を含む',
+  case when to_regprocedure('public.ship_method_fee(text)') is null or to_regprocedure('public.ship_method_allowed(text,boolean,boolean,boolean)') is null
+         or to_regprocedure('public.shipping_fee_to()') is null or to_regprocedure('public.order_money(integer,integer,numeric,text)') is null
+         or to_regprocedure('public.ship_method_cod(text)') is null then 'NG'
+       -- 画面（lib/shipping.ts の SHIP_METHODS）と同じ送料か
+       when public.ship_method_fee('yupack_cod') <> 0 or public.ship_method_fee('letterpack_plus') <> 600
+         or public.ship_method_fee('letterpack_light') <> 430 or public.ship_method_fee('yamato_cod') <> 0
+         or public.ship_method_fee('yamato_cool_cod') <> 0 then 'NG'
+       when not public.ship_method_cod('yupack_cod') or not public.ship_method_cod('yamato_cool_cod') or public.ship_method_cod('letterpack_plus') then 'NG'
+       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ。局留めはレターパックだけ・匿名配送は着払いなし・クール便の箱はクールだけ）
+       when not public.ship_method_allowed('letterpack_plus', true, true, false) or public.ship_method_allowed('yupack_cod', true, false, false)
+         or public.ship_method_allowed('yupack_cod', false, true, false) or not public.ship_method_allowed('yupack_cod', false, false, false)
+         or public.ship_method_allowed('letterpack_plus', false, false, true) or not public.ship_method_allowed('yamato_cool_cod', false, false, true)
+         or public.ship_method_allowed('yamato_cool_cod', false, false, false) or public.ship_method_allowed('sagawa', false, false, false) then 'NG'
+       -- 画面（lib/price-estimate.ts の SHIPPING_FEE_TO）と同じ行き先か
+       when public.shipping_fee_to() <> 'seller' then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.ship_method_fee(text)'), to_regprocedure('public.ship_method_allowed(text,boolean,boolean,boolean)'),
+                      to_regprocedure('public.shipping_fee_to()'), to_regprocedure('public.order_money(integer,integer,numeric,text)'),
+                      to_regprocedure('public.ship_method_cod(text)'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when has_function_privilege('anon', 'public.order_money(integer,integer,numeric,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.order_money(integer,integer,numeric,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.shipping_fee_to()', 'EXECUTE') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:bad_ship%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%public.order_money(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%ship_method_allowed(%' then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.orders'::regclass
+               and conname in ('orders_total_ok', 'orders_seller_net_ok', 'orders_ship_method_check', 'orders_shipping_needs_method')) <> 4 then 'NG'
+       when exists (select 1 from pg_constraint where conrelid = 'public.orders'::regclass and contype = 'c'
+                      and (pg_get_constraintdef(oid) like '%total = (subtotal + anonymous_fee))%'
+                           or pg_get_constraintdef(oid) like '%seller_net = (subtotal - fee))%')) then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.order_addresses'::regclass
+               and conname in ('order_addresses_delivery_ok', 'order_addresses_phone_check', 'order_addresses_delivery_check', 'order_addresses_post_office_check')) <> 4 then 'NG'
+       -- お届け先の読み方は今までどおり（購入者は自分の分・出品者は匿名配送でない支払い済み〜発送済みだけ）
+       when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'order_addresses') <> 2
+         or (select qual from pg_policies where schemaname = 'public' and tablename = 'order_addresses' and policyname = 'order_addresses_seller') not like '%anonymous%'
+         or has_table_privilege('authenticated', 'public.order_addresses', 'INSERT')
+         or has_table_privilege('authenticated', 'public.order_addresses', 'UPDATE') then 'NG'
+       when not has_column_privilege('authenticated', 'public.orders', 'ship_method', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.orders', 'shipping_fee', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.orders', 'delivery', 'SELECT') then 'NG'
+       else 'OK' end, ''
+union all
+select 38, '発送のまとまり（0030）。同じ箱の注文の印・取り消しで送料を移す trigger・まとめて発送の関数は search_path を固定。trigger の関数は画面から呼べない',
+  case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                          and column_name = 'shipment_id' and is_nullable = 'NO') then 'NG'
+       when to_regclass('public.orders_shipment_idx') is null then 'NG'
+       when not has_column_privilege('authenticated', 'public.orders', 'shipment_id', 'SELECT') then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_shipping_on_cancel' and tgenabled <> 'D')
+         or to_regprocedure('public.orders_shipping_on_cancel()') is null then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%needs_refund%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%order.shipping_moved%' then 'NG'
+       when to_regprocedure('public.prepare_shipment(uuid)') is null or to_regprocedure('public.ship_shipment(uuid,text,text)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.orders_shipping_on_cancel()'),
+                      to_regprocedure('public.prepare_shipment(uuid)'), to_regprocedure('public.ship_shipment(uuid,text,text)'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('anon', 'public.prepare_shipment(uuid)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.ship_shipment(uuid,text,text)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.prepare_shipment(uuid)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.ship_shipment(uuid,text,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.orders_shipping_on_cancel()', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
+union all
+select 39, '送料を入れた集計と郵便局留めの自動の取引完了（0031）。局留めは発送から14日（画面の POST_OFFICE_AUTO_COMPLETE_DAYS と同じ）。出品者の売上は送料を含み、運営の手数料収入は運営の受け取りの送料を含む',
+  case when to_regprocedure('public.post_office_auto_complete_days()') is null or public.post_office_auto_complete_days() <> 14 then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%post_office_auto_complete_days()%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_to%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) like '%sum(subtotal)%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%shipping_fee_to = ''operator''%' then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.auto_complete_orders()'), to_regprocedure('public.seller_stats(text)'),
+                      to_regprocedure('public.admin_dashboard(uuid,integer)'), to_regprocedure('public.post_office_auto_complete_days()'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when has_function_privilege('authenticated', 'public.auto_complete_orders()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_dashboard(uuid,integer)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.seller_stats(text)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
 order by no;
