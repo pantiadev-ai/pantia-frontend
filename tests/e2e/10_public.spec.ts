@@ -632,6 +632,53 @@ test.describe("静的なページ", () => {
     await page.locator("#h4").getByRole("link", { name: "購入の流れ" }).click();
     await expect(page).toHaveURL(/\/how-to-buy$/);
   });
+
+  // 郵便局留め（先方の依頼 2026-12-20）。規約の 8・9・10・13 とヘルプに決まりを書く
+  test("利用規約の 8・9・10・13 に、郵便局留めの決まり（日本郵便限定・氏名の開示・本人確認書類・保管期限・期限切れの扱い）がある", async ({ page }) => {
+    await page.goto("/terms");
+    await expect(page.locator(".updated-badge")).toContainText("最終更新：2026年12月20日");
+
+    const s8 = page.locator("#s8");
+    await expect(s8.getByRole("heading", { level: 3, name: "郵便局留めで受け取る場合" })).toBeVisible();
+    await expect(s8).toContainText("日本郵便（ゆうパック・レターパックなど）で送る場合だけ");
+    await expect(s8).toContainText("受取人の氏名（フルネーム）");
+    await expect(s8).toContainText("本人確認書類");
+    await expect(s8).toContainText("原則10日間");
+    await expect(s8).toContainText("購入者の責任");
+
+    const row = page.locator("#s9 tr", { hasText: "郵便局留めの保管期限" });
+    await expect(row).toContainText("原則キャンセル・返金はできません");
+    await expect(row).toContainText("再送にかかる送料は購入者のご負担");
+
+    const s10 = page.locator("#s10");
+    await expect(s10).toContainText("郵便局留め");
+    await expect(s10).toContainText("ご自宅の住所は出品者に見えません");
+    await expect(s10).toContainText("受取人の氏名は出品者に見えます");
+
+    const s13 = page.locator("#s13");
+    await expect(s13).toContainText("郵便局留めで、保管期限が過ぎた");
+    await expect(s13).toContainText("本人確認書類");
+  });
+
+  test("ヘルプの「発送・受け取り」に郵便局留めの質問があり、開くと答えと規約への道が出る", async ({ page }) => {
+    await page.goto("/help");
+    const h6 = page.locator("#h6");
+    for (const q of ["郵便局留めとは？", "郵便局留めで受け取るときの注意は？", "郵便局留めの保管期限が過ぎてしまいました", "郵便局留めの注文はどう送ればいい？（出品者）"]) {
+      await expect(h6.locator("summary", { hasText: q }), q).toBeVisible();
+    }
+    const expired = h6.locator("details", { has: page.locator("summary", { hasText: "郵便局留めの保管期限が過ぎてしまいました" }) });
+    await expired.locator("summary").click();
+    await expect(expired).toContainText("再送にかかる送料は購入者のご負担");
+    await expect(expired.getByRole("link", { name: "利用規約 9" })).toHaveAttribute("href", "/terms#s9");
+
+    const what = h6.locator("details", { has: page.locator("summary", { hasText: "郵便局留めとは？" }) });
+    await what.locator("summary").click();
+    await expect(what).toContainText("ご自宅の住所は出品者に伝わりません");
+
+    // プライバシーポリシーの「相手に見える情報」にも1行
+    await page.goto("/privacy");
+    await expect(page.locator("#p4")).toContainText("郵便局留めの注文では");
+  });
 });
 
 test.describe("お問い合わせ（/contact）", () => {
