@@ -20,7 +20,8 @@ test.describe("代理配送の到着と再発送", () => {
     const tracking = `RS-${r.toUpperCase()}-01`;
     const { seller, buyer } = await freshPair();
     const listingId = await seedListing(seller, { title, price: 3000, set: "anonymous_ok = true" });
-    const items = JSON.stringify([{ listing_id: listingId, options: { anonymous: true }, ship: "letterpack_plus" }]);
+    // 購入者の負担の代理配送＋レターパックライト（画面に出した箱の送料は2枚分。レターパックプラスは 0035 で選べなくなった）
+    const items = JSON.stringify([{ listing_id: listingId, options: { anonymous: true }, ship: "letterpack_light", ship_fee: 860 }]);
     const [c] = await sql<{ group_id: string; id: string; total: number }>(`
       with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(JSON.stringify(ADDRESS))}::jsonb) as r)
       select r ->> 'group_id' as group_id, r -> 'order_ids' ->> 0 as id, (r ->> 'total')::int as total from c`);

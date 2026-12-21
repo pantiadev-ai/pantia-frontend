@@ -12,13 +12,14 @@ create function pg_temp.co2(p_buyer uuid, p_items jsonb, p_addr jsonb default nu
   select pg_temp.val(null, 'service_role', format('select public.create_checkout(%L, %L::jsonb, %L, %L::jsonb)::text',
     p_buyer, p_items, 'mock', coalesce(p_addr, pg_temp.addr())));
 $f$;
--- 買う物1つ（代理配送・レターパック）
+-- 買う物1つ（購入者の負担の代理配送・レターパックライト。画面に出した箱の送料は2枚分の 860。
+-- 0035 でレターパックプラスは選べなくなり、代理配送で送料のかかる箱は画面の送料が要る）
 create function pg_temp.an(p_listing uuid) returns jsonb language sql as $f$
-  select jsonb_build_object('listing_id', p_listing, 'options', '{"anonymous":true}'::jsonb, 'ship', 'letterpack_plus');
+  select jsonb_build_object('listing_id', p_listing, 'options', '{"anonymous":true}'::jsonb, 'ship', 'letterpack_light', 'ship_fee', 860);
 $f$;
--- 買う物1つ（代理配送なし）
+-- 買う物1つ（代理配送なし・レターパックライト 430）
 create function pg_temp.it(p_listing uuid) returns jsonb language sql as $f$
-  select jsonb_build_object('listing_id', p_listing, 'options', '{}'::jsonb, 'ship', 'letterpack_plus');
+  select jsonb_build_object('listing_id', p_listing, 'options', '{}'::jsonb, 'ship', 'letterpack_light', 'ship_fee', 430);
 $f$;
 -- 郵便局留めの受取先（作り物の局と住所）
 create function pg_temp.po() returns jsonb language sql as $f$
