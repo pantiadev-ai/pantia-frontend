@@ -2,8 +2,10 @@
 /* つぶやきの投稿欄（見本 tweets.html の composer）。/tweets・/timeline・/mypage/tweets で使う。
    本文（DB の上限140字）・画像（4枚まで）か動画（1本）・商品の紐づけ。投稿したら欄を空にして画面を読み直す。
    出品者でない・本人確認の前などは、action が返した文をそのまま出す。
-   送り先（api）と出品者の id（actAs）を渡すと、管理画面・店舗からキャラとしてつぶやける（既定は本人の server action）。 */
-import { useRef, useState } from "react";
+   送り先（api）と出品者の id（actAs）を渡すと、管理画面・店舗からキャラとしてつぶやける（既定は本人の server action）。
+   上げ終わって投稿していない動画は、欄が消えたら（管理画面でキャラを替えた・画面を離れた）置き場からその場で消す。
+   閉じた・読み込み直したときなど、ここで消せなかった物は、定期の掃除（post_media_orphans・20 時間より前の物）が消す。 */
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import ImageUploader, { type UploadedImage } from "@/components/ImageUploader";
 import { FormMessage, useAction } from "@/components/useAction";
@@ -37,6 +39,12 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
   const [videoBusy, setVideoBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
+
+  // 投稿したら video は空になる（下の submit）。残っていれば、つぶやきに付いていない動画（と最初のコマの絵）
+  const dropUnposted = useEffectEvent(() => {
+    if (video) void api.discardVideo?.({ path: video.path, posterPath: video.posterPath }, actAs).catch(() => null);
+  });
+  useEffect(() => () => dropUnposted(), []);
 
   const count = Array.from(text).length;
   const empty = text.trim() === "";

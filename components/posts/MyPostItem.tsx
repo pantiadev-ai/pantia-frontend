@@ -2,7 +2,7 @@
 /* マイページの「過去のつぶやき」1行（見本 mypage.html の tweet-log-item）。
    固定（ピン留め）・その場での編集・削除。閲覧数は作らない（CONVENTIONS §5）。
    動画は1本（写真とは一緒にしない）。編集で外す・替えると、前の動画は置き場からも消える（lib/actions/posts.ts）。 */
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import ImageUploader, { type UploadedImage } from "@/components/ImageUploader";
@@ -49,6 +49,15 @@ export default function MyPostItem({
   const [video, setVideo] = useState<PostVideoValue | null>(post.video);
   const [videoBusy, setVideoBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
+
+  // 編集の途中で欄ごと消えたら（画面を離れたなど）、上げ終わった新しい動画（つぶやきに付いていない物）を、やめるときと同じく置き場から消す。
+  // 保存したあと（editing が false）は、その動画はつぶやきに付いているので消さない
+  const dropUnsaved = useEffectEvent(() => {
+    if (editing && video && video.path !== post.video?.path) {
+      void SELLER_API.discardVideo?.({ path: video.path, posterPath: video.posterPath }).catch(() => null);
+    }
+  });
+  useEffect(() => () => dropUnsaved(), []);
 
   const count = Array.from(text).length;
   const over = count > MAX;

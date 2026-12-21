@@ -2,6 +2,7 @@
    DB の制約（本文の字数・制御文字、paths_ok、posts_video_*）に先に合わせて、わかりやすい文で断る。 */
 import "server-only";
 import { ActionError } from "@/lib/auth";
+import { readVideoInput } from "@/lib/post-video-fields";
 import { VIDEO_PATH_RE } from "@/lib/storage";
 
 /** DB の上限と同じ（posts.body は140字、post_comments.body は200字） */
@@ -27,15 +28,18 @@ export function cleanImages(paths: string[], userId: string): string[] {
   return out;
 }
 
-/** 動画と最初のコマの絵（poster）のパス。自分のフォルダの物だけ。動画は1本、写真とは一緒にしない（DB の posts_video_*） */
+/** 動画と最初のコマの絵（poster）のパス。自分のフォルダの物だけ。動画は1本、写真とは一緒にしない（DB の posts_video_*）。
+   省いた（undefined）・null は「動画なし」。空文字は入力の誤り（lib/post-video-fields.ts。空の値で今の動画を外さない） */
 export function cleanVideo(
   videoPath: string | null | undefined,
   posterPath: string | null | undefined,
   imagePaths: string[],
   userId: string,
 ): { video: string | null; poster: string | null } {
-  const video = videoPath || null;
-  const poster = video ? posterPath || null : null;
+  const input = readVideoInput(videoPath, posterPath);
+  if (input === "bad") throw new ActionError("入力の形が違います。");
+  const video = input === "omit" ? null : input.video;
+  const poster = input === "omit" ? null : input.poster;
   if (video && (!VIDEO_PATH_RE.test(video) || !video.startsWith(`${userId}/`))) throw new ActionError("動画をもう一度選び直してください。");
   if (poster && !new RegExp(`^${userId}/[0-9a-f-]{36}\\.webp$`).test(poster)) throw new ActionError("動画をもう一度選び直してください。");
   if (video && imagePaths.length > 0) throw new ActionError("写真と動画は一緒に付けられません。どちらかにしてください。");

@@ -17,6 +17,7 @@ import { expect, test } from "./_fixtures";
 const VIDEO_DIR = join(__dirname, "..", "fixtures", "video");
 const LOC_MOV = readFileSync(join(VIDEO_DIR, "loc.mov"));
 const LOC_WEBM = readFileSync(join(VIDEO_DIR, "loc.webm"));
+const SEI_MP4 = readFileSync(join(VIDEO_DIR, "sei.mp4"));
 const LAT = Buffer.from("139.6917");
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -180,6 +181,49 @@ test.describe("つぶやきの動画", () => {
     const [row] = await sql<{ video_path: string | null }>(`select video_path from public.posts where id = ${lit(id)}`);
     expect(row?.video_path ?? null, "保存しても動画は付かない").toBeNull();
   });
+  test("SEI に撮った場所の入った H.264 の動画: 公開の動画に残らず、ブラウザ（Chromium）で最後まで再生できる", async ({ page, context, request }) => {
+    test.setTimeout(120_000);
+    expect(SEI_MP4.includes(Buffer.from("GPS +35.6895")), "試験の形: SEI に GPS の文字がある").toBe(true);
+    const seller = await freshSeller("pv-sei");
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    const body = `SEI の動画 ${rnd()}`;
+    await page.getByRole("textbox", { name: "つぶやきの本文" }).fill(body);
+    await pickVideo(page, { name: "VID_0001.mp4", mimeType: "video/mp4", buffer: SEI_MP4 });
+    await page.getByRole("button", { name: "つぶやく" }).click();
+    await expect(page.locator(".pt-msg.ok")).toContainText("つぶやきました。");
+
+    const post = await postOf(seller.id, body);
+    const res = await request.get(publicVideo(post.video_path!));
+    expect(res.status()).toBe(200);
+    const bytes = await res.body();
+    expect(bytes.includes(Buffer.from("GPS +35.6895")), "SEI の GPS の文字が残っていない").toBe(false);
+    expect(bytes.includes(Buffer.from("x264")), "作った道具の名前と設定も残っていない").toBe(false);
+    expect(bytes.length, "長さを変えずに中身を 0 にする（箱が減った分だけ小さい）").toBeLessThan(SEI_MP4.length);
+
+    // 個別のページで、音を消して最後まで再生する（絵にならない NAL を書き換えても、絵は壊れない）
+    await page.goto(`/tweets/${post.id}`);
+    const video = page.locator(".tweet-card video");
+    await expect(video).toBeVisible();
+    const played = await video.evaluate(async (v: HTMLVideoElement) => {
+      v.muted = true;
+      const done = new Promise<string>((resolve) => {
+        const t = setTimeout(() => resolve(`終わらない（${v.currentTime}秒）`), 20_000);
+        v.addEventListener("ended", () => (clearTimeout(t), resolve("ended")));
+        v.addEventListener("error", () => (clearTimeout(t), resolve(`error ${v.error?.code}: ${v.error?.message}`)));
+      });
+      await v.play();
+      const how = await done;
+      const q = v.getVideoPlaybackQuality();
+      return { how, width: v.videoWidth, time: v.currentTime, frames: q.totalVideoFrames, corrupted: q.corruptedVideoFrames };
+    });
+    expect(played.how, "最後まで再生できる").toBe("ended");
+    expect(played.width).toBe(64);
+    expect(played.time).toBeGreaterThan(2.5);
+    expect(played.frames, "絵が出た").toBeGreaterThan(0);
+    expect(played.corrupted, "壊れた絵が無い").toBe(0);
+  });
+
   test("WebM の動画を選ぶと「MP4 か MOV」と出て、上がらない", async ({ page, context }) => {
     const seller = await freshSeller("pv-webm");
     await loginAs(context, seller);
@@ -356,6 +400,30 @@ test.describe("管理画面からキャラとしてつぶやく", () => {
     expect(await sql(`select 1 from public.posts where id = ${lit(post.id)}`)).toHaveLength(0);
     await expect.poll(() => stored("post-videos", chara.id)).toBe(0);
     expect(await auditOf(post.id)).toContainEqual({ action: "post.character_delete", actor_id: adm.id });
+  });
+});
+
+test.describe("管理画面でキャラを替えたとき", () => {
+  test("上げて投稿していない動画と最初のコマの絵は、前のキャラの置き場からすぐに消える", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const adm = await asAdmin(context);
+    const a = await freshSeller("pv-switch-a");
+    const b = await freshSeller("pv-switch-b");
+    for (const c of [a, b]) {
+      const r = await admin().rpc("admin_mark_character", { p_admin: adm.id, p_user: c.id, p_note: "E2E のキャラ" });
+      if (r.error) throw new Error(`キャラの印を付けられませんでした: ${r.error.message}`);
+    }
+    await page.goto(`/admin/tweets?as=${a.id}`);
+    await pickVideo(page, { name: "clip.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
+    expect(await stored("post-videos", a.id), "試験の形: A のフォルダに動画が置かれた").toBe(1);
+    expect(await stored("post-images", a.id), "試験の形: A のフォルダに最初のコマの絵も置かれた").toBe(1);
+    // 投稿せずに B に替える
+    await page.getByLabel("つぶやくキャラ").selectOption(b.id);
+    await expect(page).toHaveURL(new RegExp(`/admin/tweets\\?as=${b.id}$`));
+    await expect(page.getByText(`「${b.nickname}」としてつぶやきます。`)).toBeVisible();
+    await expect(page.locator(".pp-vpick video"), "B の欄に A の動画を持ち越さない").toHaveCount(0);
+    await expect.poll(() => stored("post-videos", a.id), { timeout: 15_000, message: "A の投稿していない動画は消える" }).toBe(0);
+    await expect.poll(() => stored("post-images", a.id), { timeout: 15_000, message: "その絵も消える" }).toBe(0);
   });
 });
 

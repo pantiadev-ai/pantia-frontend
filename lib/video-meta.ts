@@ -25,7 +25,7 @@ export const VIDEO_MIME = { mp4: "video/mp4", mov: "video/quicktime" } as const;
 export type VideoExt = keyof typeof VIDEO_MIME;
 export const VIDEO_EXTS = Object.keys(VIDEO_MIME) as VideoExt[];
 
-export type VideoErrorCode = "format" | "broken" | "long" | "big" | "location" | "metadata" | "novideo" | "unsupported";
+export type VideoErrorCode = "format" | "broken" | "long" | "big" | "location" | "metadata" | "novideo" | "unsupported" | "edited";
 
 export const VIDEO_MESSAGES: Record<VideoErrorCode, string> = {
   format: "MP4 か MOV の動画を選んでください。",
@@ -36,6 +36,7 @@ export const VIDEO_MESSAGES: Record<VideoErrorCode, string> = {
   metadata: "動画に撮った場所などの情報が残っている可能性があります。この画面から動画を選び直してください。",
   novideo: "映像の入っていない動画は使えません。",
   unsupported: "この形式の動画は使えません。カメラで撮った動画を選んでください。",
+  edited: "アプリで切り取った動画は、いったん保存（書き出し）し直してから上げてください。",
 };
 
 export class VideoError extends Error {
@@ -255,40 +256,266 @@ function sttsSeconds(trak: Node, samples: number): number {
   return total / scale;
 }
 
-/** 中身の説明（stsd）が1つ以上あり、最初の説明が箱に収まること（映像・音の形式が分からない動画は再生できない） */
-function checkDescription(trak: Node) {
+/* ───────────── 中身の説明（stsd）と、映像の NAL ─────────────
+   映像の中身は「長さつきの NAL」の並び。絵になる NAL（スライス・SPS・PPS など）のほかに、SEI（機械が撮った場所や設定を書くことがある）・
+   詰め物・決まっていない種類の NAL があり、再生には使われない。ブラウザは、絵にならない NAL の見出しを「決まっていない種類」（H.264 は 0、
+   HEVC は 48）に替えて中身を 0 で埋める（長さは変えないので、stsz・stco は直さない）。サーバーは、その形でない物が残っていれば断る。
+   hvcC（HEVC の説明）の SEI の配列は外す（説明の箱が縮むので、箱の木を書き直す）。avcC は SPS・PPS だけを受ける。 */
+
+/** 受ける形式。映像は H.264（avc1・avc3）と HEVC（hvc1・hev1）、音は AAC（mp4a）だけ */
+const VIDEO_CODECS = new Set(["avc1", "avc3", "hvc1", "hev1"]);
+const AUDIO_CODECS = new Set(["mp4a"]);
+/** 1つのトラックの説明の数の上限（ふつうの録画は1つ） */
+const MAX_DESCRIPTIONS = 4;
+/** 映像の説明の項目の、子の箱が始まる位置（見出し 8・予約 6・番号 2・映像の決まり 70） */
+const VISUAL_HEADER = 86;
+/** 映像の説明の項目の、作った道具の名前（compressorname・32 バイトの自由な文字）の場所。ブラウザで 0 にする */
+const COMPRESSOR_NAME: [number, number] = [50, 82];
+/** 絵になる NAL の種類。H.264: スライス 1〜5・SPS 7・PPS 8・区切り 9〜11・SPS の拡張 13・SVC と MVC の 14・15・19〜21 */
+const AVC_PICTURE = new Set([1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 19, 20, 21]);
+/** HEVC: スライス 0〜9・16〜21、VPS・SPS・PPS 32〜34、区切り 35〜37 */
+const HEVC_PICTURE = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 32, 33, 34, 35, 36, 37]);
+/** avcC・hvcC に入れてよい NAL（SPS・PPS・SPS の拡張／VPS・SPS・PPS） */
+const AVC_CONFIG_NALS = new Set([7, 8, 13]);
+const HEVC_CONFIG_NALS = new Set([32, 33, 34]);
+const HEVC_SEI = new Set([39, 40]);
+/** Dolby Vision（iPhone の HDR）の RPU（HEVC の種類 62。絵の明るさの決まり）。説明に Dolby Vision の箱があるときだけ残す */
+const DV_RPU = 62;
+const DOLBY_VISION = new Set(["dvcC", "dvvC", "dvwC"]);
+/** 消した NAL の見出し（H.264 は種類 0、HEVC は種類 48・tid 1） */
+const AVC_BLANK = Uint8Array.of(0x00);
+const HEVC_BLANK = Uint8Array.of(0x60, 0x01);
+/** 1つの動画の NAL の数の上限（説明の中とサンプルの中の全部。60 秒 × 毎秒 480 コマ × 1コマに十数個より多い） */
+const MAX_NALS = 500_000;
+
+/** 映像の説明（音は null）。lengthSize は NAL の長さの桁数（バイト） */
+type Desc = { hevc: boolean; lengthSize: number; dv: boolean } | null;
+/** NAL の書き換え（元の位置 at から len バイトを、head と 0 で埋める） */
+type Patch = { at: number; head: Uint8Array; len: number };
+
+const sameBytes = (b: Uint8Array, at: number, x: Uint8Array): boolean => x.every((v, i) => b[at + i] === v);
+
+/** avcC の SPS・PPS の並びを読み、NAL の長さの桁数を返す。SPS・PPS でない NAL があれば断る（ふつうの録画には無い） */
+function avcConfig(c: Uint8Array, nals: Budget): number {
+  if (c.length < 7) throw new VideoError("broken", "avcC");
+  const lengthSize = (c[4]! & 3) + 1;
+  let p = 5;
+  for (const mask of [0x1f, 0xff]) {
+    if (p >= c.length) throw new VideoError("broken", "avcC");
+    const n = c[p]! & mask;
+    p++;
+    for (let i = 0; i < n; i++) {
+      if (--nals.left < 0) throw new VideoError("unsupported", "nal count");
+      const len = u16(c, p);
+      p += 2;
+      if (len === 0 || p + len > c.length) throw new VideoError("broken", "avcC nal");
+      if (!AVC_CONFIG_NALS.has(c[p]! & 0x1f)) throw new VideoError("unsupported", "avcC nal type");
+      p += len;
+    }
+  }
+  return lengthSize;
+}
+
+/** hvcC を読み、NAL の長さの桁数と、SEI の配列と配列のあとの余りを外した中身（外す物が無ければ null）を返す。
+   サーバー（clean でない）は、SEI の配列か、0 でない余りが残っていれば断る。配列の NAL は、みな配列の種類と同じこと */
+function hevcConfig(c: Uint8Array, clean: boolean, nals: Budget): { lengthSize: number; body: Uint8Array | null } {
+  if (c.length < 23) throw new VideoError("broken", "hvcC");
+  const lengthSize = (c[21]! & 3) + 1;
+  const arrays = c[22]!;
+  const keep: [number, number][] = [];
+  let p = 23;
+  for (let i = 0; i < arrays; i++) {
+    const from = p;
+    if (p + 3 > c.length) throw new VideoError("broken", "hvcC array");
+    const type = c[p]! & 0x3f;
+    const n = u16(c, p + 1);
+    p += 3;
+    if (!HEVC_CONFIG_NALS.has(type) && !HEVC_SEI.has(type)) throw new VideoError("unsupported", "hvcC array type");
+    for (let k = 0; k < n; k++) {
+      if (--nals.left < 0) throw new VideoError("unsupported", "nal count");
+      const len = u16(c, p);
+      p += 2;
+      if (len < 2 || p + len > c.length) throw new VideoError("broken", "hvcC nal");
+      if (((c[p]! >> 1) & 0x3f) !== type) throw new VideoError("unsupported", "hvcC nal type");
+      p += len;
+    }
+    if (!HEVC_SEI.has(type)) keep.push([from, p]);
+    else if (!clean) throw new VideoError("metadata", "hvcC sei");
+  }
+  // 配列のあとの余り（ふつうは無い）は、ブラウザで外す。サーバーは 0 の詰め物だけを受ける
+  const tail = !allZero(c, p, c.length);
+  if (tail && !clean) throw new VideoError("metadata", "hvcC trailing");
+  if (keep.length === arrays && !tail) return { lengthSize, body: null };
+  const out = new Uint8Array(23 + keep.reduce((s, [a, b]) => s + b - a, 0));
+  out.set(c.subarray(0, 23), 0);
+  out[22] = keep.length;
+  let q = 23;
+  for (const [a, b] of keep) {
+    out.set(c.subarray(a, b), q);
+    q += b - a;
+  }
+  return { lengthSize, body: out };
+}
+
+/** 映像の説明の項目（avc1 など）を読む。ブラウザ（clean）は、hvcC の SEI の配列を外し、作った道具の名前を 0 にした項目も返す
+   （変える物が無ければ e のまま）。サーバーは、どちらかが残っていれば断る */
+function videoEntry(e: Uint8Array, clean: boolean, nals: Budget): { desc: NonNullable<Desc>; entry: Uint8Array } {
+  const r = readVideoEntry(e, clean, nals);
+  const [from, to] = COMPRESSOR_NAME;
+  if (allZero(r.entry, from, to)) return r;
+  if (!clean) throw new VideoError("metadata", "compressor name");
+  const entry = r.entry === e ? Uint8Array.from(e) : r.entry;
+  entry.fill(0, from, to);
+  return { desc: r.desc, entry };
+}
+
+function readVideoEntry(e: Uint8Array, clean: boolean, nals: Budget): { desc: NonNullable<Desc>; entry: Uint8Array } {
+  if (e.length < VISUAL_HEADER) throw new VideoError("broken", "visual entry");
+  const hevc = latin1(e, 4, 8).startsWith("h");
+  const kids = boxesIn(e, VISUAL_HEADER, e.length, { left: 64 });
+  const conf = kids.filter((k) => k.type === (hevc ? "hvcC" : "avcC"));
+  if (conf.length !== 1) throw new VideoError("unsupported", "codec config");
+  const c = conf[0]!;
+  const body = e.subarray(c.start + c.header, c.end);
+  const dv = kids.some((k) => DOLBY_VISION.has(k.type));
+  if (!hevc) return { desc: { hevc, lengthSize: avcConfig(body, nals), dv }, entry: e };
+  const h = hevcConfig(body, clean, nals);
+  const desc = { hevc, lengthSize: h.lengthSize, dv };
+  if (!h.body) return { desc, entry: e };
+  // 縮んだ hvcC で項目を作り直す（hvcC と項目の大きさを直す）
+  const conf2 = new Uint8Array(8 + h.body.length);
+  putU32(conf2, 0, conf2.length);
+  conf2.set(ascii("hvcC"), 4);
+  conf2.set(h.body, 8);
+  const out = new Uint8Array(e.length - (c.end - c.start) + conf2.length);
+  out.set(e.subarray(0, c.start), 0);
+  out.set(conf2, c.start);
+  out.set(e.subarray(c.end), c.start + conf2.length);
+  putU32(out, 0, out.length);
+  return { desc, entry: out };
+}
+
+/** トラックの説明（stsd）を読む。項目の数・大きさ・形式を確かめ、映像は NAL の長さの桁数を求める（映像・音の形式が分からない動画は再生できない）。
+   ブラウザ（removed あり）は、hvcC の SEI の配列を外した説明に書き換える（stsd の箱の大きさが変わる。上の箱は書き出しで直る） */
+function describe(trak: Node, removed: string[] | null, nals: Budget): Desc[] {
   const stsd = path(trak, "mdia", "minf", "stbl", "stsd");
-  if (!stsd || stsd.bytes.length < 24 || u32(stsd.bytes, 12) < 1) throw new VideoError("broken", "stsd");
-  const size = u32(stsd.bytes, 16);
-  if (size < 8 || 16 + size > stsd.bytes.length) throw new VideoError("broken", "stsd entry");
+  if (!stsd || stsd.bytes.length < 16 || u32(stsd.bytes, 0) !== stsd.bytes.length) throw new VideoError("broken", "stsd");
+  const b = stsd.bytes;
+  const count = u32(b, 12);
+  if (count < 1) throw new VideoError("broken", "stsd");
+  if (count > MAX_DESCRIPTIONS) throw new VideoError("unsupported", "stsd count");
+  const video = handlerOf(trak) === "vide";
+  const descs: Desc[] = [];
+  const entries: Uint8Array[] = [];
+  let changed = false;
+  let off = 16;
+  for (let i = 0; i < count; i++) {
+    if (off + 8 > b.length) throw new VideoError("broken", "stsd entry");
+    const size = u32(b, off);
+    if (size < 8 || off + size > b.length) throw new VideoError("broken", "stsd entry");
+    const type = latin1(b, off + 4, off + 8);
+    if (!(video ? VIDEO_CODECS : AUDIO_CODECS).has(type)) throw new VideoError("unsupported", `codec ${type}`);
+    const e = b.subarray(off, off + size);
+    if (video) {
+      const r = videoEntry(e, removed !== null, nals);
+      descs.push(r.desc);
+      entries.push(r.entry);
+      changed ||= r.entry !== e;
+    } else {
+      descs.push(null);
+      entries.push(e);
+    }
+    off += size;
+  }
+  if (changed && removed) {
+    const tail = b.subarray(off);
+    const out = new Uint8Array(16 + entries.reduce((s, x) => s + x.length, 0) + tail.length);
+    out.set(b.subarray(0, 16), 0);
+    putU32(out, 0, out.length);
+    let p = 16;
+    for (const x of entries) {
+      out.set(x, p);
+      p += x.length;
+    }
+    out.set(tail, p);
+    stsd.bytes = out;
+    removed.push("stsd/info");
+  }
+  return descs;
+}
+
+/** 1つのサンプル [start, end) の NAL を順に読む。絵にならない NAL は、ブラウザ（patches あり）は書き換えを足し、
+   サーバーは消した形（見出しが AVC_BLANK・HEVC_BLANK で中身が 0）でなければ断る。長さが 0・サンプルを越える NAL は壊れた動画 */
+function walkNals(b: Uint8Array, start: number, end: number, d: NonNullable<Desc>, nals: Budget, patches: Patch[] | null) {
+  const size = d.lengthSize;
+  const blank = d.hevc ? HEVC_BLANK : AVC_BLANK;
+  let p = start;
+  while (p < end) {
+    if (--nals.left < 0) throw new VideoError("unsupported", "nal count");
+    if (p + size > end) throw new VideoError("broken", "nal length");
+    let n = 0;
+    for (let i = 0; i < size; i++) n = n * 256 + b[p + i]!;
+    const at = p + size;
+    if (n === 0 || n > end - at || n < blank.length) throw new VideoError("broken", "nal length");
+    const type = d.hevc ? (b[at]! >> 1) & 0x3f : b[at]! & 0x1f;
+    const picture = d.hevc ? HEVC_PICTURE.has(type) || (type === DV_RPU && d.dv) : AVC_PICTURE.has(type);
+    if (!picture && !(sameBytes(b, at, blank) && allZero(b, at + blank.length, at + n))) {
+      if (!patches) throw new VideoError("metadata", `nal ${type}`);
+      patches.push({ at, head: blank, len: n });
+    }
+    p = at + n;
+  }
 }
 
 /** 1つの動画のチャンクの数の上限（全部のトラックで）。ふつうの 60 秒の録画は数千 */
 const MAX_CHUNKS = 250_000;
 
-/** 映像と音のトラックの中身が、どれも mdat の中にあり、映像の中身が1つ以上あるかを確かめる。
-   seconds は中身の並びの長さ（秒）、used は中身のある所（[始まり, 終わり) を並べてつないだ物） */
-function checkMedia(top: Box[], traks: Node[]): { seconds: number; used: [number, number][] } {
+/** 映像と音のトラックの中身が、どれも mdat の中にあり、映像の中身が1つ以上あるかを確かめる。説明・NAL・編集リストも確かめる。
+   seconds は中身の並びの長さ（秒）、used は中身のある所（[始まり, 終わり) を並べてつないだ物）、patches は NAL の書き換え（始まりの順）。
+   removed があればブラウザ（NAL と説明の書き換えを作る）、無ければサーバー（残っていれば断る） */
+function checkMedia(
+  b: Uint8Array,
+  top: Box[],
+  traks: Node[],
+  movieScale: number,
+  removed: string[] | null,
+): { seconds: number; used: [number, number][]; patches: Patch[] } {
   // 上の段の箱はファイルの順に並び、重ならない（始まりで二分探索できる）
   const mdats = top.filter((x) => x.type === "mdat");
   let videoBytes = 0;
   let longest = 0;
-  let chunks = 0;
+  let chunksLeft = MAX_CHUNKS;
+  const nals: Budget = { left: MAX_NALS };
+  const patches: Patch[] = [];
   const spans: [number, number][] = [];
   for (const t of traks) {
     const h = handlerOf(t);
-    checkDescription(t);
-    const { ranges, samples } = chunkRanges(t);
-    chunks += ranges.length;
-    if (chunks > MAX_CHUNKS) throw new VideoError("unsupported", "chunk count");
-    for (const [off, len] of ranges) {
+    const descs = describe(t, removed, nals);
+    const { chunks, samples, sizeAt } = chunkRanges(t, descs.length, chunksLeft);
+    chunksLeft -= chunks.length;
+    for (const { off, len } of chunks) {
       if (len === 0) continue;
       const m = mdats[lastAtOrBefore(mdats, off, (x) => x.start + x.header)];
       if (!m || off + len > m.end) throw new VideoError("broken", `${h} chunk outside mdat`);
       if (h === "vide") videoBytes += len;
       spans.push([off, off + len]);
     }
-    longest = Math.max(longest, sttsSeconds(t, samples));
+    if (h === "vide") {
+      // 映像のサンプルを1つずつたどり、中の NAL を読む（サンプルの数は上限まで、NAL の数は MAX_NALS まで）
+      let sample = 0;
+      for (const ch of chunks) {
+        const d = descs[ch.desc - 1]!;
+        let pos = ch.off;
+        for (let k = 0; k < ch.per; k++) {
+          const size = sizeAt(sample++);
+          walkNals(b, pos, pos + size, d, nals, removed ? patches : null);
+          pos += size;
+        }
+      }
+    }
+    const seconds = sttsSeconds(t, samples);
+    checkEdits(t, movieScale, seconds);
+    longest = Math.max(longest, seconds);
   }
   if (videoBytes === 0) throw new VideoError("novideo", "no video samples");
   spans.sort((x, y) => x[0] - y[0]);
@@ -298,7 +525,53 @@ function checkMedia(top: Box[], traks: Node[]): { seconds: number; used: [number
     if (last && s <= last[1]) last[1] = Math.max(last[1], e);
     else used.push([s, e]);
   }
-  return { seconds: longest, used };
+  patches.sort((x, y) => x.at - y.at);
+  if (removed && patches.length > 0) removed.push("video/nal");
+  return { seconds: longest, used, patches };
+}
+
+/** 編集リスト（elst）の余裕（秒） */
+const EDIT_SLACK = 0.5;
+
+/** 編集リスト（elst）は、ふつうの形だけを受ける（切り取りで隠した所は、再生されないまま動画に残るため）。
+   ① 項目が1つで、始まり（media_time）が 0〜0.5 秒、区間の終わりが中身の終わりから 0.5 秒以内、速さが 1。
+     AAC の頭の間（priming）・B フレームの遅れは、これに入る
+   ② 頭に空き（media_time = -1）が 0.5 秒まで1つあり、そのあとに ①
+   ほかの形（切り貼り・区間が中身より大きく短い・速さが 1 でない）は "edited"（書き出し直して）で断る。seconds はトラックの中身の長さ */
+function checkEdits(trak: Node, movieScale: number, seconds: number) {
+  const lists = (kid(trak, "edts")?.kids ?? []).filter((k) => k.type === "elst");
+  if (lists.length === 0) return;
+  if (lists.length > 1) throw new VideoError("edited", "elst count");
+  const b = lists[0]!.bytes;
+  if (b.length < 16) throw new VideoError("broken", "elst");
+  const v1 = b[8] === 1;
+  const width = v1 ? 20 : 12;
+  const count = u32(b, 12);
+  if (count === 0) return;
+  if (count > 2) throw new VideoError("edited", "elst entries");
+  if (16 + count * width > b.length) throw new VideoError("broken", "elst");
+  const mdhd = path(trak, "mdia", "mdhd");
+  const mediaScale = mdhd ? timescaleOf(mdhd) : 0;
+  if (!movieScale || !mediaScale) throw new VideoError("broken", "timescale 0");
+  const entry = (i: number) => {
+    const o = 16 + i * width;
+    const seg = v1 ? u64(b, o) : u32(b, o);
+    const hi = u32(b, o + (v1 ? 8 : 4));
+    const lo = v1 ? u32(b, o + 12) : 0;
+    // -1 は空き。ほかの負の数は受けない（-2 にして下で断る）
+    const time = hi === 0xffffffff && (!v1 || lo === 0xffffffff) ? -1 : hi >= 0x80000000 ? -2 : v1 ? hi * 2 ** 32 + lo : hi;
+    return { seconds: seg / movieScale, time, rate: u32(b, o + (v1 ? 16 : 8)) };
+  };
+  let i = 0;
+  if (count === 2) {
+    const gap = entry(0);
+    if (gap.time !== -1 || gap.seconds > EDIT_SLACK) throw new VideoError("edited", "elst gap");
+    i = 1;
+  }
+  const e = entry(i);
+  if (e.time < 0 || e.rate !== 0x10000) throw new VideoError("edited", "elst entry");
+  const start = e.time / mediaScale;
+  if (start > EDIT_SLACK || Math.abs(start + e.seconds - seconds) > EDIT_SLACK) throw new VideoError("edited", "elst range");
 }
 
 /** mdat の中の、どのトラックも指さない所（[始まり, 終わり) の並び）。ドラレコの座標（freeGPS）などが入る */
@@ -357,40 +630,50 @@ function zeroTimes(n: Node): Node {
 const MAX_VIDEO_SAMPLES = Math.ceil((VIDEO_MAX_SECONDS + VIDEO_SECONDS_SLACK) * 480);
 const MAX_OTHER_SAMPLES = Math.ceil((VIDEO_MAX_SECONDS + VIDEO_SECONDS_SLACK) * 192_000);
 
-/** トラックの中身の場所（ranges は [元の位置, 長さ] の並び）と、サンプルの数。stsc・stsz（stz2）・stco（co64）から求める。
-   表はどれも要る。読む回数はサンプルとチャンクの数まで（どちらも上限と、表の箱の大きさで区切る）。表の食い違いは断る */
-function chunkRanges(trak: Node): { ranges: [number, number][]; samples: number } {
+/** トラックの中身の場所（chunks は元の位置・長さ・サンプルの数・説明の番号）と、サンプルの数・大きさ。stsc・stsz（stz2）・stco（co64）から求める。
+   表はどれも要る。表の項目の数は、配列を作る前に見出しで照らす（チャンクは残りの許す数 chunksLeft まで、サンプルは上限まで、
+   stsc の行はチャンクの数まで）。stsc の説明の番号は 1 から説明の数（descs）まで。表の食い違いは断る */
+type Chunk = { off: number; len: number; per: number; desc: number };
+function chunkRanges(trak: Node, descs: number, chunksLeft: number): { chunks: Chunk[]; samples: number; sizeAt: (i: number) => number } {
   const stbl = path(trak, "mdia", "minf", "stbl");
   if (!stbl) throw new VideoError("broken", "no stbl");
   const stco = kid(stbl, "stco") ?? kid(stbl, "co64");
   if (!stco) throw new VideoError("broken", "no stco");
-  const offsets = readOffsets(stco);
-  if (offsets.length === 0) throw new VideoError("broken", "empty track");
+  const wide = stco.type === "co64";
+  const count = u32(stco.bytes, 12);
+  if (count === 0) throw new VideoError("broken", "empty track");
+  if (count > chunksLeft) throw new VideoError("unsupported", "chunk count");
+  if (16 + count * (wide ? 8 : 4) > stco.bytes.length) throw new VideoError("broken", stco.type);
   const stsc = kid(stbl, "stsc");
   const table = sampleTable(kid(stbl, "stsz") ?? kid(stbl, "stz2"));
   if (!stsc || !table) throw new VideoError("unsupported", "track tables");
   const limit = handlerOf(trak) === "vide" ? MAX_VIDEO_SAMPLES : MAX_OTHER_SAMPLES;
   // どのチャンクにもサンプルが1つ以上あるので、チャンクの数はサンプルの数より多くならない
-  if (table.count > limit || offsets.length > table.count) throw new VideoError("unsupported", "sample count");
+  if (table.count > limit || count > table.count) throw new VideoError("unsupported", "sample count");
   const bytesOf = table.fixed === 1 && handlerOf(trak) === "soun" ? legacyAudioBytes(stbl) : (samples: number) => samples * table.fixed;
 
   const s = stsc.bytes;
-  const count = u32(s, 12);
-  if (count === 0 || 16 + count * 12 > s.length) throw new VideoError("broken", "stsc");
-  const runs: { first: number; per: number }[] = [];
-  for (let i = 0; i < count; i++) {
+  const rows = u32(s, 12);
+  if (rows === 0) throw new VideoError("broken", "stsc");
+  // 行はそれぞれ違うチャンクから始まるので、チャンクの数より多くならない
+  if (rows > count) throw new VideoError("unsupported", "stsc count");
+  if (16 + rows * 12 > s.length) throw new VideoError("broken", "stsc");
+  const runs: { first: number; per: number; desc: number }[] = [];
+  for (let i = 0; i < rows; i++) {
     const first = u32(s, 16 + i * 12);
     // 並びは1番のチャンクから、番号の小さい順
     if (i === 0 ? first !== 1 : first <= runs[i - 1]!.first) throw new VideoError("unsupported", "stsc order");
-    runs.push({ first, per: u32(s, 20 + i * 12) });
+    const desc = u32(s, 24 + i * 12);
+    if (desc < 1 || desc > descs) throw new VideoError("broken", "stsc description");
+    runs.push({ first, per: u32(s, 20 + i * 12), desc });
   }
-  const out: [number, number][] = [];
+  const out: Chunk[] = [];
   let sample = 0;
   let r = 0;
-  for (let c = 0; c < offsets.length; c++) {
+  for (let c = 0; c < count; c++) {
     const chunkNo = c + 1;
     while (r + 1 < runs.length && runs[r + 1]!.first <= chunkNo) r++;
-    const per = runs[r]!.per;
+    const { per, desc } = runs[r]!;
     // 1つのチャンクのサンプルの数は、残りのサンプルの数まで（4億などと書いた表で回り続けない）
     if (per === 0 || per > table.count - sample) throw new VideoError("unsupported", "stsc samples");
     let len: number;
@@ -400,21 +683,11 @@ function chunkRanges(trak: Node): { ranges: [number, number][]; samples: number 
       for (let k = 0; k < per; k++) len += table.at(sample + k);
     }
     sample += per;
-    out.push([offsets[c]!, len]);
+    out.push({ off: wide ? u64(stco.bytes, 16 + c * 8) : u32(stco.bytes, 16 + c * 4), len, per, desc });
   }
   // stsc で数えたサンプルの数は、stsz の数と同じ（足りない・余る表は再生できない）
   if (sample !== table.count) throw new VideoError("broken", "stsc samples");
-  return { ranges: out, samples: table.count };
-}
-
-function readOffsets(n: Node): number[] {
-  const b = n.bytes;
-  const count = u32(b, 12);
-  const wide = n.type === "co64";
-  if (16 + count * (wide ? 8 : 4) > b.length) throw new VideoError("broken", n.type);
-  const out: number[] = [];
-  for (let i = 0; i < count; i++) out.push(wide ? u64(b, 16 + i * 8) : u32(b, 16 + i * 4));
-  return out;
+  return { chunks: out, samples: table.count, sizeAt: table.fixed ? () => table.fixed : table.at };
 }
 
 /** サンプルの大きさの表。fixed は「みな同じ大きさ」のときの大きさ（違うときは 0）。表の数が箱に収まらなければ断る */
@@ -540,8 +813,11 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
   if (!moov.kids!.some((k) => k.type === "trak" && handlerOf(k) === "vide")) throw new VideoError("novideo");
   // 長さは、申告（mvhd）と中身の並び（stts）の長い方。中身が mdat の外を指す・映像の中身が無い動画は断る
   const media = checkMedia(
+    b,
     top,
     moov.kids!.filter((k) => k.type === "trak"),
+    timescaleOf(mvhd),
+    removed,
   );
   const seconds = Math.max(mvhdSeconds(mvhd), media.seconds);
 
@@ -584,6 +860,7 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
   writeNode(moov, moovBytes, 0);
 
   const parts: VideoPart[] = [];
+  let nextPatch = 0;
   for (const { box } of placed) {
     if (box.type === "moov") {
       parts.push({ bytes: moovBytes });
@@ -593,13 +870,23 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
       parts.push({ range: [box.start, box.end] });
       continue;
     }
-    // mdat の中の、残すトラック（映像と音）が指さない所を 0 にする（消すトラックの中身と、どのトラックも指さない座標など。場所は動かさない）
+    // mdat の中の、残すトラック（映像と音）が指さない所を 0 にする（消すトラックの中身と、どのトラックも指さない座標など。場所は動かさない）。
+    // 映像の中の絵にならない NAL（SEI など）は、見出しを替えて中身を 0 にする（長さは変えない）
     const holes = unusedInMdat(box, media.used);
+    const edits: { s: number; e: number; head: Uint8Array | null }[] = holes.map(([s, e]) => ({ s, e, head: null }));
+    // patches は始まりの順、mdat はファイルの順なので、前から順に取る（どの書き換えも、どこかの mdat の中身の中にある）
+    while (nextPatch < media.patches.length && media.patches[nextPatch]!.at < box.end) {
+      const x = media.patches[nextPatch++]!;
+      edits.push({ s: x.at, e: x.at + x.len, head: x.head });
+    }
+    edits.sort((x, y) => x.s - y.s);
     let p = box.start;
-    for (const [s, e] of holes) {
-      if (s > p) parts.push({ range: [p, s] });
-      parts.push({ zeros: e - s });
-      p = e;
+    for (const x of edits) {
+      if (x.s > p) parts.push({ range: [p, x.s] });
+      if (x.head) parts.push({ bytes: x.head });
+      const fill = x.e - x.s - (x.head?.length ?? 0);
+      if (fill > 0) parts.push({ zeros: fill });
+      p = x.e;
     }
     if (p < box.end) parts.push({ range: [p, box.end] });
     if (holes.length > 0 && !removed.includes("mdat/unused")) removed.push("mdat/unused");
@@ -646,8 +933,11 @@ function inspectMp4(b: Uint8Array): number {
   if (!mvhd) throw new VideoError("broken", "mvhd");
   if (hasTimes(mvhd)) throw new VideoError("metadata", "mvhd times");
   const media = checkMedia(
+    b,
     top,
     (moov.kids ?? []).filter((k) => k.type === "trak"),
+    timescaleOf(mvhd),
+    null,
   );
   // mdat の中の、どのトラックも指さない所は 0 だけ（ブラウザで 0 にする。座標などを残さない）
   for (const m of top.filter((x) => x.type === "mdat")) {
@@ -700,7 +990,7 @@ export function trackChunks(b: Uint8Array): { handler: string; chunks: [number, 
   if (!moov) throw new VideoError("broken", "moov");
   return (parseNode(b, moov).kids ?? [])
     .filter((k) => k.type === "trak")
-    .map((t) => ({ handler: handlerOf(t), chunks: chunkRanges(t).ranges }));
+    .map((t) => ({ handler: handlerOf(t), chunks: chunkRanges(t, MAX_DESCRIPTIONS, MAX_CHUNKS).chunks.map((c): [number, number] => [c.off, c.len]) }));
 }
 
 /** サーバーの確かめ。形式が ext と合い、位置情報などが残っておらず、長さが上限までなら秒を返す（だめなら VideoError） */

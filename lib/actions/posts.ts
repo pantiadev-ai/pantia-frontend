@@ -12,6 +12,7 @@ import { dbCode, throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
 import { COMMENT_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo, IMAGE_MAX } from "@/lib/post-input";
+import { readVideoInput, videoColumns } from "@/lib/post-video-fields";
 import { dropUnusedPostMedia } from "@/lib/post-video-server";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
@@ -122,19 +123,17 @@ export async function updatePost(postId: string, input: PostInput): Promise<Acti
     throwDb(readErr);
     if (!before) throw new ActionError("見つかりませんでした。");
     if (before.status === "hidden") throw new ActionError("この投稿は運営により非表示になっているため、編集できません。");
-    // 動画を送ってこない呼び手（videoPath が無い）のときは、今の動画をそのまま残す
-    const keep = parsed.data.videoPath === undefined;
-    const media = cleanVideo(
-      keep ? before.video_path : parsed.data.videoPath,
-      keep ? before.video_poster_path : parsed.data.posterPath,
-      imagePaths,
-      v.id,
-    );
+    // 動画を送ってこない呼び手（videoPath を省いた）のときは、動画の列を更新に入れない（読んだあとに別の更新で付いた動画を、古い値で上書きしない）。
+    // 空文字は入力の誤り（外すときは null を送る）
+    const sent = readVideoInput(parsed.data.videoPath, parsed.data.posterPath);
+    if (sent === "bad") throw new ActionError("入力の形が違います。");
+    const media = sent === "omit" ? null : cleanVideo(sent.video, sent.poster, imagePaths, v.id);
+    if (!media && before.video_path && imagePaths.length > 0) throw new ActionError("写真と動画は一緒に付けられません。どちらかにしてください。");
 
     const listingId = await checkListing(supabase, parsed.data.listingId, v.id);
     const { data, error } = await supabase
       .from("posts")
-      .update({ body, image_paths: imagePaths, listing_id: listingId, video_path: media.video, video_poster_path: media.poster })
+      .update({ body, image_paths: imagePaths, listing_id: listingId, ...videoColumns(media ?? "omit") })
       .eq("id", id)
       .eq("author_id", v.id)
       .select("id, status")
@@ -142,10 +141,10 @@ export async function updatePost(postId: string, input: PostInput): Promise<Acti
     throwDb(error, "保存できませんでした。時間をおいて、もう一度お試しください。");
     if (!data) throw new ActionError("見つかりませんでした。");
 
-    // 外した写真・絵・動画は、ほかのつぶやきが使っていなければ置き場から消す
+    // 外した写真・絵・動画は、ほかのつぶやきが使っていなければ置き場から消す（動画を省いた更新では、動画と絵は外していない）
     await dropUnusedPostMedia(v.id, {
-      images: [...before.image_paths.filter((p) => !imagePaths.includes(p)), before.video_poster_path !== media.poster ? before.video_poster_path : null],
-      videos: [before.video_path !== media.video ? before.video_path : null],
+      images: [...before.image_paths.filter((p) => !imagePaths.includes(p)), media && before.video_poster_path !== media.poster ? before.video_poster_path : null],
+      videos: [media && before.video_path !== media.video ? before.video_path : null],
     });
 
     revalidateFeeds(id);
