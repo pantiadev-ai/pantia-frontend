@@ -224,7 +224,7 @@ begin
   if v_days > p_listing.worn_days then
     v_sur := (v_days - p_listing.worn_days) * p_extend_fee;
   end if;
-  -- 代理配送はどの商品でも選べる（0035。前は出品の anonymous_ok を見ていた）
+  -- 代理配送はどの商品でも選べる（0035。前は出品の「匿名配送を受ける」の印を見ていた）
   if (v_photo and not p_listing.opt_photo) or (v_letter and not p_listing.opt_letter)
      or (v_video and not p_listing.opt_video) then
     raise exception 'pantia:bad_options' using errcode = '22023';

@@ -50,7 +50,7 @@ declare
   adm uuid; s1 uuid; s2 uuid; b1 uuid; b2 uuid; b3 uuid; b4 uuid; b5 uuid;
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; l6 uuid; l7 uuid; l8 uuid; l9 uuid; lc1 uuid; lc2 uuid; lc3 uuid; lc4 uuid;
   lh uuid; lpo uuid; oh uuid; opo uuid; v_got text; v_want text;
-  la uuid; lb uuid; lx uuid; ly uuid; lz uuid; lp uuid; lq uuid; lr uuid; ls uuid; lt uuid;
+  la uuid; lb uuid; lx uuid; ly uuid; lz uuid; lp uuid; lq uuid; lr uuid; ls uuid; lt uuid; lw uuid;
   r text; g uuid; o1 uuid; o2 uuid; o3 uuid; oa uuid; ob uuid; v_rate numeric; v_fee integer; m text; v_sum integer;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -71,7 +71,7 @@ begin
   la := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); lb := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   lx := pg_temp.listing(s1); ly := pg_temp.listing(s1); lz := pg_temp.listing(s1);
   lp := pg_temp.listing(s1); lq := pg_temp.listing(s1); lr := pg_temp.listing(s1); ls := pg_temp.listing(s1);
-  lt := pg_temp.listing(s1);
+  lt := pg_temp.listing(s1); lw := pg_temp.listing(s1);
   select fee_rate into v_rate from public.site_settings where id;
   v_fee := round(3000 * v_rate)::integer;
 
@@ -213,7 +213,7 @@ begin
   -- 代理配送（前の匿名配送）---------------------------------------------------------------------
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l8, 'yamato_cod', '{"anonymous":true}')));
   perform pg_temp.chk('S08b 代理配送でも、ヤマトは新しい購入では選べない', r like 'ERR %pantia:bad_ship%', r);
-  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l8, 'yupack_cod', '{"anonymous":true}')));
+  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(lw, 'yupack_cod', '{"anonymous":true}')));
   perform pg_temp.chk('S08 代理配送でも着払い（ゆうパック）を選べる（0035）。送料 0・決済は 商品 ＋ 代理配送料',
     r not like 'ERR %' and (select o.anonymous and o.shipping_fee = 0 and o.total = 3000 + o.anonymous_fee from public.orders o where o.id = pg_temp.oid(r, 0)), r);
   r := pg_temp.co2(b4, jsonb_build_array(pg_temp.it(lb, 'letterpack_light', '{"anonymous":true}')), pg_temp.po());

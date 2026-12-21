@@ -114,7 +114,7 @@ begin
   d9 := pg_temp.listing(s2, 'published', 'price = 500');
   d10 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
   d11 := pg_temp.listing(s2, 'published', 'price = 3000, anonymous_only = true');
-  dlow := pg_temp.listing(s2, 'published', 'price = 705');
+  dlow := pg_temp.listing(s2, 'published', 'price = 700');
 
   -- 部品の値（画面の lib/shipping.ts と同じ。postcheck 43）---------------------------------------------------
   perform pg_temp.chk('S01 箱の送料: ライトは直接 430・購入者の負担の代理配送 860（2枚）・出品者の負担 430。着払いは 0',
@@ -311,15 +311,15 @@ begin
     pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(d6, 'letterpack_light'))) like 'ERR pantia:bad_ship%', '');
 
   -- 入金額がマイナスにならない -------------------------------------------------------------------------------------
-  perform pg_temp.ng('D06 個人 15%・¥705 は「代理配送で送る」にできない（705−106−600 < 0）', s2, 'authenticated',
+  perform pg_temp.ng('D06 個人 15%・¥700 は「代理配送で送る」にできない（700−105−600 < 0。値段は100円単位）', s2, 'authenticated',
     format('update public.listings set anonymous_only = true where id = %L', dlow), 'pantia:proxy_price_low');
   perform pg_temp.ng('D06b 新しく出すときも止める（¥500）', s2, 'authenticated',
     format('insert into public.listings (title, description, category, worn_days, price, image_paths, status, anonymous_only) values (%L, %L, %L, 2, 500, array[%L], %L, true)',
       'テスト商品', '説明です', 'panty', s2::text || '/' || gen_random_uuid()::text || '.webp', 'published'), 'pantia:proxy_price_low');
-  perform pg_temp.ok('D06c ¥706 なら「代理配送で送る」にできる', s2, 'authenticated',
-    format('update public.listings set price = 706, anonymous_only = true where id = %L', dlow));
+  perform pg_temp.ok('D06c ¥800 なら「代理配送で送る」にできる（800−120−600 ≥ 0）', s2, 'authenticated',
+    format('update public.listings set price = 800, anonymous_only = true where id = %L', dlow));
   perform pg_temp.ng('D06d 「代理配送で送る」の商品の値段を下げて 0 を下回るなら止める', s2, 'authenticated',
-    format('update public.listings set price = 705 where id = %L', dlow), 'pantia:proxy_price_low');
+    format('update public.listings set price = 700 where id = %L', dlow), 'pantia:proxy_price_low');
   -- 代理配送料をあとで上げても、値段・印を替えない更新は止めない。買うときは止める
   update public.site_settings set anonymous_fee = 5000 where id;
   perform pg_temp.ok('D07 設定を替えたあとも、値段・印を替えない更新は止めない', s2, 'authenticated',
