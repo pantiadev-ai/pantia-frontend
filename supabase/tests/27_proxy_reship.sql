@@ -64,7 +64,9 @@ do $t$
 declare
   adm uuid; s1 uuid; b1 uuid; b2 uuid; b3 uuid; x1 uuid;
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; l6 uuid; l7 uuid; l8 uuid; n1 uuid;
+  l9 uuid; l10 uuid; l11 uuid; l12 uuid; l13 uuid;
   r text; v text; oa uuid; ob uuid; oc uuid; od uuid; oe uuid; ofx uuid; og uuid; oh uuid; oi uuid;
+  op uuid; oq uuid; ot uuid; ou uuid; ow uuid; v_body text;
   v_days integer := 7;
 begin
   update public.site_settings set auto_complete_days = v_days, anonymous_fee = 900 where id;
@@ -78,6 +80,9 @@ begin
   l1 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); l2 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   l3 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); l4 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   l5 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); l6 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
+  l9 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); l10 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
+  l11 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); l12 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
+  l13 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   l7 := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); l8 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   n1 := pg_temp.listing(s1);
 
@@ -165,6 +170,14 @@ begin
       and v::jsonb ->> 'delivery' = 'home', v);
   perform pg_temp.chk('R10b 宛先を見たことが記録に残る',
     exists (select 1 from public.audit_logs a where a.action = 'order.proxy_address_view' and a.target_id = oa::text and a.actor_id = adm), '');
+  perform pg_temp.chk('R10c 宛先を見た記録に、氏名・住所・電話は入れない（注文番号と有無だけ）',
+    coalesce((select bool_and(not (a.detail ?| array['name', 'postal', 'prefecture', 'address1', 'address2', 'phone', 'post_office'])
+                     and position(ad.name in a.detail::text) = 0 and position(ad.address1 in a.detail::text) = 0
+                     and position(ad.postal in a.detail::text) = 0
+                     and (coalesce(ad.phone, '') = '' or position(ad.phone in a.detail::text) = 0))
+              from public.audit_logs a join public.order_addresses ad on ad.order_id = oa
+              where a.action = 'order.proxy_address_view' and a.target_id = oa::text), false),
+    (select string_agg(a.detail::text, ' / ') from public.audit_logs a where a.action = 'order.proxy_address_view' and a.target_id = oa::text));
 
   -- 再発送 ------------------------------------------------------------------------------------------------
   v := pg_temp.rs(adm, ob, 'japanpost', 'abc');
@@ -261,6 +274,56 @@ begin
     v not like 'ERR %' and (v::jsonb ->> 'count')::integer = 2
       and (select count(*) from public.proxy_reships p where p.order_id in (oe, ofx) and p.tracking_no = 'RS-0003') = 2, v);
 
+  -- 箱の注文を出品者が別々の荷物で送ったとき（届いた荷物の注文だけを到着にする） ------------------------------------------
+  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.an(l9), pg_temp.an(l10)));
+  op := pg_temp.oid(r, 0); oq := pg_temp.oid(r, 1);
+  perform pg_temp.chk('R16g 下ごしらえ: 2点を代理配送で買う・入金', r not like 'ERR %' and pg_temp.pay(pg_temp.gid(r)) = 'paid', r);
+  perform pg_temp.ok('R16h 出品者が1件目を発送する（荷物1）', s1, 'authenticated', format('select public.ship_order(%L, %L, %L)', op, 'yamato', 'SELLER-0005'));
+  perform pg_temp.ok('R16i 出品者が2件目を別の荷物で発送する（荷物2）', s1, 'authenticated', format('select public.ship_order(%L, %L, %L)', oq, 'yamato', 'SELLER-0006'));
+  v := pg_temp.arr(adm, op);
+  perform pg_temp.chk('R16j 届いた荷物（同じ配送会社・追跡番号）の注文だけを到着にする。別の荷物の注文は未着のまま',
+    v not like 'ERR %' and (v::jsonb ->> 'count')::integer = 1
+      and not exists (select 1 from public.proxy_reships p where p.order_id = oq and p.arrived_at is not null), v);
+  v := pg_temp.rs(adm, op, 'yamato', 'RS-0005');
+  perform pg_temp.chk('R16k 再発送の対象も、到着した注文だけ',
+    v not like 'ERR %' and (v::jsonb ->> 'count')::integer = 1
+      and not exists (select 1 from public.proxy_reships p where p.order_id = oq and p.reshipped_at is not null), v);
+  v := pg_temp.rs(adm, oq, 'yamato', 'RS-0006');
+  perform pg_temp.chk('R16l 未着の荷物の注文は再発送できない', v like 'ERR %pantia:not_arrived%', v);
+
+  -- 箱の1件が取り消されたとき（到着・再発送・お知らせの対象から外す） -------------------------------------------------
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.an(l11), pg_temp.an(l12), pg_temp.an(l13)));
+  ot := pg_temp.oid(r, 0); ou := pg_temp.oid(r, 1); ow := pg_temp.oid(r, 2);
+  perform pg_temp.chk('R16m 下ごしらえ: 3点を代理配送で買う・入金', r not like 'ERR %' and pg_temp.pay(pg_temp.gid(r)) = 'paid', r);
+  v := pg_temp.addr_of(adm, ot);
+  perform pg_temp.chk('R16n 出品者が発送する前（入金済み）は、宛先を読まない', v like 'ERR %pantia:bad_state%', v);
+  perform pg_temp.ok('R16o 出品者が3点を1つの箱で発送する', s1, 'authenticated',
+    format('select public.ship_shipment(%L, %L, %L)', ot, 'yamato', 'SELLER-0007'));
+  v := pg_temp.val(null, 'service_role', format('select public.admin_cancel_order(%L, %L, %L)', adm, ou, '試験の取り消し'));
+  perform pg_temp.chk('R16p 下ごしらえ: 到着の前に1件を取り消す',
+    v not like 'ERR %' and (select status from public.orders where id = ou) = 'cancelled', v);
+  v := pg_temp.arr(adm, ot);
+  perform pg_temp.chk('R16q 取り消した注文は、到着の対象から外す',
+    v not like 'ERR %' and (v::jsonb ->> 'count')::integer = 2
+      and not exists (select 1 from public.proxy_reships p where p.order_id = ou and p.arrived_at is not null), v);
+  v := pg_temp.arr(adm, ou);
+  perform pg_temp.chk('R16r 取り消した注文は到着を登録できない', v like 'ERR %pantia:bad_state%', v);
+  v := pg_temp.addr_of(adm, ou);
+  perform pg_temp.chk('R16s 取り消した注文の宛先は読まない', v like 'ERR %pantia:bad_state%', v);
+  v := pg_temp.val(null, 'service_role', format('select public.admin_cancel_order(%L, %L, %L)', adm, ow, '試験の取り消し'));
+  perform pg_temp.chk('R16t 下ごしらえ: 到着のあとに1件を取り消す',
+    v not like 'ERR %' and (select status from public.orders where id = ow) = 'cancelled', v);
+  v := pg_temp.rs(adm, ot, 'japanpost', 'RS-0007');
+  perform pg_temp.chk('R16u 取り消した注文は、再発送の対象から外す',
+    v not like 'ERR %' and (v::jsonb ->> 'count')::integer = 1
+      and not exists (select 1 from public.proxy_reships p where p.order_id in (ou, ow) and p.reshipped_at is not null), v);
+  v_body := (select n.body from public.notifications n
+             where n.user_id = b2 and n.title = '運営から商品を発送しました' and n.body like '%RS-0007%');
+  perform pg_temp.chk('R16v お知らせの注文番号に、取り消した注文は入らない',
+    v_body ~ ('#' || (select order_no from public.orders where id = ot) || '([^0-9]|$)')
+      and v_body !~ ('#' || (select order_no from public.orders where id = ou) || '([^0-9]|$)')
+      and v_body !~ ('#' || (select order_no from public.orders where id = ow) || '([^0-9]|$)'), coalesce(v_body, '(お知らせなし)'));
+
   -- 移行前の注文（0036 より前に発送済み。migration が legacy の印を付けた形） ----------------------------------------
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.an(l6)));
   og := pg_temp.oid(r, 0);
@@ -291,6 +354,8 @@ begin
   perform pg_temp.chk('R18b 受け取りで売上が台帳に入る',
     (select o.status = 'completed' and not o.auto_completed from public.orders o where o.id = oi)
       and exists (select 1 from public.ledger_entries e where e.order_id = oi and e.kind = 'sale'), '');
+  v := pg_temp.addr_of(adm, oi);
+  perform pg_temp.chk('R18c 取引が完了した注文の宛先は読まない', v like 'ERR %pantia:bad_state%', v);
 
   -- 関数と表の守り -------------------------------------------------------------------------------------------
   perform pg_temp.chk('R19 新しい関数は security definer で search_path を固定',

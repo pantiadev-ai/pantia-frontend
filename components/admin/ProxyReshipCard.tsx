@@ -35,7 +35,7 @@ export default async function ProxyReshipCard({
   const who = (id: string | null | undefined) => (id ? ` ${names.get(id) ?? "退会したユーザー"}` : "");
   const canOperate = order.status === "shipped" && !rowRes.error;
   const boxNote = box.length
-    ? `同じ箱の注文（${box.map((b) => orderNo(b.order_no)).join("・")}）のうち、条件に合う物もまとめて登録します。`
+    ? `同じ箱の注文（${box.map((b) => orderNo(b.order_no)).join("・")}）のうち、到着は同じ荷物（追跡番号が同じ）の物、再発送は到着済みの物もまとめて登録します。`
     : "";
 
   return (

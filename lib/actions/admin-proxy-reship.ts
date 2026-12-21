@@ -49,7 +49,7 @@ function refresh(id: string) {
   revalidatePath(`/orders/${id}`);
 }
 
-/** 到着を登録する（照合のメモは任意）。同じ箱の発送済みの注文をまとめて */
+/** 到着を登録する（照合のメモは任意）。同じ箱で同じ荷物（追跡番号が同じ）の発送済みの注文をまとめて */
 export async function proxyArrived(id: string, note: string): Promise<ActionResult> {
   return runAction(
     async () => {

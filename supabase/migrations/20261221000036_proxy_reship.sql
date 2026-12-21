@@ -16,7 +16,10 @@
 --
 -- ▼同じ箱（orders.shipment_id。0030）
 --   出品者は箱をまとめて送るので、到着と再発送も箱でまとめる（追跡番号は1つ）。箱のうち、その時点で条件に合う注文だけにかける
---   （到着は「出品者が発送済みで、まだ到着でない」注文。再発送は「到着済みで、まだ再発送でない」注文）。
+--   （到着は「出品者が発送済みで、同じ荷物（配送会社・追跡番号が同じ）で、まだ到着でない」注文。
+--    出品者が箱の注文を別々の荷物で送ったときは、届いた荷物の注文だけを到着にする。再発送は「到着済みで、まだ再発送でない」注文）。
+--   取り消した注文（cancelled）は、到着・再発送・お知らせの注文番号のどれにも入らない。
+--   2人の管理者が同じ箱を同時に操作してもデッドロックにならないよう、箱の注文を ship_shipment と同じ順で先にすべて押さえる。
 --
 -- ▼自動の取引完了・受け取りの連絡（auto_complete_orders・complete_order を作り直す。中身は 0031・0004 の写しで、そこだけ替えた）
 --   ・代理配送の注文は、再発送の前は自動でも受け取りの連絡でも完了しない。日数は再発送の時刻から数える（郵便局留めの14日も同じ）。
@@ -71,7 +74,11 @@ where o.anonymous and o.status = 'shipped'
 on conflict (order_id) do nothing;
 
 -- -----------------------------------------------------------------------------
--- 2. 管理者: 到着を登録する（照合のメモ）。出品者が発送済みの代理配送の注文だけ。同じ箱の発送済みの注文をまとめて
+-- 2. 管理者: 到着を登録する（照合のメモ）。出品者が発送済みの代理配送の注文だけ。
+--    同じ箱で、同じ荷物（配送会社・追跡番号が同じ）の発送済みの注文をまとめて。
+--    出品者が箱の注文を別々の荷物で送ったときは、届いた荷物の注文だけを到着にする（届いていない方は未着のまま）
+--    押さえる順: 箱の注文をすべて ship_shipment と同じ順（作った時刻・注文番号）で先に押さえる（2人の管理者が同じ箱を
+--    同時に操作してもデッドロックにしない）。状態はそのあとで確かめる
 -- -----------------------------------------------------------------------------
 create or replace function public.admin_proxy_arrived(p_admin uuid, p_order uuid, p_note text)
 returns jsonb
@@ -81,7 +88,8 @@ set search_path = ''
 as $$
 declare
   v_note text := btrim(replace(coalesce(p_note, ''), E'\r\n', E'\n'), E' \t\r\n　');
-  v_o    public.orders;
+  v_o    public.orders;   -- 到着を登録する注文
+  v_x    public.orders;   -- 同じ荷物で届いた注文
   v_box  uuid;
   v_nos  bigint[] := '{}';
   v_n    integer := 0;
@@ -90,29 +98,33 @@ begin
   if char_length(v_note) > 500 or v_note ~ '[\x01-\x09\x0b-\x1f\x7f]' then
     raise exception 'pantia:bad_note' using errcode = '22023';
   end if;
-  select * into v_o from public.orders o where o.id = p_order for update;
-  if not found or not v_o.anonymous then
+  select o.shipment_id into v_box from public.orders o where o.id = p_order;
+  if not found then
+    raise exception 'pantia:not_proxy' using errcode = '22023';
+  end if;
+  perform 1 from public.orders o where o.shipment_id = v_box order by o.created_at, o.order_no for update;
+  select * into v_o from public.orders o where o.id = p_order;
+  if not v_o.anonymous then
     raise exception 'pantia:not_proxy' using errcode = '22023';
   end if;
   if v_o.status <> 'shipped'
      or exists (select 1 from public.proxy_reships r where r.order_id = p_order and r.arrived_at is not null) then
     raise exception 'pantia:bad_state';
   end if;
-  v_box := v_o.shipment_id;
-  for v_o in
+  for v_x in
     select o.* from public.orders o
     where o.shipment_id = v_box and o.anonymous and o.status = 'shipped'
+      and o.carrier is not distinct from v_o.carrier and o.tracking_no is not distinct from v_o.tracking_no
       and not exists (select 1 from public.proxy_reships r where r.order_id = o.id and r.arrived_at is not null)
     order by o.order_no
-    for update
   loop
     insert into public.proxy_reships (order_id, buyer_id, shipment_id, arrived_at, arrived_by, check_note)
-    values (v_o.id, v_o.buyer_id, v_o.shipment_id, now(), p_admin, v_note)
+    values (v_x.id, v_x.buyer_id, v_x.shipment_id, now(), p_admin, v_note)
     on conflict (order_id) do update
       set arrived_at = excluded.arrived_at, arrived_by = excluded.arrived_by, check_note = excluded.check_note;
-    perform public.audit(p_admin, 'order.proxy_arrived', 'order', v_o.id::text,
-      jsonb_build_object('order_no', v_o.order_no, 'note', v_note));
-    v_nos := v_nos || v_o.order_no;
+    perform public.audit(p_admin, 'order.proxy_arrived', 'order', v_x.id::text,
+      jsonb_build_object('order_no', v_x.order_no, 'note', v_note));
+    v_nos := v_nos || v_x.order_no;
     v_n := v_n + 1;
   end loop;
   return jsonb_build_object('count', v_n, 'order_nos', to_jsonb(v_nos));
@@ -124,6 +136,7 @@ grant execute on function public.admin_proxy_arrived(uuid, uuid, text) to servic
 -- -----------------------------------------------------------------------------
 -- 3. 管理者: 再発送を登録する（配送会社・追跡番号）。到着のあとだけ。同じ箱の到着済みの注文をまとめて（追跡番号は1つ）。
 --    購入者にお知らせ（追跡番号つき）。チャットには書かない（出品者も見る）
+--    押さえる順は到着と同じ（箱の注文をすべて先に。そのあとで状態を確かめる）
 -- -----------------------------------------------------------------------------
 create or replace function public.admin_proxy_reship(p_admin uuid, p_order uuid, p_carrier text, p_tracking text)
 returns jsonb
@@ -146,8 +159,13 @@ begin
   end if;
   v_carrier := case p_carrier when 'yamato' then 'ヤマト運輸' when 'sagawa' then '佐川急便'
                               when 'japanpost' then '日本郵便' else 'その他' end;
-  select * into v_o from public.orders o where o.id = p_order for update;
-  if not found or not v_o.anonymous then
+  select * into v_o from public.orders o where o.id = p_order;
+  if not found then
+    raise exception 'pantia:not_proxy' using errcode = '22023';
+  end if;
+  perform 1 from public.orders o where o.shipment_id = v_o.shipment_id order by o.created_at, o.order_no for update;
+  select * into v_o from public.orders o where o.id = p_order;
+  if not v_o.anonymous then
     raise exception 'pantia:not_proxy' using errcode = '22023';
   end if;
   if v_o.status <> 'shipped' then
@@ -166,7 +184,7 @@ begin
     where o.shipment_id = v_o.shipment_id and o.anonymous and o.status = 'shipped'
       and r.arrived_at is not null and r.reshipped_at is null
     order by o.order_no
-    for update of o, r
+    for update of r
   loop
     update public.proxy_reships
     set carrier = p_carrier, tracking_no = v_tracking, reshipped_at = now(), reshipped_by = p_admin

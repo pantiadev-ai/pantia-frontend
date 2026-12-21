@@ -503,6 +503,8 @@ select 44, '代理配送の到着と再発送（0036）。記録の表 proxy_res
        -- 再発送のお知らせは購入者だけ。チャット（出品者も見る）に書かない
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%運営から商品を発送しました%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) like '%post_system_message%' then 'NG'
+       -- 到着は同じ荷物（追跡番号が同じ）の注文だけ（箱を別々の荷物で送ったとき、届いていない方を到着にしない）
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)')) not like '%tracking_no is not distinct from%' then 'NG'
        -- 自動の取引完了（0031 の郵便局留めの日数を残したまま）と受け取りは、代理配送なら再発送のあと
        when (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%proxy_reships%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%reshipped_at%'
