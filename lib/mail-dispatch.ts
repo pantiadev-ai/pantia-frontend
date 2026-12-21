@@ -4,10 +4,12 @@
    ・件名と本文は lib/mail-compose.ts（注文のメールには商品名を載せない）。
      管理画面で書き換えた件名・書き出し（mail_templates）は、送る行があるときに1回の実行で1回だけ読む。読めなければ既定の文面で送る。
    ・失敗しても呼び手は止めない。送れなかった分は mail_outbox に残る（送り直さない。画面のお知らせは残っている）。
-   ・環境変数の設定がおかしい（lib/mail-config.ts）あいだは、拾わずに待たせる。 */
+   ・環境変数の設定がおかしい（lib/mail-config.ts）あいだは、拾わずに待たせる。
+   ・最後に、運営あての知らせ（0039。lib/admin-mail-dispatch.ts）も送る。 */
 import "server-only";
 import { after } from "next/server";
 import { sendMail } from "@/lib/adapters/mail";
+import { flushAdminMail } from "@/lib/admin-mail-dispatch";
 import { publicEnv } from "@/lib/env";
 import { composeMail } from "@/lib/mail-compose";
 import { mailConfig } from "@/lib/mail-config";
@@ -55,7 +57,9 @@ export async function flushMail(): Promise<{ sent: number; failed: number }> {
     // 拾った件数（送らない設定の分を含む）は DB の側で決まる。返ってきた行が BATCH より少なければ、まず残りは無い
     if (rows.length < BATCH) break;
   }
-  return { sent, failed };
+  // 運営あての知らせ（年齢確認の申請が届いた、など。0039）。お知らせのメールとは別に拾う
+  const admin = await flushAdminMail(db, siteUrl);
+  return { sent: sent + admin.sent, failed: failed + admin.failed };
 }
 
 /** 応答を返したあとにメールを送る。リクエストの外（テストなど）で呼ばれたときは何もしない */
