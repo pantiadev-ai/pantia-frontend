@@ -3,10 +3,23 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Hero, Q, Section, StaticShell } from "@/components/static/StaticParts";
 import { KYC_DOCS_TEXT, kycMethodText, kycStorageText, payLimitText, payMethods } from "@/components/static/facts";
+import { feePercentLabel } from "@/lib/fee-rate";
 import { yen } from "@/lib/format";
-import { shippingNetNote } from "@/lib/price-estimate";
+import { orderMoney, proxyChargeNote, shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { ANONYMOUS_FEE_PER_BOX, ANONYMOUS_FEE_PER_BOX_SHORT, LIGHT_FEE, PROXY_FEE_NAME, autoCompleteDaysFor, boxShipFee } from "@/lib/shipping";
+import {
+  ANONYMOUS_FEE_PER_BOX,
+  ANONYMOUS_FEE_PER_BOX_SHORT,
+  LIGHT_FEE,
+  PROXY_BURDEN_RULE,
+  PROXY_CHOICE_BUYER,
+  PROXY_CHOICE_SELLER,
+  PROXY_FEE_NAME,
+  PROXY_NAME,
+  autoCompleteDaysFor,
+  boxShipFee,
+  sellerCharge,
+} from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -29,7 +42,17 @@ const TOC = [
 
 export default async function HelpPage() {
   const s = await getSettings();
-  const feePct = `${Math.round(s.feeRate * 1000) / 10}%`;
+  // 販売手数料の率は出品者ごと（店舗の出品者は店舗の率。lib/fee-rate.ts）
+  const feePct = feePercentLabel(s.feeRate);
+  const shopPct = feePercentLabel(s.shopFeeRate);
+  const autoDays = s.autoCompleteDays;
+  const postOfficeDays = autoCompleteDaysFor("post_office", s.autoCompleteDays);
+  // 「代理配送で送る」の受け取り額の例（個人の出品者・購入者がレターパックライトを選んだとき。式は DB の order_money・ship_seller_charge と同じ部品）
+  const examplePrice = 4000;
+  const exampleFee = orderMoney({ subtotal: examplePrice, shippingFee: 0, feeRate: s.feeRate }).fee;
+  const exampleNet =
+    orderMoney({ subtotal: examplePrice, shippingFee: LIGHT_FEE, feeRate: s.feeRate }).sellerNet -
+    sellerCharge("letterpack_light", true, "seller", s.anonymousFee);
   const available = await payMethods();
   const methods = available.map((m) => m.name).join("・");
   const payLimit = payLimitText(available);
@@ -57,7 +80,7 @@ export default async function HelpPage() {
             <p>役割はあとから設定で変更を申請できます（運営が確認します）。</p>
           </Q>
           <Q q="登録にお金はかかりますか？">
-            <p>無料です。出品者は、商品が売れたときにだけサービス手数料（{feePct}）がかかります。</p>
+            <p>無料です。出品者は、商品が売れたときにだけサービス手数料（{feePct}。店舗の出品者は{shopPct}）がかかります。</p>
           </Q>
           <Q q="確認のメールが届きません">
             <p>迷惑メールのフォルダをご確認ください。リンクの期限が切れたときは、もう一度登録するか、ログイン画面の「パスワードを忘れた方」からやり直してください。</p>
@@ -94,8 +117,9 @@ export default async function HelpPage() {
           </Q>
           <Q q="オプションの料金は？">
             <p>
-              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。購入者が代理配送を選ぶと、{PROXY_FEE_NAME}{yen(s.anonymousFee)}を購入者が払います（{ANONYMOUS_FEE_PER_BOX_SHORT}）。{PROXY_FEE_NAME}は運営が受け取り、売上には入りません。
+              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。{PROXY_NAME}の{PROXY_FEE_NAME}は{yen(s.anonymousFee)}です（{ANONYMOUS_FEE_PER_BOX_SHORT}）。{PROXY_FEE_NAME}は運営が受け取り、売上には入りません。
             </p>
+            <p>{PROXY_BURDEN_RULE}（くわしくは<Link href="#h7">7. {PROXY_NAME}</Link>）。</p>
             <p>{shippingNetNote()}</p>
           </Q>
           <Q q="「購入前にメッセージ必須」とは？">
@@ -155,7 +179,9 @@ export default async function HelpPage() {
             <p>取引の画面の「発送」から、配送会社（ヤマト運輸・佐川急便・日本郵便・その他）と追跡番号を入れてください。購入者に自動で知らせます。</p>
           </Q>
           <Q q="受け取ったら何をすればいい？（購入者）">
-            <p>取引の画面で受け取りの操作をしてください。操作がなくても、発送から{s.autoCompleteDays}日たつと自動で取引が完了します（郵便局留めは、保管の期間を見込んで{autoCompleteDaysFor("post_office", s.autoCompleteDays)}日）。</p>
+            <p>
+              取引の画面で受け取りの操作をしてください。操作がなくても、発送から{autoDays}日たつと自動で取引が完了します（郵便局留めは、保管の期間を見込んで{postOfficeDays}日）。{PROXY_NAME}は、運営からお届け先へ発送した日から数えます。
+            </p>
           </Q>
           <Q q="商品が届きません">
             <p>
@@ -170,7 +196,7 @@ export default async function HelpPage() {
             <p>荷物のあて名に要るため、受け取る郵便局の名前・住所と、受取人の氏名は出品者に見えます（代理配送の注文では、運営から郵便局へ送るため、出品者には見えません）。</p>
           </Q>
           <Q q="郵便局留めで受け取るときの注意は？">
-            <p>・配送方法は、日本郵便のレターパックライトだけ選べます（代理配送でも選べます）。クール便の商品は郵便局留めにできません</p>
+            <p>・配送方法は、日本郵便のレターパックライトだけ選べます（{PROXY_NAME}でも選べます）。着払いのゆうパックは、郵便局留めにできません</p>
             <p>・受け取りのときに、郵便局の窓口で本人確認書類（運転免許証など）を見せます。受取人の氏名は、本人確認書類と同じ氏名で入れてください</p>
             <p>・保管期限は、郵便局に届いた日の翌日から原則10日間です。郵便局から到着の連絡はないため、追跡番号で到着を確かめてください</p>
           </Q>
@@ -192,40 +218,64 @@ export default async function HelpPage() {
 
       <Section id="h7" num={7} icon="🕶" title="代理配送">
         <div className="pt-faq">
-          <Q q="代理配送とは？">
+          <Q q={`${PROXY_NAME}とは？`}>
             <p>
               運営の送り先を経由して届ける方法です。出品者は運営の送り先（代行センター）へ送り、代行センターから購入者へ届けます。出品者に購入者の名前・住所は見えず、購入者に届く荷物の差出人は「代行センター」になります。
-              {PROXY_FEE_NAME}は{yen(s.anonymousFee)}で、購入者が払います。
             </p>
             <p>
-              {PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。同じ出品者の商品を2点まとめて代理配送で買っても、1つの箱で届くので{yen(s.anonymousFee)}
+              {PROXY_NAME}の注文は、出品者から運営に届いたあと、運営が中身を確かめて、運営の名義でお届け先へ発送します。運営から発送したときに、配送会社と追跡番号をお知らせします（出品者には伝わりません）。
+            </p>
+            <p>
+              {PROXY_FEE_NAME}は{yen(s.anonymousFee)}です。{PROXY_BURDEN_RULE}。
+            </p>
+            <p>
+              {PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。購入者の負担のときは、同じ出品者の商品を2点まとめて{PROXY_NAME}で買っても、1つの箱で届くので{yen(s.anonymousFee)}
               です（出品者が違えば、箱ごとにかかります）。同じ箱の一部の注文が取り消しになったときは、{PROXY_FEE_NAME}は取引中の残りの注文に付け替え、残りが無いときに返金します。
             </p>
           </Q>
-          <Q q="代理配送の送料は？">
-            <p>配送方法は、着払い（ゆうパック・ヤマト宅急便）とレターパックライトから選べます。</p>
+          <Q q={`${PROXY_NAME}の送料は？`}>
+            <p>配送方法は、ゆうパック（送料着払い）とレターパックライトから選べます。</p>
             <p>
-              ・代理配送＋着払い：商品の代金に{PROXY_FEE_NAME}{yen(s.anonymousFee)}を足して払います。送料は、受け取りのときに着払いで払います。出品者は運営の送り先へ着払いで送ります（出品者の負担はありません）
+              <strong>購入者の負担のとき</strong>（出品者が「{PROXY_NAME}で送る」を選んでいない商品で、購入者が{PROXY_NAME}を選んだとき）
             </p>
             <p>
-              ・代理配送＋レターパックライト：商品の代金に、{PROXY_FEE_NAME}{yen(s.anonymousFee)}と、送料2枚分の{yen(boxShipFee("letterpack_light", true))}（{yen(LIGHT_FEE)} × 2枚。出品者 → 運営・運営 → お届け先）を足して払います
+              ・{PROXY_NAME}＋着払い：商品の代金に{PROXY_FEE_NAME}{yen(s.anonymousFee)}を足して払います。送料は、受け取りのときに着払いで払います
             </p>
-            <p>送料と{PROXY_FEE_NAME}は、同じ出品者の商品をまとめて買うときは1つの箱につき1回です。</p>
+            <p>
+              ・{PROXY_NAME}＋レターパックライト：商品の代金に、{PROXY_FEE_NAME}{yen(s.anonymousFee)}と、送料2枚分の{yen(boxShipFee("letterpack_light", true, "buyer"))}（{yen(LIGHT_FEE)} × 2枚。出品者 → 運営・運営 → お届け先）を足して払います
+            </p>
+            <p>
+              <strong>出品者の負担のとき</strong>（出品者が「{PROXY_NAME}で送る」を選んだ商品）
+            </p>
+            <p>
+              ・購入者が払う額は、直接送るときと同じです。着払いは商品の代金だけで、送料は受け取りのときに着払いで払います。レターパックライトは、商品の代金に送料{yen(LIGHT_FEE)}を足して払います
+            </p>
+            <p>送料と{PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。</p>
           </Q>
           <Q q="どの商品でも使えますか？">
-            <p>クール便の商品を除き、どの商品でも選べます。代理配送にするかは、商品のページで選びます。</p>
-            <p>出品者が「代理配送のみ」にした商品は、代理配送（着払い・レターパックライト）でだけ買えます。</p>
-            <p>クール便の商品は、クール ヤマト宅急便（送料着払い）だけで送るため、代理配送にできません。郵便局留めと一緒に使うときは、配送方法はレターパックライトだけです。</p>
+            <p>どの商品でも選べます。{PROXY_NAME}にするかは、商品のページで選びます。</p>
+            <p>出品者が「{PROXY_NAME}で送る」を選んだ商品は、{PROXY_NAME}（着払い・レターパックライト）でだけ買えます。費用は出品者の負担です。</p>
+            <p>郵便局留めと一緒に使うときは、配送方法はレターパックライトだけです。</p>
           </Q>
-          <Q q="「代理配送のみ」とは？（出品者）">
+          <Q q={`${PROXY_NAME}の受け取りの連絡は？（購入者）`}>
             <p>
-              出品の設定で選ぶ、配送の決め方です。「購入者の希望に合わせる」にすると、購入者が着払い・レターパックライト・代理配送＋着払い・代理配送＋レターパックライトから選びます。「代理配送のみ」にすると、購入者は代理配送＋着払い・代理配送＋レターパックライトからだけ選び、購入者へ直接送ることはありません。
+              {PROXY_NAME}の注文は、運営からの発送のあとに受け取りの連絡ができます。連絡がないときは、運営からの発送から{autoDays}日（郵便局留めは{postOfficeDays}日）で自動で取引が完了します。
             </p>
-            <p>クール便の商品は「代理配送のみ」にできません。</p>
           </Q>
-          <Q q="代理配送の注文はどう送ればいい？（出品者）">
+          <Q q={`「${PROXY_NAME}で送る」とは？（出品者）`}>
             <p>
-              取引の画面に出る運営の送り先へ送ってください。購入者が着払いを選んだときは着払いで（送料の負担はありません）、レターパックライトを選んだときはレターパックライトで送ります（ライト1枚分の送料
+              出品の設定で選ぶ、配送の決め方です。「{PROXY_CHOICE_BUYER}」にすると、購入者が着払い・レターパックライト・{PROXY_NAME}＋着払い・{PROXY_NAME}＋レターパックライトから選び、{PROXY_NAME}の費用は購入者の負担です。「{PROXY_CHOICE_SELLER}」にすると、購入者は{PROXY_NAME}＋着払い・{PROXY_NAME}＋レターパックライトからだけ選び、購入者へ直接送ることはありません。
+            </p>
+            <p>{proxyChargeNote(s.anonymousFee)}</p>
+            <p>
+              例えば、個人の出品者が{yen(examplePrice)}の商品を「{PROXY_NAME}で送る」にして、購入者がレターパックライトを選ぶと、受け取り額は{yen(exampleNet)}です（{yen(examplePrice)}
+              − 手数料{yen(exampleFee)} ＋ ライト{yen(LIGHT_FEE)} − {PROXY_FEE_NAME}{yen(s.anonymousFee)} − ライト{yen(LIGHT_FEE)}）。
+            </p>
+            <p>受け取り額が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。</p>
+          </Q>
+          <Q q={`${PROXY_NAME}の注文はどう送ればいい？（出品者）`}>
+            <p>
+              取引の画面に出る運営の送り先へ送ってください。購入者が着払いを選んだときは着払いで（その送料は運営が払います）、レターパックライトを選んだときはレターパックライトで送ります（ライト1枚分の送料
               {yen(LIGHT_FEE)}は売上に入ります）。
             </p>
           </Q>
@@ -239,10 +289,16 @@ export default async function HelpPage() {
         <div className="pt-faq">
           <Q q="売上はいつ残高に入りますか？">
             <p>
-              取引が完了したときです。商品の代金とオプション料金（着用日数の延長・動画）の合計から、サービス手数料 {feePct}
-              を引いた額が入ります。{PROXY_FEE_NAME}は運営が受け取り、売上に入りません。
+              取引が完了したときです。商品の代金とオプション料金（着用日数の延長・動画など）の合計から、サービス手数料 {feePct}
+              （店舗の出品者は {shopPct}）を引いた額が入ります。手数料は送料にはかかりません。{PROXY_FEE_NAME}は運営が受け取り、売上に入りません。
             </p>
             <p>{shippingNetNote()}</p>
+            <p>
+              「{PROXY_NAME}で送る」にした商品は、売上から{PROXY_FEE_NAME}などを引きます（<Link href="#h7">7. {PROXY_NAME}</Link>）。
+            </p>
+            <p>
+              {PROXY_NAME}の注文の売上は、運営から購入者へ発送したあと、購入者の受け取りの連絡か、発送から{autoDays}日（郵便局留めは{postOfficeDays}日）で申請できる額に入ります。
+            </p>
           </Q>
           <Q q="振込を申請するには？">
             <p>

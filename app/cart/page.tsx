@@ -42,10 +42,12 @@ export default async function CartPage() {
               title: l.title,
               imageUrl: l.imageUrl,
               sellerName: l.sellerName,
-              optionText: optionLabels(l.options, l.quote?.extras),
+              // 出品者が「代理配送で送る」を選んだ商品は、カートの印が無くても代理配送（見積もりの anonymous）
+              optionText: optionLabels({ ...l.options, anonymous: l.quote?.anonymous ?? l.options.anonymous }, l.quote?.extras),
               total: l.quote?.total ?? null,
               sellerId: l.sellerId,
-              anonymous: l.options.anonymous === true,
+              anonymous: l.quote?.anonymous ?? l.options.anonymous === true,
+              anonymousBy: l.quote?.anonymousBy ?? null,
               anonymousFee: l.quote?.anonymousFee ?? 0,
               problem: l.problem,
             }))}

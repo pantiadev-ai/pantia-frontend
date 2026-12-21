@@ -70,7 +70,7 @@ export function proxyChargeNote(proxyFee: number): string {
 /** 出品の画面の「価格設定」の下に出す、送料の一言（配送仕様書 2026-12-21: 足すのは販売者が使うライト1枚分だけ） */
 export function shippingNetNote(to: ShippingFeeTo = SHIPPING_FEE_TO): string {
   const light = yen(LIGHT_FEE);
-  const cod = `着払いは受け取りのときに購入者が払います。購入者の負担の${PROXY_NAME}＋着払いは、運営の送り先へ着払いで送ります（あなたの負担はありません）。`;
+  const cod = `着払いは受け取りのときに購入者が払います。${PROXY_NAME}＋着払いは、運営の送り先へ着払いで送ります（送料は運営が払います）。`;
   if (to === "seller_fee") return `購入者がレターパックライトを選ぶと（${PROXY_NAME}でも）、ライト1枚分の送料（${light}）が受け取り額に足されます（同じ率の手数料がかかります）。${cod}`;
   if (to === "operator") return `レターパックライトの送料（${light}）は運営が受け取り、受け取り額には入りません。${cod}`;
   return `購入者がレターパックライトを選ぶと（${PROXY_NAME}でも）、ライト1枚分の送料（${light}）が受け取り額に足されます（手数料はかかりません）。${cod}`;

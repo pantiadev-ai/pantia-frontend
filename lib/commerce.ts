@@ -29,8 +29,6 @@ export type CartLine = {
   imageUrl: string | null;
   sellerId: string | null;
   sellerName: string;
-  /** 出品で「クール便で発送」が付いている（クール ヤマト宅急便を選べる） */
-  coolShipping: boolean;
   options: ItemOptions;
   quote: Quote | null;
   /** 買えない理由（売り切れ・公開終了・オプションが使えなくなった等）。買えるなら null */
@@ -74,7 +72,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   const ids = rows.map((r) => r.listing_id);
   const { data: listings, error: lErr } = await supabase
     .from("listings")
-    .select("id, title, image_paths, seller_id, status, cool_shipping")
+    .select("id, title, image_paths, seller_id, status")
     .in("id", ids);
   if (lErr) throw new Error(lErr.message);
   const byId = new Map((listings ?? []).map((l) => [l.id, l]));
@@ -90,7 +88,6 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
         imageUrl: l ? listingImage(l.image_paths[0]) : null,
         sellerId: l?.seller_id ?? null,
         sellerName: l ? displayName(authors.get(l.seller_id)?.publicName) : "",
-        coolShipping: l?.cool_shipping ?? false,
         options,
         quote: null,
         problem: null,

@@ -1,13 +1,14 @@
 "use client";
 /* カートの中身。買うものを選んで購入の手続きへ（1回に10点まで）。値段はサーバーが DB で見積もった値を出すだけ。
-   行の額は物ごとの見積もり（匿名配送の料金を含む）。合計は、匿名配送の料金を箱に1回にして出す（0032。DB の create_checkout と同じ） */
+   行の額は物ごとの見積もり（購入者の負担の代理配送料を含む）。合計は、代理配送料を箱に1回にして出す（0032。DB の create_checkout と同じ）。
+   出品者が「代理配送で送る」を選んだ商品が入った箱は、代理配送料は出品者の負担（0035）。商品代金と代理配送料は分けて出す */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FormMessage, useAction } from "@/components/useAction";
 import { removeFromCart } from "@/lib/actions/cart";
 import { yen } from "@/lib/format";
-import { ANONYMOUS_FEE_PER_BOX, boxedTotal } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, COD_NOTE, PROXY_FEE_NAME, PROXY_NAME, boxedTotal, type ProxyBy } from "@/lib/shipping";
 
 export type CartRow = {
   listingId: string;
@@ -16,10 +17,12 @@ export type CartRow = {
   sellerName: string;
   optionText: string[];
   total: number | null;
-  /** 箱（出品者 × 匿名配送か）を分けるため */
+  /** 箱（出品者 × 代理配送か）を分けるため */
   sellerId: string | null;
   anonymous: boolean;
-  /** この物の見積もりに入っている匿名配送の料金（箱に1回にするとき引く） */
+  /** 代理配送の負担（"seller" = 出品者が「代理配送で送る」を選んだ商品） */
+  anonymousBy: ProxyBy | null;
+  /** この物の見積もりに入っている代理配送料（箱に1回にするとき引く） */
   anonymousFee: number;
   problem: string | null;
 };
@@ -31,9 +34,21 @@ export default function CartList({ rows, max, canBuy }: { rows: CartRow[]; max: 
   const [picked, setPicked] = useState<Set<string>>(() => new Set(buyable.slice(0, max).map((r) => r.listingId)));
   const chosen = buyable.filter((r) => picked.has(r.listingId));
   const plain = chosen.reduce((s, r) => s + (r.total ?? 0), 0);
-  // 匿名配送の料金は箱に1回（同じ出品者の匿名配送の物は、最初の物にだけ付く）
-  const sum = boxedTotal(chosen.map((r) => ({ sellerId: r.sellerId, anonymous: r.anonymous, anonymousFee: r.anonymousFee, total: r.total ?? 0 })));
+  // 商品代金（代理配送料を除く）
+  const goods = chosen.reduce((s, r) => s + (r.total ?? 0) - r.anonymousFee, 0);
+  // 代理配送料は箱に1回（同じ出品者の代理配送の物は、最初の物にだけ付く。出品者の負担の箱は 0）
+  const sum = boxedTotal(
+    chosen.map((r) => ({
+      sellerId: r.sellerId,
+      anonymous: r.anonymous,
+      anonymousBy: r.anonymousBy,
+      anonymousFee: r.anonymousFee,
+      total: r.total ?? 0,
+    })),
+  );
+  const proxy = sum - goods;
   const anonymousChosen = chosen.some((r) => r.anonymous && r.anonymousFee > 0);
+  const sellerProxy = chosen.some((r) => r.anonymous && r.anonymousBy === "seller");
 
   function toggle(id: string) {
     setError(null);
@@ -107,19 +122,36 @@ export default function CartList({ rows, max, canBuy }: { rows: CartRow[]; max: 
       <aside className="card">
         <h2 className="section-title">お支払い金額</h2>
         <div className="row between">
-          <span className="sub">選んだ商品（{chosen.length}点）</span>
+          <span className="sub">商品代金（{chosen.length}点）</span>
+          <span data-testid="cart-goods">{yen(goods)}</span>
+        </div>
+        {(proxy > 0 || anonymousChosen) && (
+          <div className="row between">
+            <span className="sub">{PROXY_FEE_NAME}</span>
+            <span data-testid="cart-proxy">{yen(proxy)}</span>
+          </div>
+        )}
+        <div className="row between">
+          <span className="sub">合計（送料は購入手続きで決まります）</span>
           <span className="price" data-testid="cart-total">
             {yen(sum)}
           </span>
         </div>
         {plain > sum && (
           <p className="hint" data-testid="cart-anonymous-once">
-            匿名配送の料金は1つの箱につき1回なので、商品ごとの額の足し算から {yen(plain - sum)} を引いています。
+            {PROXY_FEE_NAME}は1つの箱につき1回なので、商品ごとの額の足し算から {yen(plain - sum)} を引いています。
           </p>
         )}
-        {anonymousChosen && plain === sum && <p className="hint">匿名配送の料金は、{ANONYMOUS_FEE_PER_BOX}。</p>}
+        {anonymousChosen && plain === sum && (
+          <p className="hint">
+            {PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。
+          </p>
+        )}
+        {sellerProxy && (
+          <p className="hint">出品者が「{PROXY_NAME}で送る」を選んだ商品は、{PROXY_NAME}の費用を出品者が負担します（{PROXY_FEE_NAME}はかかりません）。</p>
+        )}
         <p className="hint">オプションを変えるときは、商品のページで選び直してカートに入れてください。</p>
-        <p className="hint">送料は、購入手続きで選ぶ配送方法で決まります（着払いは受け取りのときに払います）。</p>
+        <p className="hint">送料は、購入手続きで選ぶ配送方法で決まります（着払いは、{COD_NOTE}）。</p>
         <hr className="divider" />
         <FormMessage error={error} message={message} />
         {canBuy ? (
