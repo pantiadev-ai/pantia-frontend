@@ -5,6 +5,7 @@ import AdminShell from "@/components/admin/AdminShell";
 import { Card, Empty } from "@/components/admin/parts";
 import SettingsForm, { type SettingsValues } from "@/components/admin/SettingsForm";
 import { envRows, nicknamesOf, requireAdminPage } from "@/lib/admin";
+import { feePercent } from "@/lib/fee-rate";
 import { dateTimeJst } from "@/lib/format";
 import { SITE_NAME } from "@/lib/site";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -17,7 +18,7 @@ export default async function AdminSettingsPage() {
   const { data: st, error } = await service
     .from("site_settings")
     .select(
-      "fee_rate, anonymous_fee, video_fee, extend_fee_per_day, min_payout, payout_fee, auto_complete_days, registration_open, maintenance, notice, mail_order, mail_kyc, mail_payout, mod_spam_filter, show_presence, forwarding_address, transfer_enabled, transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder, banned_words, updated_at, updated_by",
+      "fee_rate, shop_fee_rate, anonymous_fee, video_fee, extend_fee_per_day, min_payout, payout_fee, auto_complete_days, registration_open, maintenance, notice, mail_order, mail_kyc, mail_payout, mod_spam_filter, show_presence, forwarding_address, transfer_enabled, transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder, banned_words, updated_at, updated_by",
     )
     .limit(1)
     .maybeSingle();
@@ -28,7 +29,8 @@ export default async function AdminSettingsPage() {
 
   const initial: SettingsValues | null = st
     ? {
-        feePercent: Math.round(st.fee_rate * 1000) / 10,
+        feePercent: feePercent(st.fee_rate),
+        shopFeePercent: feePercent(st.shop_fee_rate),
         anonymousFee: st.anonymous_fee,
         videoFee: st.video_fee,
         extendFeePerDay: st.extend_fee_per_day,

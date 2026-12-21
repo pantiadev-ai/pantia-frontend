@@ -44,6 +44,14 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 
 役割・所属・運営者の印を、利用者が自分で書き換えられない仕組み（28 §A2）: profiles の更新の許可は列ごと（ニックネーム・自己紹介など）で、role・kyc_status・status は許可に無い。役割の変更は申請（request_role_change）→運営者の承認だけ。運営者の印は別の表 admin_users にあり、利用者からは読めも書けもしない。
 
+店舗の印（profiles.is_shop。0034）は、運営者だけが替える。店舗の出品者は販売手数料が店舗の率（site_settings.shop_fee_rate・既定 10%）になり、ほかは全体の率（fee_rate・既定 15%）。手数料を下げる印なので、本人には書かせない。
+
+- 書けない仕組み（二重）: is_shop の update・insert の許可を画面の利用者に渡さない（列ごとの許可）。それでも許可をうっかり渡したときのために、trigger profiles_guard_shop が画面の利用者（is_end_user()）による書き換えを止める（pantia:shop_admin_only）。trigger の関数は security definer にしない
+- 読める人: 本人は my_profile() で自分の印だけ読める。ほかの人が店舗かは、画面の利用者には読ませない（select の許可も渡さない）
+- 替える道は admin_set_shop(p_admin, p_user, p_is_shop) だけ。service_role だけが呼べ、assert_admin で確かめ直し、監査ログ user.shop_on / user.shop_off に率と一緒に残す。自分自身・退会済みは替えない。店舗にできるのは出品者だけ。管理画面はユーザーの詳細の「販売手数料」の欄（確認の窓つき）
+- 率を決める関数 seller_fee_rate(p_seller) は service_role だけ（create_checkout などの中から呼ぶ）。注文は買われたときの率（orders.fee_rate）を持ち、印や率を替えても前の注文は書き換えない
+- 本番の確かめ: post-deploy/05_postcheck.sql の 42（列・許可・trigger・関数の search_path と実行の許可）
+
 ## 3. 入口（外から呼べる所の全部。28 §B・§M・§N）
 
 | 入口（画面・API・cron・webhook・WebSocket・共有URL） | ログインの要否 | 所属・役割の確認 | 回数の上限 | 備考 |

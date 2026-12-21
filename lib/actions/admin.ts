@@ -387,6 +387,29 @@ export async function unmarkCharacter(userId: string): Promise<ActionResult> {
   });
 }
 
+/* ───────────── 店舗（販売手数料の率。0034） ─────────────
+   店舗の印は管理者だけが替える（本人は書けない。DB の admin_set_shop が記録 user.shop_on / user.shop_off を残す）。 */
+
+/** 出品者に「店舗」の印を付ける（true）・外す（false）。店舗の販売手数料は site_settings.shop_fee_rate */
+export async function setShop(userId: string, isShop: boolean): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin();
+    const input = parse(z.object({ userId: Id, isShop: z.boolean("操作が違います。") }), { userId, isShop });
+    const { error } = await createServiceClient().rpc("admin_set_shop", { p_admin: v.id, p_user: input.userId, p_is_shop: input.isShop });
+    const code = error ? dbCode(error) : null;
+    if (code === "bad_state" || code === "bad_request") {
+      throw new ActionError(
+        input.isShop
+          ? "店舗にできるのは、利用中か停止中の出品者（自分を除く）で、まだ店舗でない人だけです。画面を読み込み直してください。"
+          : "店舗の印が付いていません。画面を読み込み直してください。",
+      );
+    }
+    adminThrowDb(error);
+    refresh();
+    return { ok: true, message: input.isShop ? "店舗にしました。" : "店舗の印を外しました。" };
+  });
+}
+
 /** キャラの振込先の口座を全桁で見る（運営がキャラとして受け取る口座だけ）。見るたびに bank_account.view が記録に残る。
     一般の売手の口座は DB が bad_state で断る（画面では下4桁のまま） */
 export async function viewCharacterBank(userId: string): Promise<ActionResult<BankView | null>> {
@@ -973,6 +996,12 @@ const SettingsSchema = z.object({
     .min(0, "手数料率は0%以上にしてください。")
     .max(49.9, "手数料率は49.9%以下にしてください。")
     .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-6, "手数料率は小数第1位までで入れてください。"),
+  // 店舗の出品者の手数料率（0034。DB は 0 以上 0.5 未満）
+  shopFeePercent: z
+    .number("店舗の手数料率を数字で入れてください。")
+    .min(0, "店舗の手数料率は0%以上にしてください。")
+    .max(49.9, "店舗の手数料率は49.9%以下にしてください。")
+    .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-6, "店舗の手数料率は小数第1位までで入れてください。"),
   anonymousFee: yen(0, 5000, "匿名配送の手数料"),
   videoFee: yen(0, 10000, "動画オプションの料金"),
   extendFeePerDay: yen(0, 10000, "着用日数の延長料金"),
@@ -1018,6 +1047,7 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
     // 列を1つずつ選んで渡す（受け取った object をそのまま渡さない）
     const patch = {
       fee_rate: Math.round(s.feePercent * 10) / 1000,
+      shop_fee_rate: Math.round(s.shopFeePercent * 10) / 1000,
       anonymous_fee: s.anonymousFee,
       video_fee: s.videoFee,
       extend_fee_per_day: s.extendFeePerDay,
