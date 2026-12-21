@@ -74,6 +74,40 @@ test.describe("店舗の販売手数料", () => {
     expect((await auditOf(seller.id)).map((a) => a.action)).toContain("user.shop_off");
   });
 
+  test("店舗にする確認の窓を開いたあとでほかの管理者が店舗の率を変えたら、確かめていない率では店舗にせず、読み込み直すように出る（PR #43 の再点検 3）", async ({
+    page,
+    context,
+  }) => {
+    await asAdmin(context);
+    const seller = await freshUser("e-shopr", { role: "seller" });
+    const rates = await ratesOf();
+    const [before] = await sql<{ shop_fee_rate: string }>("select shop_fee_rate from public.site_settings where id");
+    const other = Number(before.shop_fee_rate) === 0.2 ? "0.190" : "0.200";
+    try {
+      await page.goto(`/admin/users/${seller.id}`);
+      const card = page.locator(".chart-card").filter({ has: page.locator(".card-title", { hasText: /販売手数料$/ }) });
+      await card.getByRole("button", { name: "店舗にする", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByText(`販売手数料が ${rates.base} から ${rates.shop} になります。`)).toBeVisible();
+      // 確認の窓を開いたあとで、ほかの管理者が店舗の率を替えた
+      await sql(`update public.site_settings set shop_fee_rate = ${other} where id`);
+      await dialog.getByRole("button", { name: "店舗にする", exact: true }).click();
+      await expect(
+        dialog.getByRole("alert").filter({ hasText: "販売手数料の率が変わりました。画面を読み込み直して、今の率を確かめてから操作してください。" }),
+      ).toBeVisible();
+      // 確かめていない率では店舗にしない（記録も残らない）
+      expect(await isShop(seller.id)).toBe(false);
+      expect((await auditOf(seller.id)).map((a) => a.action)).not.toContain("user.shop_on");
+      // 読み込み直すと今の率が出て、店舗にできる
+      await page.reload();
+      await act(page, card, { button: "店舗にする", title: "を店舗にする", confirm: "店舗にする", done: "店舗にしました。" });
+      expect(await isShop(seller.id)).toBe(true);
+      await expect(card.getByText(`店舗（承認済み）・手数料 ${pct(other)}`, { exact: true })).toBeVisible();
+    } finally {
+      await sql(`update public.site_settings set shop_fee_rate = ${lit(before.shop_fee_rate)} where id`);
+    }
+  });
+
   test("購入者の詳細には販売手数料の欄が出ず、サイト設定に店舗の手数料率がある", async ({ page, context }) => {
     await asAdmin(context);
     const buyer = await freshUser("e-shopb", { role: "buyer" });

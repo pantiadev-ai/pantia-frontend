@@ -469,7 +469,7 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。設定の保存が shop_fee_rate を受け、振込先は5つまとめて、開いたときの振込先と受付の状態（transfer_expected）と比べる。受付をオンにするときも求める（違えば settings_conflict・記録に残さない）',
+select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。印を替えるときは確認した率と今の率を比べる（違えば fee_rate_changed）。設定の保存が shop_fee_rate を受け、振込先の5つは文字だけで受け、振込先は5つまとめて、開いたときの振込先と受付の状態（transfer_expected）と比べる。受付をオンにするときも求める（違えば settings_conflict・記録に残さない）',
   case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles'
                           and column_name = 'is_shop' and is_nullable = 'NO' and column_default = 'false') then 'NG'
        when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings'
@@ -488,17 +488,19 @@ select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が�
          or to_regprocedure('public.profiles_guard_shop()') is null
          or (select prosrc from pg_proc where oid = to_regprocedure('public.profiles_guard_shop()')) not like '%is_end_user()%'
          or (select prosecdef from pg_proc where oid = to_regprocedure('public.profiles_guard_shop()')) then 'NG'
-       when to_regprocedure('public.seller_fee_rate(uuid)') is null or to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)') is null then 'NG'
-       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_fee_rate(uuid)'), to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)'),
+       when to_regprocedure('public.seller_fee_rate(uuid)') is null or to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_fee_rate(uuid)'), to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric)'),
                       to_regprocedure('public.profiles_guard_shop()'), to_regprocedure('public.admin_update_settings(uuid,jsonb)'))
                     and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
-       when not (select prosecdef from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)'))
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)')) not like '%assert_admin(p_admin)%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)')) not like '%user.shop_on%' then 'NG'
+       when not (select prosecdef from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric)'))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric)')) not like '%assert_admin(p_admin)%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric)')) not like '%user.shop_on%'
+         -- 確認の窓に出した率と今の率を比べる（再点検 3）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric)')) not like '%pantia:fee_rate_changed%' then 'NG'
        when has_function_privilege('anon', 'public.seller_fee_rate(uuid)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.seller_fee_rate(uuid)', 'EXECUTE')
-         or has_function_privilege('anon', 'public.admin_set_shop(uuid,uuid,boolean)', 'EXECUTE')
-         or has_function_privilege('authenticated', 'public.admin_set_shop(uuid,uuid,boolean)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_set_shop(uuid,uuid,boolean,numeric)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_set_shop(uuid,uuid,boolean,numeric)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.profiles_guard_shop()', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_update_settings(uuid,jsonb)', 'EXECUTE') then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%shop_fee_rate%' then 'NG'
@@ -506,12 +508,15 @@ select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が�
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%pantia:settings_conflict%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%p_patch ?& v_acct%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%- ''transfer_expected''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%e.key = any (v_acct) and jsonb_typeof(e.value) <> ''string''%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%(v_exp ->> ''transfer_enabled'')::boolean%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)'))
               not like '%coalesce((p_patch ->> ''transfer_enabled'')::boolean, false) and not p_patch ? ''transfer_expected''%' then 'NG'
        else 'OK' end,
-  -- 店舗の数（記録。行の中身は読まない）
-  '店舗 ' || coalesce((select count(*)::text from public.profiles where is_shop), '?') || ' 人'
+  -- 店舗の数（記録。行の中身は読まない）。0034 の前でも全体が走るよう、列があるときだけ文にして数える（47 と同じ形。再点検 5）
+  '店舗 ' || coalesce((xpath('/row/c/text()', query_to_xml(
+    case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'is_shop')
+         then 'select count(*) as c from public.profiles where is_shop' else 'select null::bigint as c' end, false, true, '')))[1]::text, '?') || ' 人'
 union all
 select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通（ニックネームは「. : / @」を全角に）。拾うのは同じ種類を1時間に1回分。表は RLS つきで利用者も service_role も直には触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
   case when to_regclass('public.admin_mail_queue') is null

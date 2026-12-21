@@ -12,7 +12,9 @@
 --       - それでも、列の権限をうっかり渡したときのために trigger profiles_guard_shop が止める（守りの二重。28 §A）
 --         trigger の関数は security definer にしない（is_end_user() が definer の中では常に false になるため。0002 の注意）
 --       - 画面の利用者には select の権限も渡さない（ほかの人が店舗かは見せない）。本人は my_profile() で読む
---       - 替えるのは管理者だけ: admin_set_shop(p_admin, p_user, p_is_shop)。service_role だけが呼べ、
+--       - 替えるのは管理者だけ: admin_set_shop(p_admin, p_user, p_is_shop, p_rate)。service_role だけが呼べ、
+--         p_rate は確認の窓に出した「替わったあとの率」。site_settings を押さえて今の率と比べ、違えば pantia:fee_rate_changed で断る
+--         （窓を開いたあとでほかの管理者が率を変えたら、確かめていない率を当てない・記録にも残さない。PR #43 の再点検 3）。
 --         assert_admin で管理者を確かめ直し、監査ログ user.shop_on / user.shop_off に残す（率も一緒に）
 --         自分自身は替えない（自分の手数料を下げさせない）・退会済みは替えない・店舗にできるのは出品者だけ・
 --         今と同じ値にはしない（bad_state。画面を読み込み直してもらう）
@@ -85,7 +87,7 @@ grant execute on function public.seller_fee_rate(uuid) to service_role;
 -- -----------------------------------------------------------------------------
 -- 4. 管理画面: 店舗の印を付ける・外す
 -- -----------------------------------------------------------------------------
-create or replace function public.admin_set_shop(p_admin uuid, p_user uuid, p_is_shop boolean)
+create or replace function public.admin_set_shop(p_admin uuid, p_user uuid, p_is_shop boolean, p_rate numeric)
 returns void
 language plpgsql
 security definer
@@ -96,12 +98,17 @@ declare
   v_rate numeric;
 begin
   perform public.assert_admin(p_admin);
-  if p_user is null or p_is_shop is null or p_user = p_admin then
+  if p_user is null or p_is_shop is null or p_rate is null or p_user = p_admin then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
   select * into v_p from public.profiles where id = p_user for update;
   if not found or v_p.status = 'withdrawn' or v_p.is_shop = p_is_shop or (p_is_shop and v_p.role <> 'seller') then
     raise exception 'pantia:bad_state';
+  end if;
+  -- 確認の窓に出した率と今の率を比べる（率の保存 admin_update_settings と並ばないよう、設定の行を押さえる）
+  select case when p_is_shop then s.shop_fee_rate else s.fee_rate end into v_rate from public.site_settings s where s.id for share;
+  if v_rate is distinct from p_rate then
+    raise exception 'pantia:fee_rate_changed';
   end if;
   update public.profiles set is_shop = p_is_shop where id = p_user;
   v_rate := public.seller_fee_rate(p_user);
@@ -109,8 +116,8 @@ begin
     jsonb_build_object('fee_rate', v_rate));
 end;
 $$;
-revoke all on function public.admin_set_shop(uuid, uuid, boolean) from public, anon, authenticated;
-grant execute on function public.admin_set_shop(uuid, uuid, boolean) to service_role;
+revoke all on function public.admin_set_shop(uuid, uuid, boolean, numeric) from public, anon, authenticated;
+grant execute on function public.admin_set_shop(uuid, uuid, boolean, numeric) to service_role;
 
 -- -----------------------------------------------------------------------------
 -- 5. 管理画面: サイト設定に shop_fee_rate を足す（0021 の定義に1つ足した）。振込先は一組で、開いたときの振込先・受付の状態と比べる（PR #43 の点検 P1・再点検 P1・P2）
@@ -144,6 +151,10 @@ begin
   end loop;
   -- 振込先はどれかを送るなら5つ全部と、開いたときの振込先を一緒に（項目ごとに送ると、ほかの管理者の振込先と混ざる）
   if p_patch ?| v_acct and not (p_patch ?& v_acct and p_patch ? 'transfer_expected') then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 5つは文字だけ（キーがあるかだけを見ると、JSON の null が通り、前の値が残って混ざる。PR #43 の再点検 4）
+  if exists (select 1 from jsonb_each(p_patch) e where e.key = any (v_acct) and jsonb_typeof(e.value) <> 'string') then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
   -- 受付をオンにするときも、開いたときの振込先が要る（オフにするだけなら要らない）

@@ -300,8 +300,8 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                   userId={p.id}
                   userName={san(name)}
                   isShop={p.is_shop}
-                  shopRate={feePercentLabel(rates.data.shop_fee_rate)}
-                  baseRate={feePercentLabel(rates.data.fee_rate)}
+                  shopRate={rates.data.shop_fee_rate}
+                  baseRate={rates.data.fee_rate}
                 />
               </div>
             )

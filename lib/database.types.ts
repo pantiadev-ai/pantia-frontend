@@ -2342,7 +2342,7 @@ export type Database = {
         Returns: undefined
       }
       admin_set_shop: {
-        Args: { p_admin: string; p_is_shop: boolean; p_user: string }
+        Args: { p_admin: string; p_is_shop: boolean; p_rate: number; p_user: string }
         Returns: undefined
       }
       admin_set_user_status: {
