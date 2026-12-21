@@ -9,7 +9,7 @@
    出品者が「代理配送で送る」を選んだ商品（listings.anonymous_only）は、代理配送料と運営が再発送に使うライトの1枚分を、受け取り額から
    引く（0035。orders.seller_charge）。売上が 0 を下回る値段は出品の保存で止める（DB の public.proxy_price_ok と同じ式の proxyPriceOk）。 */
 import { yen } from "./format.ts";
-import { LIGHT_FEE, PROXY_FEE_NAME, PROXY_NAME, SELLER_PROXY_COD_NOTE } from "./shipping.ts";
+import { LIGHT_FEE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, SELLER_PROXY_COD_NOTE } from "./shipping.ts";
 
 /** 送料の行き先。"seller"（出品者の売上に入れ、販売手数料はかけない）に決定（2026-12-20 社長）。
     替えるときは DB の public.shipping_fee_to() も同じ値にする（postcheck 37・tests/unit/price-estimate.test.ts・supabase/tests/22 が見張る）
@@ -138,4 +138,24 @@ export function priceEstimate(input: EstimateInput): Estimate {
 /** 幅の書き方（同じなら1つ、違えば「〜」でつなぐ） */
 export function rangeText(r: Range): string {
   return r.min === r.max ? yen(r.min) : `${yen(r.min)} 〜 ${yen(r.max)}`;
+}
+
+/** 「代理配送で送る」にできる、いちばん安い販売価格（出品の価格の決まり: ¥500 以上・100円単位に切り上げる）。
+    式は DB の public.proxy_price_ok と同じ proxyPriceOk（値段 − 手数料 − 代理配送料 ≥ 0） */
+export function proxyMinListingPrice(feeRate: number, proxyFee: number): number {
+  return Math.max(500, Math.ceil(proxyMinPrice(feeRate, proxyFee) / 100) * 100);
+}
+
+/** 「代理配送で送る」で受け取り額が 0 円を下回る価格なら、その理由（出品の画面と保存で同じ文）。ほかは null。
+    率はその出品者の率（lib/fee-rate.ts の feeRateFor）、proxyFee は設定の代理配送料（site_settings.anonymous_fee） */
+export function proxyPriceError(
+  d: { anonymous_only: boolean; price: number | null },
+  feeRate: number,
+  proxyFee: number,
+): string | null {
+  if (!d.anonymous_only || d.price === null || proxyPriceOk(d.price, feeRate, proxyFee)) return null;
+  return (
+    `「${PROXY_CHOICE_SELLER}」にすると、${PROXY_FEE_NAME}（${yen(proxyFee)}）を引いた受け取り額が 0 円を下回ります。` +
+    `販売価格を ${yen(proxyMinListingPrice(feeRate, proxyFee))} 以上にするか、「${PROXY_CHOICE_BUYER}」にしてください。`
+  );
 }

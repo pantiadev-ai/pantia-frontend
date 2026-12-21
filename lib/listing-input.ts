@@ -7,10 +7,7 @@
    ・前の anonymous_ok（匿名配送を受けるか）はどこも読まない（どの商品でも代理配送を選べる）。画面には出さず、受けた値をそのまま書き戻す
      （編集の画面は DB の値を渡すので、古い値を書き換えない） */
 import { z } from "zod";
-import { yen } from "./format.ts";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, PAID_OPTION_NAME_MAX, paidOptionsError } from "./paid-options.ts";
-import { proxyMinPrice, proxyPriceOk } from "./price-estimate.ts";
-import { PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME } from "./shipping.ts";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const IMAGE_PATH = new RegExp(`^${UUID}/${UUID}\\.webp$`);
@@ -113,25 +110,8 @@ export function listingRowError(d: ParsedListing, ownerId: string): string | nul
   return paidOptionsError(d.paid_options) || null;
 }
 
-/** 「代理配送で送る」にできる、いちばん安い販売価格（出品の価格の決まり: ¥500 以上・100円単位に切り上げる）。
-    式は DB の public.proxy_price_ok と同じ proxyPriceOk（値段 − 手数料 − 代理配送料 ≥ 0） */
-export function proxyMinListingPrice(feeRate: number, proxyFee: number): number {
-  return Math.max(500, Math.ceil(proxyMinPrice(feeRate, proxyFee) / 100) * 100);
-}
-
-/** 「代理配送で送る」で受け取り額が 0 円を下回る価格なら、その理由（出品の画面と保存で同じ文）。ほかは null。
-    率はその出品者の率（lib/fee-rate.ts の feeRateFor）、proxyFee は設定の代理配送料（site_settings.anonymous_fee） */
-export function proxyPriceError(
-  d: { anonymous_only: boolean; price: number | null },
-  feeRate: number,
-  proxyFee: number,
-): string | null {
-  if (!d.anonymous_only || d.price === null || proxyPriceOk(d.price, feeRate, proxyFee)) return null;
-  return (
-    `「${PROXY_CHOICE_SELLER}」にすると、${PROXY_FEE_NAME}（${yen(proxyFee)}）を引いた受け取り額が 0 円を下回ります。` +
-    `販売価格を ${yen(proxyMinListingPrice(feeRate, proxyFee))} 以上にするか、「${PROXY_CHOICE_BUYER}」にしてください。`
-  );
-}
+/* proxyMinListingPrice・proxyPriceError は lib/price-estimate.ts（出品の画面からも読むので zod を入れない所）に置いた */
+export { proxyMinListingPrice, proxyPriceError } from "./price-estimate.ts";
 
 /** DB に渡す27列。列を1つずつ選んで渡す（受け取った object をそのまま DB に渡さない）。名義と状態は含めない。
     cool_shipping はクール便をやめたので、いつも false */

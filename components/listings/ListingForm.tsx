@@ -28,8 +28,7 @@ import {
   paidOptionsError,
   type PaidOption,
 } from "@/lib/paid-options";
-import { proxyPriceError } from "@/lib/listing-input";
-import { priceEstimate, proxyChargeNote, rangeText, shippingNetNote } from "@/lib/price-estimate";
+import { priceEstimate, proxyChargeNote, proxyPriceError, rangeText, shippingNetNote } from "@/lib/price-estimate";
 import { LIGHT_FEE, PROXY_BURDEN_RULE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, boxShipFee } from "@/lib/shipping";
 
 export type ListingFormValues = Omit<ListingInput, "image_paths">;
