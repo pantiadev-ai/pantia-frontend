@@ -302,6 +302,37 @@
   border: 3px solid #fff;
 }
 
+/* ── アイコンの丸を押すと大きく見る（components/catalogue/AvatarPhoto.tsx）──
+   2026-12-21 社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」。
+   丸（88px。スマホでも押せる 44px を超える）を押すと、頭の写真と同じ窓で開く。左下の小さい虫眼鏡が押せる印 */
+.pg-seller-profile .avatar-photo {
+  position: relative;
+  padding: 0;
+  font: inherit;
+  /* 押すと開くが、カーソルは虫眼鏡にせず矢印のまま（改修リスト 行17・tests/unit/cursor.test.ts） */
+  cursor: default;
+}
+/* 印を丸の縁にかけて出すので、丸く切るのは写真の方でする（catalogue.css の .profile-avatar の overflow: hidden より強く書く） */
+.pg-seller-profile .avatar-wrap .avatar-photo { overflow: visible; }
+.pg-seller-profile .avatar-photo img { border-radius: 50%; }
+.pg-seller-profile .avatar-photo-hint {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(20, 16, 22, 0.62);
+  font-size: 12px;
+  line-height: 1;
+}
+.pg-seller-profile .avatar-photo:hover .avatar-photo-hint { background: var(--primary); }
+.pg-seller-profile .avatar-photo:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+
 .pg-seller-profile .profile-name { font-size: 22px; font-weight: 900; color: var(--text-main); margin-bottom: 4px; }
 .pg-seller-profile .profile-handle { font-size: 12px; color: var(--text-muted); margin-bottom: 12px; font-weight: 600; }
 

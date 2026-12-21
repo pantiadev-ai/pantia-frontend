@@ -1,6 +1,7 @@
 /* 出品者のページの頭の写真（PC）。カバー、無ければアイコンを大きく出し、押すと全画面で見られる。
    2026-12-20 先方「女の子のTOP画像を大きく見たい。以前変えてもらったが、小さくてこれでは購入しないかなと思った」。
    本番の出品者の多くはカバーが無く、頭は飾りの帯・女の子の写真は 88px の丸だけだった。スマホは 92_seller_head.mobile.spec.ts */
+import type { Page } from "@playwright/test";
 import { freshUser } from "./_db";
 import { expect, test } from "./_fixtures";
 import { headBox, pathRe, sellerWithPhotos } from "./_head";
@@ -108,5 +109,60 @@ test.describe("出品者のページの頭の写真（PC）", () => {
     await expect(page.getByRole("button", { name: /の写真を大きく見る$/ })).toHaveCount(0);
     const b = await headBox(page);
     expect(b.height, "飾りの帯は大きくしない").toBeLessThanOrEqual(200);
+  });
+});
+
+/* 2026-12-21 社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」。
+   頭の写真の下のアイコンの丸も、押すと同じ窓（PhotoViewer）で開く。並びはカバー・アイコン・プロフィール写真で、アイコンの位置から開く */
+test.describe("出品者のページのアイコンの丸（PC）", () => {
+  const iconButton = (page: Page) => page.getByRole("button", { name: /のアイコンを大きく見る$/ });
+
+  test("アイコンの丸を押すと、窓がアイコンの写真で開き（カバー・アイコン・プロフィール写真の並びの2枚目）、送れて、閉じるとアイコンにフォーカスが戻る", async ({ page }) => {
+    const { seller, avatar, cover, photos } = await sellerWithPhotos("av-tap", { cover: true, photos: 2 });
+    await page.goto(`/sellers/${seller.id}`);
+    const icon = iconButton(page);
+    await expect(icon).toBeVisible();
+    await expect(icon.locator("img")).toHaveAttribute("src", pathRe(avatar!));
+    // 押せる印はさりげなく出すが、カーソルは矢印のまま（改修リスト 行17）
+    await expect(icon.locator(".avatar-photo-hint")).toBeVisible();
+    await expect(icon).toHaveCSS("cursor", "default");
+
+    await icon.click();
+    const viewer = page.getByRole("dialog", { name: /の写真$/ });
+    await expect(viewer).toBeVisible();
+    const img = viewer.locator(".pt-photo-viewer-body img");
+    await expect(img).toHaveAttribute("src", pathRe(avatar!));
+    await expect(viewer.locator(".pt-photo-viewer-count")).toHaveText("2 / 4");
+    await viewer.getByRole("button", { name: "次の写真" }).click();
+    await expect(img).toHaveAttribute("src", pathRe(photos[0]!));
+    await viewer.getByRole("button", { name: "前の写真" }).click();
+    await viewer.getByRole("button", { name: "前の写真" }).click();
+    await expect(img).toHaveAttribute("src", pathRe(cover!));
+    await viewer.getByRole("button", { name: "閉じる" }).click();
+    await expect(viewer).toBeHidden();
+    await expect(icon, "閉じたら押したアイコンにフォーカスが戻る").toBeFocused();
+  });
+
+  test("カバーもプロフィール写真も無い人は、アイコンの1枚だけで開き、Esc で閉じてもアイコンにフォーカスが戻る", async ({ page }) => {
+    const { seller, avatar } = await sellerWithPhotos("av-only");
+    await page.goto(`/sellers/${seller.id}`);
+    const icon = iconButton(page);
+    await icon.click();
+    const viewer = page.getByRole("dialog", { name: /の写真$/ });
+    await expect(viewer.locator(".pt-photo-viewer-body img")).toHaveAttribute("src", pathRe(avatar!));
+    await expect(viewer.getByRole("button", { name: "次の写真" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toBeHidden();
+    await expect(icon).toBeFocused();
+  });
+
+  test("アイコンが無い人（頭文字の代わりの絵）は、丸を押せるボタンにしない", async ({ page }) => {
+    const { seller } = await sellerWithPhotos("av-none", { cover: true, avatar: false });
+    await page.goto(`/sellers/${seller.id}`);
+    const circle = page.locator(".pg-seller-profile .profile-avatar");
+    await expect(circle).toBeVisible();
+    await expect(circle).toHaveJSProperty("tagName", "DIV");
+    await expect(iconButton(page)).toHaveCount(0);
+    await expect(circle.locator(".avatar-photo-hint")).toHaveCount(0);
   });
 });

@@ -35,3 +35,32 @@ test("スマホで頭の写真を押すと全画面で開き、写真が画面�
   await close.click();
   await expect(viewer).toBeHidden();
 });
+
+// 2026-12-21 社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」
+test("スマホでも頭の写真の下のアイコンの丸を指で押すと、窓がアイコンの写真で大きく開き、閉じるとアイコンにフォーカスが戻る（押せる所は 44px 以上）", async ({
+  page,
+}) => {
+  const { seller, avatar } = await sellerWithPhotos("mob-av", { cover: true });
+  await page.goto(`/sellers/${seller.id}`);
+  const icon = page.getByRole("button", { name: /のアイコンを大きく見る$/ });
+  await icon.scrollIntoViewIfNeeded();
+  await expect(icon.locator(".avatar-photo-hint")).toBeVisible();
+  const ib = await icon.boundingBox();
+  expect(ib!.width, "アイコンの押せる幅").toBeGreaterThanOrEqual(44);
+  expect(ib!.height, "アイコンの押せる高さ").toBeGreaterThanOrEqual(44);
+  await icon.tap();
+  const viewer = page.getByRole("dialog", { name: /の写真$/ });
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator(".pt-photo-viewer-body img")).toHaveAttribute("src", pathRe(avatar!));
+  await expect(viewer.locator(".pt-photo-viewer-count")).toHaveText("2 / 2");
+  const r = await viewer.evaluate((el) => {
+    const i = el.querySelector(".pt-photo-viewer-body img")!.getBoundingClientRect();
+    return { iw: i.width, vw: document.documentElement.clientWidth };
+  });
+  expect(r.iw / r.vw, "窓の中のアイコンの写真の幅").toBeGreaterThanOrEqual(0.9);
+  await viewer.getByRole("button", { name: "閉じる" }).tap();
+  await expect(viewer).toBeHidden();
+  await expect(icon, "閉じたら押したアイコンにフォーカスが戻る").toBeFocused();
+  const o = await overflowOf(page);
+  expect(o.scrollWidth, `横にはみ出している: ${o.culprits.join(" / ")}`).toBeLessThanOrEqual(o.innerWidth + 1);
+});
