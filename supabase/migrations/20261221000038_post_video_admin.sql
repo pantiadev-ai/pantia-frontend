@@ -17,7 +17,8 @@
 --     本物の売手の名前ではつぶやけない。監査ログに、投稿した管理者を残す。消すのも管理画面から（admin_delete_character_post）。
 --   ・つぶやきの RLS（posts_insert_own など）は書き換えない（店舗の作業 0037 の持ち物）。列の権限と trigger だけを足す。
 --   ・使われなくなった動画・poster・写真は、毎日の cleanup が post_media_orphans で拾って Storage から消す
---     （退会・やめた投稿・直接上げて確かめなかった物）。消せるのは1日より古い物だけ（書いている途中の物は消さない）。
+--     （やめた投稿・直接上げて確かめなかった物）。消せるのは1日より古い物だけ（書いている途中の物は消さない）。
+--   ・退会（本人の退会と運営の強制退会）では、動画と poster も purge_paths に入れて、その場で消す（withdraw_internal。6）。
 -- =============================================================================
 
 -- 1. 列 ---------------------------------------------------------------------------
@@ -214,3 +215,79 @@ as $$
 $$;
 revoke all on function public.post_media_orphans(integer) from public, anon, authenticated;
 grant execute on function public.post_media_orphans(integer) to service_role;
+
+-- 6. 退会で動画と最初のコマの絵もすぐに消す -----------------------------------------------------------
+-- 0014 の withdraw_internal の作り直し。中身は 0014 のまま、動画（post-videos）と poster（post-images）を purge_paths に足す。
+-- 消すのはサーバー（lib/actions/account.ts の withdraw と lib/actions/admin.ts の withdrawUser）。権限は前のまま（service_role の関数から呼ぶだけ）。
+create or replace function public.withdraw_internal(p_user uuid, p_actor uuid, p_reason text, p_force boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p       public.profiles;
+  v_avatars text[];
+  v_listing text[];
+  v_post    text[];
+  v_videos  text[];
+  v_kyc     text[];
+begin
+  select * into v_p from public.profiles where id = p_user for update;
+  if not found or v_p.status = 'withdrawn' then
+    raise exception 'pantia:bad_state';
+  end if;
+  if exists (select 1 from public.orders o where (o.seller_id = p_user or o.buyer_id = p_user) and o.status in ('pending', 'paid', 'preparing', 'shipped')) then
+    raise exception 'pantia:open_orders';
+  end if;
+  if exists (select 1 from public.payouts p where p.user_id = p_user and p.status = 'requested') then
+    raise exception 'pantia:payout_open';
+  end if;
+  if not p_force and coalesce((select sum(e.amount) from public.ledger_entries e where e.user_id = p_user), 0) <> 0 then
+    raise exception 'pantia:balance_left';
+  end if;
+
+  v_avatars := array_remove(array[v_p.avatar_path, v_p.cover_path], null) || coalesce(v_p.photo_paths, '{}');
+  select coalesce(array_agg(x), '{}') into v_listing
+  from public.listings l, unnest(l.image_paths) x where l.seller_id = p_user and l.sales_count = 0;
+  select coalesce(array_agg(x), '{}') into v_post
+  from public.posts po, unnest(po.image_paths) x where po.author_id = p_user;
+  -- 0038: 動画の最初のコマの絵（post-images）と、動画（post-videos）も消す対象に入れる
+  v_post := v_post || coalesce((select array_agg(po.video_poster_path) from public.posts po where po.author_id = p_user and po.video_poster_path is not null), '{}');
+  select coalesce(array_agg(po.video_path), '{}') into v_videos
+  from public.posts po where po.author_id = p_user and po.video_path is not null;
+  select coalesce(array_agg(x), '{}') into v_kyc
+  from public.kyc_applications k, unnest(k.document_paths) x where k.user_id = p_user;
+  update public.kyc_applications
+  set status = 'rejected', reject_reason = '退会', resubmit_allowed = false, decided_at = now(), decided_by = p_actor
+  where user_id = p_user and status in ('pending', 'reviewing');
+  update public.kyc_applications set document_paths = '{}', documents_purged_at = coalesce(documents_purged_at, now())
+  where user_id = p_user and (cardinality(document_paths) > 0 or documents_purged_at is null);
+
+  update public.listings set status = 'deleted' where seller_id = p_user and status <> 'deleted';
+  update public.listings set image_paths = '{}' where seller_id = p_user and sales_count = 0;
+  delete from public.posts where author_id = p_user;
+  delete from public.post_comments where author_id = p_user;
+  delete from public.post_likes where user_id = p_user;
+  delete from public.follows where follower_id = p_user or seller_id = p_user;
+  delete from public.favorites where user_id = p_user;
+  delete from public.cart_items where user_id = p_user;
+  delete from public.saved_addresses where user_id = p_user;
+  delete from public.bank_accounts where user_id = p_user;
+  delete from public.blocks where blocker_id = p_user or blocked_id = p_user;
+  delete from public.notifications where user_id = p_user;
+  update public.profiles
+  set status = 'withdrawn', nickname = '退会したユーザー', bio = '', avatar_path = null, cover_path = null, photo_paths = '{}',
+      occupation = null, age = null, height_cm = null, body_type = null, supported_options = '{}', ng_note = '',
+      accept_messages = false, notify_order = false, notify_message = false, notify_follow = false, notify_news = false,
+      notify_new_post = false, notify_new_listing = false
+  where id = p_user;
+  insert into public.user_sanctions (user_id, kind, reason, admin_id) values (p_user, 'withdraw', left(coalesce(p_reason, ''), 500), p_actor);
+  perform public.audit(coalesce(p_actor, p_user), 'user.withdraw', 'user', p_user::text,
+    jsonb_build_object('by_admin', p_actor is not null, 'reason', left(coalesce(p_reason, ''), 200)));
+  return jsonb_build_object('purge_paths', jsonb_build_object(
+    'avatars', to_jsonb(v_avatars), 'listing-images', to_jsonb(v_listing), 'post-images', to_jsonb(v_post), 'post-videos', to_jsonb(v_videos),
+    'kyc-documents', to_jsonb(v_kyc)));
+end;
+$$;
+revoke all on function public.withdraw_internal(uuid, uuid, text, boolean) from public, anon, authenticated;

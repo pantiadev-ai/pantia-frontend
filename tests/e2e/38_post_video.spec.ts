@@ -257,3 +257,34 @@ test.describe("管理画面のつぶやきの一覧", () => {
     await expect(page.getByRole("row").filter({ hasText: `Bのつぶやき ${tag}` })).toHaveCount(0);
   });
 });
+
+test.describe("退会したときの動画", () => {
+  // 退会した人の公開ページは 404
+  test.use({ consoleAllow: [/status of 404/] });
+
+  test("運営が強制退会にすると、その人のつぶやきの動画と最初のコマの絵も、置き場からすぐに消える", async ({ page, context }) => {
+    test.setTimeout(90_000);
+    const seller = await freshSeller("pv-wd");
+    // 確かめを通った動画と絵が置いてある形（中身はこの試験では見ない）
+    const video = `${seller.id}/${crypto.randomUUID()}.webm`;
+    const poster = `${seller.id}/${crypto.randomUUID()}.webp`;
+    const up1 = await admin().storage.from("post-videos").upload(video, LOC_WEBM, { contentType: "video/webm" });
+    expect(up1.error).toBeNull();
+    const up2 = await admin().storage.from("post-images").upload(poster, Buffer.from("RIFF\0\0\0\0WEBPVP8 "), { contentType: "image/webp" });
+    expect(up2.error).toBeNull();
+    await sql(
+      `insert into public.posts (author_id, body, video_path, video_poster_path) values (${lit(seller.id)}, ${lit(`退会の前 ${rnd()}`)}, ${lit(video)}, ${lit(poster)})`,
+    );
+    expect(await stored("post-videos", seller.id)).toBe(1);
+    expect(await stored("post-images", seller.id)).toBe(1);
+
+    const adm = await asAdmin(context);
+    const pre = await admin().rpc("admin_set_user_status", { p_admin: adm.id, p_user: seller.id, p_status: "suspended", p_reason: "E2E 下ごしらえ" });
+    expect(pre.error).toBeNull();
+    await page.goto(`/admin/users/${seller.id}`);
+    await act(page, page, { button: "強制退会", reason: `E2E 動画の退会 ${rnd()}`, confirm: "退会させる", done: /^退会にしました。$/ });
+
+    expect(await stored("post-videos", seller.id), "動画が置き場から消える").toBe(0);
+    expect(await stored("post-images", seller.id), "最初のコマの絵も消える").toBe(0);
+  });
+});

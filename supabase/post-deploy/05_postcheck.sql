@@ -469,7 +469,7 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 46, 'つぶやきの動画と、管理画面のキャラとしてのつぶやき（0038）。箱は 50MB・3つの形式（アプリの VIDEO_MAX_BYTES・VIDEO_MIME と同じ）で、incoming は非公開・storage.objects に方針を足していない。列の check と trigger があり、関数は search_path を固定。管理と掃除の関数は service_role だけ',
+select 46, 'つぶやきの動画と、管理画面のキャラとしてのつぶやき（0038）。箱は 50MB・3つの形式（アプリの VIDEO_MAX_BYTES・VIDEO_MIME と同じ）で、incoming は非公開・storage.objects に方針を足していない。列の check と trigger があり、関数は search_path を固定。管理と掃除の関数は service_role だけ。退会では動画と poster も消す対象に入れる',
   case when to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)') is null
          or to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)') is null
          or to_regprocedure('public.post_media_orphans(integer)') is null
@@ -498,7 +498,10 @@ select 46, 'つぶやきの動画と、管理画面のキャラとしてのつ�
          -- 消すパスは、ほかのつぶやきが使っていない物だけ返す（PR #47 の点検 P1-2）
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%p.author_id = v_p.author_id%'
          -- 使っているパスはまとめて集めて照らす（P2-7）
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_orphans(integer)')) not like '%used_images as materialized%' then 'NG'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_orphans(integer)')) not like '%used_images as materialized%'
+         -- 退会で動画も消す対象に入れる（0038 の 6）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.withdraw_internal(uuid,uuid,text,boolean)')) not like '%''post-videos'', to_jsonb(v_videos)%'
+         or has_function_privilege('authenticated', 'public.withdraw_internal(uuid,uuid,text,boolean)', 'EXECUTE') then 'NG'
        when has_function_privilege('anon', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_delete_character_post(uuid,uuid,text)', 'EXECUTE')

@@ -229,23 +229,63 @@ function sttsSeconds(trak: Node): number {
   return total / scale;
 }
 
-/** 映像と音のトラックの中身が、どれも mdat の中にあり、映像の中身が1つ以上あるかを確かめて、中身の並びの長さ（秒）を返す */
-function checkMedia(top: Box[], traks: Node[]): number {
+/** 映像と音のトラックの中身が、どれも mdat の中にあり、映像の中身が1つ以上あるかを確かめる。
+   seconds は中身の並びの長さ（秒）、used は中身のある所（[始まり, 終わり) を並べてつないだ物） */
+function checkMedia(top: Box[], traks: Node[]): { seconds: number; used: [number, number][] } {
   const mdats = top.filter((x) => x.type === "mdat");
   let videoBytes = 0;
   let longest = 0;
+  const spans: [number, number][] = [];
   for (const t of traks) {
     const h = handlerOf(t);
     for (const [off, len] of chunkRanges(t)) {
       if (len === 0) continue;
       if (!mdats.some((m) => off >= m.start + m.header && off + len <= m.end)) throw new VideoError("broken", `${h} chunk outside mdat`);
       if (h === "vide") videoBytes += len;
+      spans.push([off, off + len]);
     }
     longest = Math.max(longest, sttsSeconds(t));
   }
   if (videoBytes === 0) throw new VideoError("novideo", "no video samples");
-  return longest;
+  spans.sort((x, y) => x[0] - y[0]);
+  const used: [number, number][] = [];
+  for (const [s, e] of spans) {
+    const last = used[used.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else used.push([s, e]);
+  }
+  return { seconds: longest, used };
 }
+
+/** mdat の中の、どのトラックも指さない所（[始まり, 終わり) の並び）。ドラレコの座標（freeGPS）などが入る */
+function unusedInMdat(mdat: Box, used: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  let p = mdat.start + mdat.header;
+  for (const [s, e] of used) {
+    if (e <= p || s >= mdat.end) continue;
+    if (s > p) out.push([p, s]);
+    p = Math.max(p, e);
+  }
+  if (p < mdat.end) out.push([p, mdat.end]);
+  return out;
+}
+
+/** mvhd・tkhd・mdhd に、作った日時・変えた日時が残っているか */
+function hasTimes(n: Node | undefined): boolean {
+  if (!n) return false;
+  const b = n.bytes;
+  const width = b[8] === 1 ? 16 : 8;
+  return b.length >= 12 + width && b.subarray(12, 12 + width).some((v) => v !== 0);
+}
+
+/** [s, e) が 0 だけか（大きい mdat でも速いように、ふつうのループで見る） */
+function allZero(b: Uint8Array, s: number, e: number): boolean {
+  for (let i = s; i < e; i++) if (b[i] !== 0) return false;
+  return true;
+}
+
+/** moov の大きさの上限（ブラウザもサーバーも、これより大きい箱の木は読まない） */
+const MOOV_MAX_BYTES = 16 * 1024 * 1024;
 
 /** mvhd の長さ（秒） */
 function mvhdSeconds(mvhd: Node): number {
@@ -265,7 +305,13 @@ function zeroTimes(n: Node): Node {
   return { type: n.type, bytes: b };
 }
 
-/** 消すトラックの中身の場所（[元の位置, 長さ] の並び）。stsc・stsz（stz2）・stco（co64）から求める */
+/** 1本のトラックのサンプルの数の上限。表を細工した動画で、読むのが長く回らないように
+   （映像は 60.5 秒 × 毎秒 480 コマ。音などは 60.5 秒 × 192,000（PCM は1サンプルが1つ）） */
+const MAX_VIDEO_SAMPLES = Math.ceil((VIDEO_MAX_SECONDS + VIDEO_SECONDS_SLACK) * 480);
+const MAX_OTHER_SAMPLES = Math.ceil((VIDEO_MAX_SECONDS + VIDEO_SECONDS_SLACK) * 192_000);
+
+/** トラックの中身の場所（[元の位置, 長さ] の並び）。stsc・stsz（stz2）・stco（co64）から求める。
+   読む回数はサンプルとチャンクの数まで（どちらも上限と、表の箱の大きさで区切る）。表の食い違いは断る */
 function chunkRanges(trak: Node): [number, number][] {
   const stbl = path(trak, "mdia", "minf", "stbl");
   if (!stbl) return [];
@@ -274,20 +320,39 @@ function chunkRanges(trak: Node): [number, number][] {
   const offsets = readOffsets(stco);
   if (offsets.length === 0) return [];
   const stsc = kid(stbl, "stsc");
-  const sizes = sampleSizes(kid(stbl, "stsz") ?? kid(stbl, "stz2"));
-  if (!stsc || !sizes) throw new VideoError("unsupported", "track tables");
+  const table = sampleTable(kid(stbl, "stsz") ?? kid(stbl, "stz2"));
+  if (!stsc || !table) throw new VideoError("unsupported", "track tables");
+  const limit = handlerOf(trak) === "vide" ? MAX_VIDEO_SAMPLES : MAX_OTHER_SAMPLES;
+  // どのチャンクにもサンプルが1つ以上あるので、チャンクの数はサンプルの数より多くならない
+  if (table.count > limit || offsets.length > table.count) throw new VideoError("unsupported", "sample count");
+  const bytesOf = table.fixed === 1 && handlerOf(trak) === "soun" ? legacyAudioBytes(stbl) : (samples: number) => samples * table.fixed;
+
   const s = stsc.bytes;
-  const runs: { first: number; per: number }[] = [];
   const count = u32(s, 12);
-  for (let i = 0; i < count; i++) runs.push({ first: u32(s, 16 + i * 12), per: u32(s, 20 + i * 12) });
+  if (count === 0 || 16 + count * 12 > s.length) throw new VideoError("broken", "stsc");
+  const runs: { first: number; per: number }[] = [];
+  for (let i = 0; i < count; i++) {
+    const first = u32(s, 16 + i * 12);
+    // 並びは1番のチャンクから、番号の小さい順
+    if (i === 0 ? first !== 1 : first <= runs[i - 1]!.first) throw new VideoError("unsupported", "stsc order");
+    runs.push({ first, per: u32(s, 20 + i * 12) });
+  }
   const out: [number, number][] = [];
   let sample = 0;
+  let r = 0;
   for (let c = 0; c < offsets.length; c++) {
     const chunkNo = c + 1;
-    let per = 0;
-    for (const r of runs) if (r.first <= chunkNo) per = r.per;
-    let len = 0;
-    for (let k = 0; k < per; k++) len += sizes(sample++);
+    while (r + 1 < runs.length && runs[r + 1]!.first <= chunkNo) r++;
+    const per = runs[r]!.per;
+    // 1つのチャンクのサンプルの数は、残りのサンプルの数まで（4億などと書いた表で回り続けない）
+    if (per === 0 || per > table.count - sample) throw new VideoError("unsupported", "stsc samples");
+    let len: number;
+    if (table.fixed) len = bytesOf(per);
+    else {
+      len = 0;
+      for (let k = 0; k < per; k++) len += table.at(sample + k);
+    }
+    sample += per;
     out.push([offsets[c]!, len]);
   }
   return out;
@@ -297,28 +362,62 @@ function readOffsets(n: Node): number[] {
   const b = n.bytes;
   const count = u32(b, 12);
   const wide = n.type === "co64";
+  if (16 + count * (wide ? 8 : 4) > b.length) throw new VideoError("broken", n.type);
   const out: number[] = [];
   for (let i = 0; i < count; i++) out.push(wide ? u64(b, 16 + i * 8) : u32(b, 16 + i * 4));
   return out;
 }
 
-function sampleSizes(n: Node | undefined): ((i: number) => number) | null {
+/** サンプルの大きさの表。fixed は「みな同じ大きさ」のときの大きさ（違うときは 0）。表の数が箱に収まらなければ断る */
+function sampleTable(n: Node | undefined): { count: number; fixed: number; at: (i: number) => number } | null {
   if (!n) return null;
   const b = n.bytes;
   if (n.type === "stsz") {
     const fixed = u32(b, 12);
     const count = u32(b, 16);
-    return (i) => (i >= count ? 0 : fixed || u32(b, 20 + i * 4));
+    if (!fixed && 20 + count * 4 > b.length) throw new VideoError("broken", "stsz");
+    return { count, fixed, at: (i) => u32(b, 20 + i * 4) };
   }
-  const field = b[15]!;
+  const field = b[15];
   const count = u32(b, 16);
-  return (i) => {
-    if (i >= count) return 0;
-    if (field === 16) return (b[20 + i * 2]! << 8) + b[21 + i * 2]!;
-    if (field === 8) return b[20 + i]!;
-    const v = b[20 + (i >> 1)]!;
-    return i % 2 === 0 ? v >> 4 : v & 0x0f;
+  if ((field !== 4 && field !== 8 && field !== 16) || 20 + Math.ceil((count * field) / 8) > b.length) throw new VideoError("broken", "stz2");
+  return {
+    count,
+    fixed: 0,
+    at: (i) => {
+      if (field === 16) return (b[20 + i * 2]! << 8) + b[21 + i * 2]!;
+      if (field === 8) return b[20 + i]!;
+      const v = b[20 + (i >> 1)]!;
+      return i % 2 === 0 ? v >> 4 : v & 0x0f;
+    },
   };
+}
+
+const u16 = (b: Uint8Array, o: number): number => {
+  if (o + 2 > b.length) throw new VideoError("broken", "u16");
+  return (b[o]! << 8) + b[o + 1]!;
+};
+
+/** 古い QuickTime の音（stsz の大きさが 1）の、サンプルの数 → 本当のバイト数。音の説明（stsd の最初の項目）の版で求め方が違う */
+function legacyAudioBytes(stbl: Node): (samples: number) => number {
+  const stsd = kid(stbl, "stsd");
+  if (!stsd || u32(stsd.bytes, 12) < 1) throw new VideoError("unsupported", "legacy audio stsd");
+  const b = stsd.bytes;
+  const e = 16;
+  const version = u16(b, e + 16);
+  if (version === 0) {
+    const perFrame = u16(b, e + 24) * (u16(b, e + 26) / 8);
+    if (perFrame >= 1 && Number.isInteger(perFrame)) return (n) => n * perFrame;
+  } else if (version === 1) {
+    const perPacket = u32(b, e + 36);
+    const perFrame = u32(b, e + 44);
+    if (perPacket > 0 && perFrame > 0) return (n) => Math.ceil(n / perPacket) * perFrame;
+  } else if (version === 2) {
+    const bytes = u32(b, e + 64);
+    const frames = u32(b, e + 68);
+    if (bytes > 0 && frames > 0) return (n) => Math.ceil(n / frames) * bytes;
+  }
+  throw new VideoError("unsupported", "legacy audio");
 }
 
 /** moov の木から、残す物だけの木を作る。消した箱の名前を removed に足す */
@@ -382,7 +481,7 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
   if (top.some((x) => x.type === "moof")) throw new VideoError("unsupported", "fragmented");
   const moovs = top.filter((x) => x.type === "moov");
   if (moovs.length !== 1) throw new VideoError("broken", "moov count");
-  if (moovs[0]!.end - moovs[0]!.start > 16 * 1024 * 1024) throw new VideoError("unsupported", "moov too big");
+  if (moovs[0]!.end - moovs[0]!.start > MOOV_MAX_BYTES) throw new VideoError("unsupported", "moov too big");
 
   const removed: string[] = [];
   const dropTracks: Node[] = [];
@@ -391,16 +490,11 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
   if (!mvhd) throw new VideoError("broken", "mvhd");
   if (!moov.kids!.some((k) => k.type === "trak" && handlerOf(k) === "vide")) throw new VideoError("novideo");
   // 長さは、申告（mvhd）と中身の並び（stts）の長い方。中身が mdat の外を指す・映像の中身が無い動画は断る
-  const seconds = Math.max(
-    mvhdSeconds(mvhd),
-    checkMedia(
-      top,
-      moov.kids!.filter((k) => k.type === "trak"),
-    ),
+  const media = checkMedia(
+    top,
+    moov.kids!.filter((k) => k.type === "trak"),
   );
-
-  // 消すトラックの中身（mdat の中）は 0 で埋める（場所は動かさない）
-  const zero: [number, number][] = dropTracks.flatMap(chunkRanges).filter(([, len]) => len > 0);
+  const seconds = Math.max(mvhdSeconds(mvhd), media.seconds);
 
   // 上の段の並べ直し。残す箱の新しい始まりを決める
   const kept = top.filter((x) => {
@@ -450,19 +544,16 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
       parts.push({ range: [box.start, box.end] });
       continue;
     }
-    // mdat の中の、消すトラックの場所を 0 にする
-    const holes = zero
-      .map(([o, len]) => [Math.max(o, box.start + box.header), Math.min(o + len, box.end)] as [number, number])
-      .filter(([s, e]) => e > s)
-      .sort((x, y) => x[0] - y[0]);
+    // mdat の中の、残すトラック（映像と音）が指さない所を 0 にする（消すトラックの中身と、どのトラックも指さない座標など。場所は動かさない）
+    const holes = unusedInMdat(box, media.used);
     let p = box.start;
     for (const [s, e] of holes) {
       if (s > p) parts.push({ range: [p, s] });
-      const from = Math.max(s, p);
-      if (e > from) parts.push({ zeros: e - from });
-      p = Math.max(p, e);
+      parts.push({ zeros: e - s });
+      p = e;
     }
     if (p < box.end) parts.push({ range: [p, box.end] });
+    if (holes.length > 0 && !removed.includes("mdat/unused")) removed.push("mdat/unused");
   }
   return { ext, seconds, parts, size: total, removed };
 }
@@ -478,6 +569,7 @@ function inspectMp4(b: Uint8Array): number {
   }
   const moovs = top.filter((x) => x.type === "moov");
   if (moovs.length !== 1) throw new VideoError("broken", "moov count");
+  if (moovs[0]!.end - moovs[0]!.start > MOOV_MAX_BYTES) throw new VideoError("unsupported", "moov too big");
   // 上の段は ftyp・moov・mdat と、中身が空（0 だけ）の詰め物の箱だけを受ける
   const extra = top.find((x) => !TOP_KEEP.has(x.type) && !(PADDING.has(x.type) && b.subarray(x.start + x.header, x.end).every((v) => v === 0)));
   if (extra) throw new VideoError("metadata", `top ${extra.type}`);
@@ -497,17 +589,24 @@ function inspectMp4(b: Uint8Array): number {
       }
     };
     deep(k);
+    // 作った日時・変えた日時（ブラウザで 0 にする）
+    if (hasTimes(kid(k, "tkhd")) || hasTimes(path(k, "mdia", "mdhd"))) throw new VideoError("metadata", "trak times");
   }
   if (!video) throw new VideoError("novideo");
   const mvhd = kid(moov, "mvhd");
   if (!mvhd) throw new VideoError("broken", "mvhd");
-  return Math.max(
-    mvhdSeconds(mvhd),
-    checkMedia(
-      top,
-      (moov.kids ?? []).filter((k) => k.type === "trak"),
-    ),
+  if (hasTimes(mvhd)) throw new VideoError("metadata", "mvhd times");
+  const media = checkMedia(
+    top,
+    (moov.kids ?? []).filter((k) => k.type === "trak"),
   );
+  // mdat の中の、どのトラックも指さない所は 0 だけ（ブラウザで 0 にする。座標などを残さない）
+  for (const m of top.filter((x) => x.type === "mdat")) {
+    for (const [s, e] of unusedInMdat(m, media.used)) {
+      if (!allZero(b, s, e)) throw new VideoError("metadata", "unused mdat data");
+    }
+  }
+  return Math.max(mvhdSeconds(mvhd), media.seconds);
 }
 
 /* ───────────── WebM（EBML） ───────────── */
@@ -539,7 +638,6 @@ const ID = {
   CRC32: 0xbf,
 } as const;
 const LEVEL1 = new Set<number>([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, ID.Tags, ID.Attachments, ID.Chapters]);
-const WEBM_DROP = new Set<number>([ID.Tags, ID.Attachments, ID.Chapters]);
 /** Segment の直下で残す要素。これ以外（Tags などと、知らない要素）は、ブラウザで Void にし、サーバーは断る */
 const WEBM_KEEP = new Set<number>([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, ID.Void, ID.CRC32]);
 /** Cluster の中に来る要素（Timecode・SilentTracks・Position・PrevSize・SimpleBlock・BlockGroup・EncryptedBlock・Void・CRC-32） */
@@ -706,45 +804,65 @@ function voidOf(length: number): Uint8Array {
   return out;
 }
 
+/** Info の中で残す要素（TimecodeScale・Duration・MuxingApp・WritingApp・SegmentUID・Void・CRC-32）。
+   題名（Title）・作った日時（DateUTC）・ファイル名などは、ブラウザで Void にし、サーバーは断る */
+const INFO_KEEP = new Set<number>([ID.TimecodeScale, ID.Duration, 0x4d80, 0x5741, 0x73a4, ID.Void, ID.CRC32]);
+
+type WebmDrop = { start: number; end: number; what: string; location: boolean };
+
+/** ブラウザで Void（中身は 0）にする所。サーバーは、1つでもあれば断る。
+   ・Segment の直下・Info・Cluster の中の、残す要素の外の物（Tags・Title・DateUTC・知らない要素など）
+   ・中身が 0 でない Void と、4バイトでない CRC-32（Segment・SeekHead・Info・Tracks・TrackEntry・Cues・Cluster・BlockGroup の中） */
+function webmDrops(b: Uint8Array, kids: El[]): WebmDrop[] {
+  const out: WebmDrop[] = [];
+  const loc = ascii("LOCATION");
+  const add = (e: El, what: string) => out.push({ start: e.start, end: e.end, what, location: hasBytes(b, loc, e.start, e.end) });
+  const sweep = (list: El[], keep: Set<number> | null, where: string, inner: boolean) => {
+    for (const e of list) {
+      // 中の段で長さの分からない要素は、どこまでか決められないので断る（Segment の直下の Cluster は segmentChildren が区切った）
+      if (inner && e.unknown) throw new VideoError("unsupported", `unknown-size ${where}`);
+      if (keep && !keep.has(e.id)) add(e, `${where}/0x${e.id.toString(16)}`);
+      else if (e.id === ID.Void && !allZero(b, e.data, e.end)) add(e, `${where}/void`);
+      else if (e.id === ID.CRC32 && e.end - e.data !== 4) add(e, `${where}/crc32`);
+    }
+  };
+  sweep(kids, WEBM_KEEP, "segment", false);
+  for (const k of kids) {
+    if (!WEBM_KEEP.has(k.id) || k.id === ID.Void || k.id === ID.CRC32) continue;
+    const inside = elsIn(b, k.data, k.end);
+    if (k.id === ID.Info) sweep(inside, INFO_KEEP, "info", true);
+    else if (k.id === ID.Cluster) {
+      sweep(inside, CLUSTER_KIDS, "cluster", true);
+      for (const g of inside) if (g.id === ID.BlockGroup) sweep(elsIn(b, g.data, g.end), null, "blockgroup", true);
+    } else if (k.id === ID.Tracks) {
+      sweep(inside, null, "tracks", true);
+      for (const t of inside) if (t.id === ID.TrackEntry) sweep(elsIn(b, t.data, t.end), null, "track", true);
+    } else sweep(inside, null, k.id === ID.Cues ? "cues" : "seekhead", true);
+  }
+  return out.sort((x, y) => x.start - y.start);
+}
+
 function cleanWebm(b: Uint8Array): CleanedVideo {
   const { kids } = segmentChildren(b);
+  const drops = webmDrops(b, kids);
   const seconds = webmSeconds(b, kids);
-  const removed: string[] = [];
-  const voids: [number, number][] = [];
-  for (const k of kids) {
-    // Tags・Attachments・Chapters と、知らない要素は Void にする（Void はそのまま）
-    if (!WEBM_KEEP.has(k.id)) {
-      removed.push(`0x${k.id.toString(16)}`);
-      voids.push([k.start, k.end]);
-    }
-    if (k.id === ID.Info) {
-      for (const e of elsIn(b, k.data, k.end)) {
-        if (e.id === ID.Title || e.id === ID.DateUTC) {
-          removed.push(`Info/0x${e.id.toString(16)}`);
-          voids.push([e.start, e.end]);
-        }
-      }
-    }
-  }
-  voids.sort((x, y) => x[0] - y[0]);
   const parts: VideoPart[] = [];
   let p = 0;
-  for (const [s, e] of voids) {
-    if (s > p) parts.push({ range: [p, s] });
-    parts.push({ bytes: voidOf(e - s) });
-    p = e;
+  for (const { start, end } of drops) {
+    if (start > p) parts.push({ range: [p, start] });
+    parts.push({ bytes: voidOf(end - start) });
+    p = end;
   }
   if (p < b.length) parts.push({ range: [p, b.length] });
-  return { ext: "webm", seconds, parts, size: b.length, removed };
+  return { ext: "webm", seconds, parts, size: b.length, removed: drops.map((d) => d.what) };
 }
 
 function inspectWebm(b: Uint8Array): number {
   const { kids } = segmentChildren(b);
-  const drop = kids.find((k) => !WEBM_KEEP.has(k.id));
-  if (drop) {
-    const loc = ascii("LOCATION");
-    const tagged = WEBM_DROP.has(drop.id) && hasBytes(b, loc, drop.start, drop.end);
-    throw new VideoError(tagged ? "location" : "metadata", `0x${drop.id.toString(16)}`);
+  const drops = webmDrops(b, kids);
+  if (drops.length > 0) {
+    const located = drops.find((d) => d.location);
+    throw new VideoError(located ? "location" : "metadata", (located ?? drops[0]!).what);
   }
   return webmSeconds(b, kids);
 }

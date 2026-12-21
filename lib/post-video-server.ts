@@ -77,6 +77,8 @@ export async function verifyVideoUpload(owner: string, rawPath: unknown): Promis
     inspectVideo(new Uint8Array(await data.arrayBuffer()), ext);
   } catch (e) {
     if (e instanceof VideoError) await refuse(e.message, `${e.code} ${String(e.cause ?? "")}`);
+    // 思わない失敗でも incoming に残さない（同じパスで確かめを繰り返させない）
+    await drop();
     throw e;
   }
 
@@ -123,6 +125,25 @@ export async function dropUnusedPostMedia(
     if (r.error) console.error("[video] 写真・最初のコマの絵を消せませんでした", r.error);
   }
   await removeVideos(videos.filter((p) => !used.has(p)));
+}
+
+/** 退会（本人・強制）で消す動画。withdraw_internal の戻り値の purge_paths["post-videos"] を、形の合うパスだけ消す。消せなかった数を返す */
+export async function purgeWithdrawnVideos(result: unknown): Promise<number> {
+  const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+  const list = obj(obj(result).purge_paths)[VIDEO_BUCKET];
+  const paths = Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && VIDEO_PATH_RE.test(p)) : [];
+  if (paths.length === 0) return 0;
+  const store = createServiceClient().storage.from(VIDEO_BUCKET);
+  let failed = 0;
+  for (let i = 0; i < paths.length; i += 500) {
+    const chunk = paths.slice(i, i + 500);
+    const { error } = await store.remove(chunk);
+    if (error) {
+      console.error("[video] 退会した人の動画を消せませんでした", chunk.length, error.message);
+      failed += chunk.length;
+    }
+  }
+  return failed;
 }
 
 /** 公開の箱の動画を消す（使っていないと確かめた物だけを渡す）。消せなくても、毎日の cleanup がもう一度拾う */

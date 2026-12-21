@@ -22,6 +22,9 @@ test("スマホでつぶやきに動画を付けても、投稿の画面が横�
   await expect(page.getByLabel("動画を選ぶ")).toBeAttached();
   let o = await overflowOf(page);
   expect(o.scrollWidth, `動画の欄を開くと横にはみ出す: ${o.culprits.join(" / ")}`).toBeLessThanOrEqual(o.innerWidth + 1);
+  // 指で押す所は高さ 44px 以上
+  const pickBox = await page.locator(".pp-vpick-btn").boundingBox();
+  expect(pickBox?.height ?? 0, "「🎬 動画を選ぶ」の高さ").toBeGreaterThanOrEqual(44);
 
   await page.getByLabel("動画を選ぶ").setInputFiles({ name: "IMG_0003.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
   const preview = page.locator(".pp-vpick video");
@@ -44,5 +47,7 @@ test("スマホでつぶやきに動画を付けても、投稿の画面が横�
     });
     expect(lines, `「${name}」の文が1行に収まる`).toBe(1);
   }
+  const removeBox = await page.getByRole("button", { name: "動画を外す", exact: true }).boundingBox();
+  expect(removeBox?.height ?? 0, "「動画を外す」の高さ").toBeGreaterThanOrEqual(44);
   await expect(page.getByRole("button", { name: "つぶやく" })).toBeEnabled();
 });

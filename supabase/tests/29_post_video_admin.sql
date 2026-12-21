@@ -23,6 +23,7 @@ declare
   v1 text; v2 text; v3 text; v4 text; vin text; pst text; pst2 text; pst3 text; img text; img2 text;
   p1 uuid; p2 uuid; cp uuid; cp2 uuid; cp3 uuid; cp4 uuid; cp5 uuid; cp6 uuid; lst uuid; lst2 uuid;
   res text; j jsonb;
+  w1 uuid; w2 uuid; wv1 text; wv2 text; wp1 text; wp2 text;
   o_in_old text; o_in_new text; o_vid_used text; o_vid_old text; o_vid_new text; o_img_used text; o_img_poster text; o_img_old text;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -200,4 +201,27 @@ begin
     j -> 'post-videos' ? o_vid_old and not (j -> 'post-videos' ? o_vid_used) and not (j -> 'post-videos' ? o_vid_new) and not (j -> 'post-videos' ? v1), j::text);
   perform pg_temp.chk('O01d 写真は、写真にも poster にも使っていない古い物だけ拾う',
     j -> 'post-images' ? o_img_old and not (j -> 'post-images' ? o_img_used) and not (j -> 'post-images' ? o_img_poster), j::text);
+
+  -- W01 退会（本人の退会と、運営の強制退会）で、動画と最初のコマの絵も置き場から消す対象に入る ----------------------
+  w1 := pg_temp.mkuser('退会する人', 'seller');
+  w2 := pg_temp.mkuser('強制退会の人', 'seller');
+  wv1 := pg_temp.vpath(w1, 'mov');  perform pg_temp.stored('post-videos', wv1);
+  wv2 := pg_temp.vpath(w2, 'webm'); perform pg_temp.stored('post-videos', wv2);
+  wp1 := w1::text || '/' || gen_random_uuid()::text || '.webp';
+  wp2 := w2::text || '/' || gen_random_uuid()::text || '.webp';
+  perform pg_temp.ok('W01 （下ごしらえ）動画つきのつぶやき', w1, 'authenticated',
+    format('insert into public.posts (body, video_path, video_poster_path) values (%L, %L, %L)', '退会の前', wv1, wp1));
+  perform pg_temp.ok('W01x （下ごしらえ）動画つきのつぶやき（強制退会の人）', w2, 'authenticated',
+    format('insert into public.posts (body, video_path, video_poster_path) values (%L, %L, %L)', '強制退会の前', wv2, wp2));
+  res := pg_temp.val(null, 'service_role', format('select public.withdraw_account(%L, %L)::text', w1, '試験'));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('W01a 退会すると、動画が post-videos の消す対象に入る', j -> 'purge_paths' -> 'post-videos' = jsonb_build_array(wv1), res);
+  perform pg_temp.chk('W01b 最初のコマの絵も post-images の消す対象に入る', coalesce(j -> 'purge_paths' -> 'post-images' ? wp1, false), res);
+  update public.profiles set status = 'suspended' where id = w2;
+  res := pg_temp.val(null, 'service_role', format('select public.admin_withdraw_user(%L, %L, %L)::text', adm, w2, '試験の強制退会'));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('W01c 強制退会でも、動画と最初のコマの絵が消す対象に入る',
+    j -> 'purge_paths' -> 'post-videos' = jsonb_build_array(wv2) and coalesce(j -> 'purge_paths' -> 'post-images' ? wp2, false), res);
+  perform pg_temp.ng('W01d 退会の中の関数は、画面の利用者からは呼べない（権限は前のまま）', s1, 'authenticated',
+    format('select public.withdraw_internal(%L, null, %L, false)', s1, ''), 'permission denied');
 end $t$;
