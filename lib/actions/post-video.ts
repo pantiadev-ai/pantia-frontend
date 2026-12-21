@@ -3,7 +3,7 @@
    ・上げてよい人はつぶやける人と同じ（出品者・本人確認済み）。置き場所は本人の id のフォルダだけ（呼び手は決められない）
    ・署名つきの URL は1時間20本まで（videoUser）、確かめは画像の上げと同じ枠（uploadUser） */
 import { actionViewer, ActionError, assertKyc, runAction, type ActionResult, type Viewer } from "@/lib/auth";
-import { signVideoUpload, verifyVideoUpload } from "@/lib/post-video-server";
+import { discardVideo, signVideoUpload, verifyVideoUpload } from "@/lib/post-video-server";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
 
@@ -21,6 +21,15 @@ export async function prepareVideoUpload(input: unknown): Promise<ActionResult<{
   return runAction(async () => {
     const v = await begin(RULES.videoUser);
     return { ok: true, data: await signVideoUpload(v.id, input) };
+  });
+}
+
+/** やめた動画（と最初のコマの絵）を、その場で置き場から消す。本人のフォルダの、どのつぶやきも使っていない物だけ */
+export async function discardVideoUpload(input: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin(RULES.uploadUser);
+    await discardVideo(v.id, input);
+    return { ok: true };
   });
 }
 

@@ -9,9 +9,9 @@
 --     post-videos（公開）へ移す。だめなら incoming から消して断る（lib/post-video-server.ts）。
 --   ・storage.objects には方針（policy）を足さない。画面の利用者は、どちらの箱も一覧も書き込みもできない（0007 と同じ）。
 --     署名つきの URL はサーバーが決めた1つのパスにだけ書ける（他人のパスには書けない）。
---   ・パスは <投稿者の id>/<uuid>.(mp4|mov|webm)。最初のコマの絵（poster）は post-images の <投稿者の id>/<uuid>.webp（写真と同じ作り直し）。
+--   ・パスは <投稿者の id>/<uuid>.(mp4|mov)。最初のコマの絵（poster）は post-images の <投稿者の id>/<uuid>.webp（写真と同じ作り直し）。
 --   ・つぶやきに付けられる動画は、確かめを通って post-videos にある物だけ（posts_video_guard）。
---   ・大きさは 50MB（52428800）まで、形式は video/mp4・video/quicktime・video/webm。箱の設定でも止める
+--   ・大きさは 50MB（52428800）まで、形式は video/mp4・video/quicktime（WebM は受けない）。箱の設定でも止める
 --     （アプリの lib/video-meta.ts の VIDEO_MAX_BYTES・VIDEO_MIME と同じ値。postcheck 46）。
 --   ・管理画面からは、運営のキャラ（character_accounts）を選んで、そのキャラとしてつぶやく（admin_create_character_post）。
 --     本物の売手の名前ではつぶやけない。監査ログに、投稿した管理者を残す。消すのも管理画面から（admin_delete_character_post）。
@@ -19,6 +19,8 @@
 --   ・使われなくなった動画・poster・写真は、毎日の cleanup が post_media_orphans で拾って Storage から消す
 --     （やめた投稿・直接上げて確かめなかった物）。消せるのは1日より古い物だけ（書いている途中の物は消さない）。
 --   ・退会（本人の退会と運営の強制退会）では、動画と poster も purge_paths に入れて、その場で消す（withdraw_internal。6）。
+--   ・新しく付ける動画・poster・写真は、置いてから 20 時間以内の物だけ（post_media_fresh）。掃除が「拾ってから消す」までの間に
+--     古い下書きで投稿すると、保存できた物が消えるため（掃除は1日より古い物だけを拾うので、4 時間の余裕がある）。
 -- =============================================================================
 
 -- 1. 列 ---------------------------------------------------------------------------
@@ -29,7 +31,7 @@ alter table public.posts
 alter table public.posts
   add constraint posts_video_path_ok check (
     video_path is null
-    or video_path ~ ('^' || author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|mov|webm)$')),
+    or video_path ~ ('^' || author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|mov)$')),
   add constraint posts_video_poster_ok check (
     video_poster_path is null
     or (video_path is not null
@@ -46,8 +48,8 @@ grant update (video_path, video_poster_path) on public.posts to authenticated;
 -- 2. 箱 ---------------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values
-  ('post-videos',          'post-videos',          true,  52428800, array['video/mp4', 'video/quicktime', 'video/webm']),
-  ('post-videos-incoming', 'post-videos-incoming', false, 52428800, array['video/mp4', 'video/quicktime', 'video/webm'])
+  ('post-videos',          'post-videos',          true,  52428800, array['video/mp4', 'video/quicktime']),
+  ('post-videos-incoming', 'post-videos-incoming', false, 52428800, array['video/mp4', 'video/quicktime'])
 on conflict (id) do update
 set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
@@ -64,7 +66,23 @@ $$;
 revoke all on function public.post_video_stored(text) from public, anon;
 grant execute on function public.post_video_stored(text) to authenticated, service_role;
 
--- 動画を付ける・替えるときは、確かめを通った物だけ。利用者が動画を替えたら「編集済み」にする
+-- 新しく付ける物が、置いてから 20 時間以内か（置き場に無い物は、ここでは止めない。動画は post_video_stored が止める）
+create or replace function public.post_media_fresh(p_bucket text, p_path text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p_bucket in ('post-videos', 'post-images') and not exists (
+    select 1 from storage.objects o
+    where o.bucket_id = p_bucket and o.name = p_path and o.created_at < now() - interval '20 hours');
+$$;
+revoke all on function public.post_media_fresh(text, text) from public, anon;
+grant execute on function public.post_media_fresh(text, text) to authenticated, service_role;
+
+-- 動画を付ける・替えるときは、確かめを通った物だけ。新しく付ける動画・poster・写真は 20 時間以内の物だけ。
+-- 利用者が動画を替えたら「編集済み」にする
 -- （is_end_user を使うので security definer にしない。posts_guard のあとに走る）
 create or replace function public.posts_video_guard()
 returns trigger
@@ -75,9 +93,26 @@ begin
   -- 形の違うパスは check（posts_video_path_ok）が断る。ここでは形の合うパスだけ、置き場にあるかを見る
   if new.video_path is not null
      and (tg_op = 'INSERT' or new.video_path is distinct from old.video_path)
-     and new.video_path ~ ('^' || new.author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|mov|webm)$')
+     and new.video_path ~ ('^' || new.author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|mov)$')
      and not public.post_video_stored(new.video_path) then
     raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 古い下書き（置いてから 20 時間を超えた物）は付けない。掃除が消す前に照らした物を、あとから付けると消えるため
+  if new.video_path is not null
+     and (tg_op = 'INSERT' or new.video_path is distinct from old.video_path)
+     and not public.post_media_fresh('post-videos', new.video_path) then
+    raise exception 'pantia:media_expired' using errcode = '22023';
+  end if;
+  if new.video_poster_path is not null
+     and (tg_op = 'INSERT' or new.video_poster_path is distinct from old.video_poster_path)
+     and not public.post_media_fresh('post-images', new.video_poster_path) then
+    raise exception 'pantia:media_expired' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from unnest(coalesce(new.image_paths, '{}'::text[])) x
+    where not (x = any (case when tg_op = 'INSERT' then '{}'::text[] else coalesce(old.image_paths, '{}'::text[]) end))
+      and not public.post_media_fresh('post-images', x)) then
+    raise exception 'pantia:media_expired' using errcode = '22023';
   end if;
   if tg_op = 'UPDATE' and public.is_end_user()
      and (new.video_path is distinct from old.video_path or new.video_poster_path is distinct from old.video_poster_path) then
@@ -87,7 +122,7 @@ begin
 end;
 $$;
 revoke all on function public.posts_video_guard() from public;
-create trigger posts_video_guard before insert or update of video_path, video_poster_path on public.posts
+create trigger posts_video_guard before insert or update of video_path, video_poster_path, image_paths on public.posts
   for each row execute function public.posts_video_guard();
 
 -- 4. 管理画面から、キャラとしてつぶやく（管理者だけ）。本文・写真・動画の形は表の check と trigger が確かめる

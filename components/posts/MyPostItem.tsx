@@ -76,11 +76,14 @@ export default function MyPostItem({
     );
   }
 
+  // やめたら、編集の前の値に戻す。上げている最中の写真・動画の欄は消え、その結果は戻した値に足されない（ImageUploader・VideoPicker）
   function cancel() {
     setText(post.body);
     setImages(post.images);
     setVideo(post.video);
     setListingId(post.listingId ?? "");
+    setImageBusy(false);
+    setVideoBusy(false);
     setEditing(false);
   }
 

@@ -18,7 +18,7 @@ export const avatarImage = (p: string | null | undefined) => publicImageUrl("ava
 export const postImage = (p: string | null | undefined) => publicImageUrl("post-images", p);
 
 /** つぶやきの動画のパスの形（DB の posts_video_path_ok と同じ。確かめを通った物だけが post-videos にある） */
-export const VIDEO_PATH_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov|webm)$/;
+export const VIDEO_PATH_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov)$/;
 
 /** つぶやきの動画の公開 URL（post-videos の箱）。パスが無い・形が違うときは null */
 export function postVideo(path: string | null | undefined): string | null {

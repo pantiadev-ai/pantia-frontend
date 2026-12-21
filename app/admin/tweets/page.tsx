@@ -159,9 +159,15 @@ export default async function AdminTweetsPage({ searchParams }: PageProps<"/admi
                       <td className="adm-muted">{dateTimeJst(p.created_at)}</td>
                       <td>
                         <div className="adm-actions">
-                          {p.status !== "hidden" && (
+                          {/* 公開のページは、確認中（held）を投稿者本人にしか見せない（管理者でも 404）。公開中の物だけ開ける */}
+                          {p.status === "visible" && (
                             <Link href={`/tweets/${p.id}`} className="action-btn" target="_blank">
                               開く
+                            </Link>
+                          )}
+                          {p.status === "held" && (
+                            <Link href="/admin/moderation" className="action-btn">
+                              確認待ちへ
                             </Link>
                           )}
                           <ActionButton

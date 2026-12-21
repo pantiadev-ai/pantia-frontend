@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { admin, lit, loginAs, sql } from "./_db";
 import { e2eEnv } from "./_env";
+import { pngImage } from "./_b";
 import { acceptDialogs, freshSeller, rnd, seedPost } from "./_c";
 import { act, asAdmin, auditOf } from "./_d";
 import { expect, test } from "./_fixtures";
@@ -143,16 +144,18 @@ test.describe("つぶやきの動画", () => {
     await expect.poll(() => stored("post-videos", seller.id)).toBe(0);
   });
 
-  test("編集で動画を上げている最中に「やめる」を押すと、あとで上げ終わっても、その動画は付かない", async ({ page, context }) => {
+  test("編集で動画を上げている最中に「やめる」を押すと、その動画は付かず、公開の箱にも置かれない（incoming からも消える）", async ({ page, context }) => {
     test.setTimeout(120_000);
     const seller = await freshSeller("pv-cancel");
     const body = `編集をやめる ${rnd()}`;
     const id = await seedPost(seller, body);
     await loginAs(context, seller);
     // 動画の上げを3秒遅らせて、その間に「やめる」を押す
+    let uploaded = false;
     await page.route("**/storage/v1/object/upload/sign/post-videos-incoming/**", async (route) => {
       await new Promise((r) => setTimeout(r, 3_000));
       await route.continue();
+      uploaded = true;
     });
     await page.goto("/mypage/tweets");
     const item = page.locator(".tweet-log-item", { hasText: body });
@@ -161,16 +164,70 @@ test.describe("つぶやきの動画", () => {
     await expect(item.locator(".pp-vpick-busy")).toBeVisible();
     await expect(item.locator(".pt-uploader-add"), "動画を上げている間は写真を足せない").toBeDisabled();
     await item.getByRole("button", { name: "やめる" }).click();
-    // 裏で上げ終わる（確かめを通って公開の箱へ移り、最初のコマの絵も上がる）まで待つ。直す前は、ここで親に動画が戻っていた
-    await expect.poll(() => stored("post-videos", seller.id), { timeout: 45_000 }).toBe(1);
-    await expect.poll(() => stored("post-images", seller.id), { timeout: 30_000 }).toBe(1);
-    await page.waitForTimeout(6_000);
+    // 裏の上げが終わるまで待つ。やめたあとは、確かめ（公開の箱へ移す）も絵の上げもせず、上げた物は incoming から消す
+    await expect.poll(() => uploaded, { timeout: 45_000 }).toBe(true);
+    await page.waitForTimeout(8_000);
+    expect(await stored("post-videos-incoming", seller.id), "やめた動画は incoming にも残らない").toBe(0);
+    expect(await stored("post-videos", seller.id), "公開の箱には移らない").toBe(0);
+    expect(await stored("post-images", seller.id), "最初のコマの絵も上げない").toBe(0);
     await item.getByRole("button", { name: "編集" }).click();
     await expect(item.locator(".pp-vpick video"), "やめた動画は編集の欄に戻ってこない").toHaveCount(0);
     await item.getByRole("button", { name: "保存する" }).click();
     await expect(item.getByRole("button", { name: "編集" })).toBeVisible();
     const [row] = await sql<{ video_path: string | null }>(`select video_path from public.posts where id = ${lit(id)}`);
     expect(row?.video_path ?? null, "保存しても動画は付かない").toBeNull();
+  });
+  test("WebM の動画を選ぶと「MP4 か MOV」と出て、上がらない", async ({ page, context }) => {
+    const seller = await freshSeller("pv-webm");
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    await page.getByRole("button", { name: "動画を追加" }).click();
+    expect(await page.getByLabel("動画を選ぶ").getAttribute("accept"), "選ぶ欄に WebM を出さない").not.toContain("webm");
+    await page.getByLabel("動画を選ぶ").setInputFiles({ name: "clip.webm", mimeType: "video/webm", buffer: LOC_WEBM });
+    await expect(page.locator(".pp-vpick-error")).toContainText("MP4 か MOV の動画を選んでください。");
+    expect(await stored("post-videos-incoming", seller.id)).toBe(0);
+    expect(await stored("post-videos", seller.id)).toBe(0);
+  });
+
+  test("動画つきのつぶやきの編集で動画を外し、写真を上げている最中に「やめる」を押すと、上げ終わった写真は足されない", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-imgcancel");
+    const video = `${seller.id}/${crypto.randomUUID()}.mov`;
+    const up = await admin().storage.from("post-videos").upload(video, LOC_MOV, { contentType: "video/quicktime" });
+    expect(up.error).toBeNull();
+    const body = `動画のつぶやき ${rnd()}`;
+    await sql(`insert into public.posts (author_id, body, video_path) values (${lit(seller.id)}, ${lit(body)}, ${lit(video)})`);
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    const item = page.locator(".tweet-log-item", { hasText: body });
+    await item.getByRole("button", { name: "編集" }).click();
+    await item.getByRole("button", { name: "動画を外す" }).click();
+    // 写真の上げ（server action の POST）を3秒遅らせ、送り始めてから「やめる」を押す
+    let requested = false;
+    let sent = false;
+    await page.route("**/mypage/tweets", async (route) => {
+      const req = route.request();
+      if (req.method() !== "POST" || !req.headers()["next-action"]) return route.continue();
+      requested = true;
+      await new Promise((r) => setTimeout(r, 3_000));
+      await route.continue();
+      sent = true;
+    });
+    await item.locator('input[type="file"][accept^="image"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await pngImage("#9cf", 600, 800) });
+    await expect.poll(() => requested, { timeout: 30_000 }).toBe(true);
+    await item.getByRole("button", { name: "やめる" }).click();
+    await expect.poll(() => sent, { timeout: 30_000 }).toBe(true);
+    await page.waitForTimeout(3_000);
+    await page.unroute("**/mypage/tweets");
+    await item.getByRole("button", { name: "編集" }).click();
+    await expect(item.locator(".pp-vpick video"), "動画は元のまま").toHaveCount(1);
+    await expect(item.locator(".pt-uploader-item"), "やめたあとに上がった写真は足されない").toHaveCount(0);
+    await item.getByRole("button", { name: "保存する" }).click();
+    await expect(item.getByRole("button", { name: "編集" })).toBeVisible();
+    const [row] = await sql<{ video_path: string | null; image_paths: string[] }>(
+      `select video_path, image_paths from public.posts where author_id = ${lit(seller.id)} and body = ${lit(body)}`,
+    );
+    expect(row).toEqual({ video_path: video, image_paths: [] });
   });
 });
 
@@ -194,15 +251,15 @@ test.describe("管理画面からキャラとしてつぶやく", () => {
 
     const body = `キャラの動画 ${rnd()}`;
     await page.getByRole("textbox", { name: "つぶやきの本文" }).fill(body);
-    await pickVideo(page, { name: "clip.webm", mimeType: "video/webm", buffer: LOC_WEBM });
+    await pickVideo(page, { name: "clip.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
     await page.getByRole("button", { name: "つぶやく" }).click();
     await expect(page.locator(".pt-msg.ok")).toContainText("キャラとしてつぶやきました。");
 
     const post = await postOf(chara.id, body);
-    expect(post.video_path).toMatch(new RegExp(`^${chara.id}/${UUID}\\.webm$`));
+    expect(post.video_path).toMatch(new RegExp(`^${chara.id}/${UUID}\\.mov$`));
     const res = await request.get(publicVideo(post.video_path!));
     expect(res.status()).toBe(200);
-    expect((await res.body()).includes(LAT), "WebM の LOCATION も残らない").toBe(false);
+    expect((await res.body()).includes(LAT), "緯度経度が残っていない").toBe(false);
     expect(await auditOf(post.id)).toContainEqual({ action: "post.character_create", actor_id: adm.id });
 
     // 公開の画面ではキャラの名前で出る
@@ -266,9 +323,9 @@ test.describe("退会したときの動画", () => {
     test.setTimeout(90_000);
     const seller = await freshSeller("pv-wd");
     // 確かめを通った動画と絵が置いてある形（中身はこの試験では見ない）
-    const video = `${seller.id}/${crypto.randomUUID()}.webm`;
+    const video = `${seller.id}/${crypto.randomUUID()}.mov`;
     const poster = `${seller.id}/${crypto.randomUUID()}.webp`;
-    const up1 = await admin().storage.from("post-videos").upload(video, LOC_WEBM, { contentType: "video/webm" });
+    const up1 = await admin().storage.from("post-videos").upload(video, LOC_MOV, { contentType: "video/quicktime" });
     expect(up1.error).toBeNull();
     const up2 = await admin().storage.from("post-images").upload(poster, Buffer.from("RIFF\0\0\0\0WEBPVP8 "), { contentType: "image/webp" });
     expect(up2.error).toBeNull();
@@ -286,5 +343,23 @@ test.describe("退会したときの動画", () => {
 
     expect(await stored("post-videos", seller.id), "動画が置き場から消える").toBe(0);
     expect(await stored("post-images", seller.id), "最初のコマの絵も消える").toBe(0);
+  });
+});
+
+test.describe("管理画面のつぶやきの一覧の「開く」", () => {
+  test("確かめ中（held）のつぶやきには「開く」を出さない（公開のページは本人しか読めない）。公開中には出す", async ({ page, context }) => {
+    const adm = await asAdmin(context);
+    const chara = await freshSeller("pv-held");
+    const r = await admin().rpc("admin_mark_character", { p_admin: adm.id, p_user: chara.id, p_note: "E2E のキャラ" });
+    if (r.error) throw new Error(`キャラの印を付けられませんでした: ${r.error.message}`);
+    const tag = rnd();
+    await seedPost(chara, `公開中 ${tag}`);
+    const held = await seedPost(chara, `確かめ中 ${tag}`);
+    await sql(`update public.posts set status = 'held' where id = ${lit(held)}`);
+    await page.goto(`/admin/tweets?as=${chara.id}`);
+    await expect(page.getByRole("row").filter({ hasText: `公開中 ${tag}` }).getByRole("link", { name: "開く" })).toHaveCount(1);
+    const heldRow = page.getByRole("row").filter({ hasText: `確かめ中 ${tag}` });
+    await expect(heldRow).toHaveCount(1);
+    await expect(heldRow.getByRole("link", { name: "開く" }), "開いても 404 になる所へは案内しない").toHaveCount(0);
   });
 });

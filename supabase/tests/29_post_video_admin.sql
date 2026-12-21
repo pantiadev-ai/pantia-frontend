@@ -1,5 +1,5 @@
 -- 29 つぶやきの動画と、管理画面からキャラとしてつぶやく（0038）
--- 決まり: 動画は確かめを通って post-videos にある物だけ・パスは <投稿者の id>/<uuid>.(mp4|mov|webm)・写真とは一緒にしない・
+-- 決まり: 動画は確かめを通って post-videos にある物だけ・パスは <投稿者の id>/<uuid>.(mp4|mov)・写真とは一緒にしない・
 --         poster は動画があるときだけ・箱は 50MB と3つの形式・画面から storage に直接は書けない。
 --         管理画面からはキャラだけを選んでつぶやけて、監査ログに管理者が残る。消すのもキャラのつぶやきだけ。
 --         使われなくなった置き場の物を、1日より古い物だけ拾う。
@@ -23,7 +23,7 @@ declare
   v1 text; v2 text; v3 text; v4 text; vin text; pst text; pst2 text; pst3 text; img text; img2 text;
   p1 uuid; p2 uuid; cp uuid; cp2 uuid; cp3 uuid; cp4 uuid; cp5 uuid; cp6 uuid; lst uuid; lst2 uuid;
   res text; j jsonb;
-  w1 uuid; w2 uuid; wv1 text; wv2 text; wp1 text; wp2 text;
+  w1 uuid; w2 uuid; wv1 text; wv2 text; wp1 text; wp2 text; xv1 text; xv2 text; xp text; xi text; xc text;
   o_in_old text; o_in_new text; o_vid_used text; o_vid_old text; o_vid_new text; o_img_used text; o_img_poster text; o_img_old text;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -37,7 +37,7 @@ begin
 
   v1 := pg_temp.vpath(s1, 'mp4');
   v2 := pg_temp.vpath(s1, 'mov');
-  v3 := pg_temp.vpath(c1, 'webm');
+  v3 := pg_temp.vpath(c1, 'mov');
   v4 := pg_temp.vpath(c1, 'mp4');
   pst3 := c1::text || '/' || gen_random_uuid()::text || '.webp';
   img2 := c1::text || '/' || gen_random_uuid()::text || '.webp';
@@ -52,12 +52,12 @@ begin
   perform pg_temp.stored('post-videos-incoming', vin);
 
   -- V01 箱の設定 -------------------------------------------------------------------
-  perform pg_temp.eq('V01 post-videos は公開・50MB・3つの形式', null, 'postgres',
+  perform pg_temp.eq('V01 post-videos は公開・50MB・2つの形式（MP4・MOV）', null, 'postgres',
     $q$select public::text || '/' || file_size_limit || '/' || array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'post-videos'$q$,
-    'true/52428800/video/mp4,video/quicktime,video/webm');
-  perform pg_temp.eq('V01b post-videos-incoming は非公開・50MB・3つの形式', null, 'postgres',
+    'true/52428800/video/mp4,video/quicktime');
+  perform pg_temp.eq('V01b post-videos-incoming は非公開・50MB・2つの形式（MP4・MOV）', null, 'postgres',
     $q$select public::text || '/' || file_size_limit || '/' || array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'post-videos-incoming'$q$,
-    'false/52428800/video/mp4,video/quicktime,video/webm');
+    'false/52428800/video/mp4,video/quicktime');
   perform pg_temp.ng('V01c 画面の利用者は post-videos に直接は書けない（方針が無い）', s1, 'authenticated',
     format('insert into storage.objects (bucket_id, name) values (%L, %L)', 'post-videos', pg_temp.vpath(s1)), 'row-level security');
   perform pg_temp.ng('V01d 画面の利用者は incoming にも直接は書けない', s1, 'authenticated',
@@ -78,8 +78,10 @@ begin
     format('insert into public.posts (body, video_path) values (%L, %L)', '無い', pg_temp.vpath(s1)), 'pantia:bad_request');
   perform pg_temp.ng('V02f 他人のフォルダの動画は付けられない', s2, 'authenticated',
     format('insert into public.posts (body, video_path) values (%L, %L)', '他人の', v2), 'posts_video_path_ok');
-  perform pg_temp.ng('V02g 動画の拡張子は mp4・mov・webm だけ', s1, 'authenticated',
+  perform pg_temp.ng('V02g 動画の拡張子は mp4・mov だけ（avi）', s1, 'authenticated',
     format('insert into public.posts (body, video_path) values (%L, %L)', 'avi', pg_temp.vpath(s1, 'avi')), 'posts_video_path_ok');
+  perform pg_temp.ng('V02i WebM は受けない（拡張子の決まりで断る）', s1, 'authenticated',
+    format('insert into public.posts (body, video_path) values (%L, %L)', 'webm', pg_temp.vpath(s1, 'webm')), 'posts_video_path_ok');
   perform pg_temp.ng('V02h フォルダの外を指すパスは断る', s1, 'authenticated',
     format('insert into public.posts (body, video_path) values (%L, %L)', '上へ', s1::text || '/../' || gen_random_uuid()::text || '.mp4'), 'posts_video_path_ok');
   perform pg_temp.ng('V02i 写真と動画は一緒に付けない', s1, 'authenticated',
@@ -121,7 +123,7 @@ begin
   lst2 := pg_temp.listing(s1);
   perform pg_temp.ng('A01d ほかの売手の商品は紐づけられない', null, 'service_role', pg_temp.mkpost(adm, c1, '他人の商品', p_listing => lst2), 'pantia:bad_request');
   perform pg_temp.ng('A01e 確かめの前の動画は付けられない', null, 'service_role',
-    pg_temp.mkpost(adm, c1, '未確認', p_video => pg_temp.vpath(c1, 'webm')), 'pantia:bad_request');
+    pg_temp.mkpost(adm, c1, '未確認', p_video => pg_temp.vpath(c1, 'mov')), 'pantia:bad_request');
   perform pg_temp.ng('A01f 本文の決まり（140字まで）は同じ', null, 'service_role', pg_temp.mkpost(adm, c1, repeat('あ', 141)), 'check constraint');
   res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, E'キャラの #新作 動画', p_video => v3, p_listing => lst));
   perform pg_temp.chk('A01g キャラの名前でつぶやける（動画・商品つき）', res !~ '^ERR', res);
@@ -185,16 +187,19 @@ begin
   -- O01 使われなくなった置き場の物 ------------------------------------------------------
   o_in_old := pg_temp.vpath(s1);   perform pg_temp.stored('post-videos-incoming', o_in_old, '2 days');
   o_in_new := pg_temp.vpath(s1);   perform pg_temp.stored('post-videos-incoming', o_in_new);
-  o_vid_used := pg_temp.vpath(s1); perform pg_temp.stored('post-videos', o_vid_used, '2 days');
+  o_vid_used := pg_temp.vpath(s1); perform pg_temp.stored('post-videos', o_vid_used);
   o_vid_old := pg_temp.vpath(s1);  perform pg_temp.stored('post-videos', o_vid_old, '2 days');
   o_vid_new := pg_temp.vpath(s1);  perform pg_temp.stored('post-videos', o_vid_new);
-  o_img_used := s1::text || '/' || gen_random_uuid()::text || '.webp';   perform pg_temp.stored('post-images', o_img_used, '2 days');
-  o_img_poster := s1::text || '/' || gen_random_uuid()::text || '.webp'; perform pg_temp.stored('post-images', o_img_poster, '2 days');
+  o_img_used := s1::text || '/' || gen_random_uuid()::text || '.webp';   perform pg_temp.stored('post-images', o_img_used);
+  o_img_poster := s1::text || '/' || gen_random_uuid()::text || '.webp'; perform pg_temp.stored('post-images', o_img_poster);
   o_img_old := s1::text || '/' || gen_random_uuid()::text || '.webp';    perform pg_temp.stored('post-images', o_img_old, '2 days');
   perform pg_temp.ok('O01 （下ごしらえ）使っている動画と poster', s1, 'authenticated',
     format('insert into public.posts (body, video_path, video_poster_path) values (%L, %L, %L)', '使用中', o_vid_used, o_img_poster));
   perform pg_temp.ok('O01a （下ごしらえ）使っている写真', s1, 'authenticated',
     format('insert into public.posts (body, image_paths) values (%L, array[%L])', '写真', o_img_used));
+  -- 付けたあとで古くなった形（上げてから20時間を超えた物は、新しくは付けられない。X01）
+  update storage.objects set created_at = now() - interval '2 days'
+  where bucket_id in ('post-videos', 'post-images') and name in (o_vid_used, o_img_used, o_img_poster);
   j := pg_temp.val(null, 'service_role', 'select public.post_media_orphans(1000)::text')::jsonb;
   perform pg_temp.chk('O01b incoming は1日より古い物だけ拾う', j -> 'post-videos-incoming' ? o_in_old and not (j -> 'post-videos-incoming' ? o_in_new), j::text);
   perform pg_temp.chk('O01c 動画は、使っていない古い物だけ拾う',
@@ -202,11 +207,29 @@ begin
   perform pg_temp.chk('O01d 写真は、写真にも poster にも使っていない古い物だけ拾う',
     j -> 'post-images' ? o_img_old and not (j -> 'post-images' ? o_img_used) and not (j -> 'post-images' ? o_img_poster), j::text);
 
+  -- X01 上げてから20時間を超えた動画・絵・写真は、新しくは付けられない（掃除は1日より古くて使われていない物を拾う。拾ってから消すまでの間に付けて、消されないように）
+  xv1 := pg_temp.vpath(s1); perform pg_temp.stored('post-videos', xv1, '21 hours');
+  xv2 := pg_temp.vpath(s1); perform pg_temp.stored('post-videos', xv2);
+  xp := s1::text || '/' || gen_random_uuid()::text || '.webp'; perform pg_temp.stored('post-images', xp, '21 hours');
+  xi := s1::text || '/' || gen_random_uuid()::text || '.webp'; perform pg_temp.stored('post-images', xi, '21 hours');
+  perform pg_temp.ng('X01 上げてから20時間を超えた動画は付けられない', s1, 'authenticated',
+    format('insert into public.posts (body, video_path) values (%L, %L)', '古い動画', xv1), 'media_expired');
+  perform pg_temp.ng('X01b 20時間を超えた最初のコマの絵は付けられない', s1, 'authenticated',
+    format('insert into public.posts (body, video_path, video_poster_path) values (%L, %L, %L)', '古い絵', xv2, xp), 'media_expired');
+  perform pg_temp.ng('X01c 20時間を超えた写真は付けられない', s1, 'authenticated',
+    format('insert into public.posts (body, image_paths) values (%L, array[%L])', '古い写真', xi), 'media_expired');
+  xc := pg_temp.vpath(c1); perform pg_temp.stored('post-videos', xc, '21 hours');
+  perform pg_temp.ng('X01d 管理画面からキャラとしてつぶやくときも同じ', null, 'service_role', pg_temp.mkpost(adm, c1, '古い', p_video => xc), 'media_expired');
+  perform pg_temp.ok('X01e 新しい動画は付けられる', s1, 'authenticated',
+    format('insert into public.posts (body, video_path) values (%L, %L)', '新しい動画', xv2));
+  perform pg_temp.ok('X01f 付けてある動画が古くなっても、本文は直せる', s1, 'authenticated',
+    format('update public.posts set body = %L where video_path = %L', '直した', o_vid_used));
+
   -- W01 退会（本人の退会と、運営の強制退会）で、動画と最初のコマの絵も置き場から消す対象に入る ----------------------
   w1 := pg_temp.mkuser('退会する人', 'seller');
   w2 := pg_temp.mkuser('強制退会の人', 'seller');
   wv1 := pg_temp.vpath(w1, 'mov');  perform pg_temp.stored('post-videos', wv1);
-  wv2 := pg_temp.vpath(w2, 'webm'); perform pg_temp.stored('post-videos', wv2);
+  wv2 := pg_temp.vpath(w2, 'mp4');  perform pg_temp.stored('post-videos', wv2);
   wp1 := w1::text || '/' || gen_random_uuid()::text || '.webp';
   wp2 := w2::text || '/' || gen_random_uuid()::text || '.webp';
   perform pg_temp.ok('W01 （下ごしらえ）動画つきのつぶやき', w1, 'authenticated',

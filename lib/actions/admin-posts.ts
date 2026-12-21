@@ -14,7 +14,7 @@ import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/
 import { dbCode } from "@/lib/db-errors";
 import { ImageError, processImage } from "@/lib/images";
 import { IMAGE_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo } from "@/lib/post-input";
-import { removeVideos, signVideoUpload, verifyVideoUpload } from "@/lib/post-video-server";
+import { discardVideo, removeVideos, signVideoUpload, verifyVideoUpload } from "@/lib/post-video-server";
 import { isUuid } from "@/lib/search";
 import { publicImageUrl } from "@/lib/storage";
 import { putImage, removeImages } from "@/lib/storage-server";
@@ -78,6 +78,16 @@ export async function adminFinalizeCharacterVideo(path: unknown, actAs: unknown)
     await begin();
     const id = await character(actAs);
     return { ok: true, data: await verifyVideoUpload(id, path) };
+  });
+}
+
+/** やめたキャラの動画（と最初のコマの絵）を、その場で置き場から消す。キャラのフォルダの、どのつぶやきも使っていない物だけ */
+export async function adminDiscardCharacterVideo(input: unknown, actAs: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    await begin();
+    const id = await character(actAs);
+    await discardVideo(id, input);
+    return { ok: true };
   });
 }
 

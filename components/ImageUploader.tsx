@@ -2,7 +2,7 @@
 /* 画像を選んで上げる部品。送る前に手元で長辺 2048px・JPEG に縮める（送る量を減らし、server action の上限 4MB に収める）。
    本当の確認と作り直し（形式・大きさ・EXIF を落とす）はサーバーでやる（lib/actions/upload.ts）。
    value は置き場所のパスと表示用の URL の組。並べ替えは左右の矢印で。 */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { uploadImage, type UploadKind } from "@/lib/actions/upload";
 
 export type UploadedImage = { path: string; url: string };
@@ -72,6 +72,15 @@ export default function ImageUploader({
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 欄が消えたあと（編集をやめた、など）は、次の写真を送らず、上げ終わった結果も親に渡さない
+  // （渡すと、戻した値に写真が足される。上げた物は使われないので、毎日の cleanup が消す）
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   async function pick(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -81,6 +90,7 @@ export default function ImageUploader({
     let next = [...value];
     try {
       for (const f of Array.from(files).slice(0, Math.max(0, max - next.length))) {
+        if (!alive.current) break;
         // 画像でない物・縮められなかった大きい物は送らない（送ると server action の上限で落ち、通信の失敗に見える）
         if (!/^image\/(jpeg|png|webp)$/.test(f.type)) {
           setError("JPEG・PNG・WebP の画像だけ使えます。");
@@ -96,6 +106,7 @@ export default function ImageUploader({
         if (threadId) fd.set("threadId", threadId);
         fd.set("file", blob, "image.jpg");
         const r = await upload(fd);
+        if (!alive.current) break;
         if (!r.ok) {
           setError(r.error);
           break;
@@ -106,9 +117,9 @@ export default function ImageUploader({
         }
       }
     } catch {
-      setError("画像を送れませんでした。電波の良い所で、もう一度お試しください。");
+      if (alive.current) setError("画像を送れませんでした。電波の良い所で、もう一度お試しください。");
     } finally {
-      setBusy(false);
+      if (alive.current) setBusy(false);
       onBusy?.(false);
       if (input.current) input.current.value = "";
     }

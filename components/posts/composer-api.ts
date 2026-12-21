@@ -3,7 +3,7 @@
    actAs は各関数の最後の引数で渡す（写真の上げは FormData の "actAs"）。だれとして書いてよいかは、送り先の server action が確かめる。 */
 import type { ActionResult } from "@/lib/action-result";
 import { createPost, type PostInput } from "@/lib/actions/posts";
-import { finalizeVideoUpload, prepareVideoUpload } from "@/lib/actions/post-video";
+import { discardVideoUpload, finalizeVideoUpload, prepareVideoUpload } from "@/lib/actions/post-video";
 import { uploadImage } from "@/lib/actions/upload";
 import type { VideoExt } from "@/lib/video-meta";
 
@@ -14,6 +14,8 @@ export type PostComposerApi = {
   uploadImage: (form: FormData) => Promise<ActionResult<{ path: string; url: string }>>;
   prepareVideo: (input: VideoPrepare, actAs?: string) => Promise<ActionResult<{ path: string; token: string }>>;
   finalizeVideo: (path: string, actAs?: string) => Promise<ActionResult<{ path: string; url: string }>>;
+  /** やめた動画（欄が消えたあとに上げ終わった物）を、その場で消す。無い送り先では、毎日の cleanup が消す */
+  discardVideo?: (input: { path: string; posterPath?: string | null }, actAs?: string) => Promise<ActionResult>;
 };
 
 /** 出品者本人の送り先 */
@@ -22,4 +24,5 @@ export const SELLER_API: PostComposerApi = {
   uploadImage,
   prepareVideo: prepareVideoUpload,
   finalizeVideo: finalizeVideoUpload,
+  discardVideo: discardVideoUpload,
 };

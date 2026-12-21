@@ -3,7 +3,7 @@
    どれも利用者の権限（RLS）で書く。作者・本人確認・出品者であること・紐づける商品が自分の物かは RLS でも止まる。
    ここでは先に同じ確認をして、わかりやすい文を返す。スパムの判定（spam_hold）で held になったら「確認のあと公開」と返す。
    画像は ImageUploader が置いた <本人の id>/<uuid>.webp のパスだけを受け取る（DB の paths_ok でも止まる）。
-   動画は確かめを通って post-videos に移った <本人の id>/<uuid>.(mp4|mov|webm) だけ（lib/actions/post-video.ts。DB の posts_video_guard でも止まる）。
+   動画は確かめを通って post-videos に移った <本人の id>/<uuid>.(mp4|mov) だけ（lib/actions/post-video.ts。DB の posts_video_guard でも止まる）。
    動画は1本まで、写真とは一緒にしない。消した・替えた動画と poster は置き場からも消す。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";

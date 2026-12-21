@@ -90,6 +90,29 @@ export async function verifyVideoUpload(owner: string, rawPath: unknown): Promis
   return { path, url: postVideo(path) ?? "" };
 }
 
+const POSTER_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.webp$/;
+
+export const VideoDiscardSchema = z
+  .object({
+    path: z.string().regex(VIDEO_PATH_RE),
+    posterPath: z.string().regex(POSTER_RE).nullable().optional(),
+  })
+  .strict();
+
+/** やめた動画（欄が消えたあと＝編集をやめた・キャラを替えたあとに上げ終わった物）を、その場で消す。
+   incoming の物は消し、公開の箱の動画と最初のコマの絵は、その人のどのつぶやきも使っていない物だけ消す（dropUnusedPostMedia）。
+   消せるのは owner のフォルダの物だけ（他人の物は形で断る）。消せなくても、毎日の cleanup が拾う */
+export async function discardVideo(owner: string, input: unknown): Promise<void> {
+  ownerOk(owner);
+  const parsed = VideoDiscardSchema.safeParse(input);
+  if (!parsed.success) throw new ActionError("動画の形が違います。");
+  const { path, posterPath } = parsed.data;
+  if (!path.startsWith(`${owner}/`) || (posterPath && !posterPath.startsWith(`${owner}/`))) throw new ActionError("動画の形が違います。");
+  const r = await createServiceClient().storage.from(VIDEO_INCOMING).remove([path]);
+  if (r.error) console.error("[video] やめた動画を incoming から消せませんでした", r.error.message);
+  await dropUnusedPostMedia(owner, { videos: [path], images: posterPath ? [posterPath] : [] });
+}
+
 /** つぶやきから外れた写真・最初のコマの絵（post-images）と動画（post-videos）のうち、その人のどのつぶやきも使っていない物だけを
    置き場から消す。同じパスを2つのつぶやきが使っていても（送り直しで2つできた、など）、片方を消したときにもう片方を壊さない。
    パスは作者のフォルダにしか置けない（posts の check）ので、照らすのは作者のつぶやきだけ。行を消した・書き換えたあとに呼ぶ。

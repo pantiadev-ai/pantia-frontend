@@ -2,6 +2,7 @@
    キャラの印があるかを server action と DB の両方で確かめる（lib/actions/admin-posts.ts）。 */
 import type { PostComposerApi } from "@/components/posts/composer-api";
 import {
+  adminDiscardCharacterVideo,
   adminFinalizeCharacterVideo,
   adminPrepareCharacterVideo,
   adminUploadCharacterPostImage,
@@ -13,4 +14,5 @@ export const ADMIN_POST_API: PostComposerApi = {
   uploadImage: adminUploadCharacterPostImage,
   prepareVideo: adminPrepareCharacterVideo,
   finalizeVideo: adminFinalizeCharacterVideo,
+  discardVideo: adminDiscardCharacterVideo,
 };
