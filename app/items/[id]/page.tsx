@@ -39,6 +39,7 @@ import {
   PROXY_FEE_NAME,
   PROXY_NAME,
   boxShipFee,
+  proxyFeeYen,
   type ShipMethod,
 } from "@/lib/shipping";
 import Gallery from "@/components/catalogue/Gallery";
@@ -319,7 +320,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
                 <SellerProxySwitch
                   initial={item.anonymousOnly}
                   seller={`この商品は${PROXY_NAME}で届きます（費用は出品者の負担）`}
-                  other={`＋${PROXY_FEE_NAME} ${yen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
+                  other={`＋${PROXY_FEE_NAME} ${proxyFeeYen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
                 />
               </span>
             </div>

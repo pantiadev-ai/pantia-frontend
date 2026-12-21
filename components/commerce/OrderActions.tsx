@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 import { FormMessage, useAction } from "@/components/useAction";
 import { startThread } from "@/lib/actions/chat";
 import { completeOrder, postReview, prepareOrder, sellerCancelOrder, shipOrder } from "@/lib/actions/orders";
-import { CARRIERS } from "@/lib/labels";
+import { shipCarrierChoices } from "@/lib/labels";
 import { CANCEL_MONEY_UNREAD, cancelShownText, type CancelShown } from "@/lib/shipping";
 
 /** defaultCarrier: 購入者が選んだ配送方法の配送会社（郵便局留めなら日本郵便）。最初から選んでおく */
@@ -124,7 +124,7 @@ export function SellerActions({
                       </label>
                       <select id="ship-carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
                         <option value="">選んでください</option>
-                        {CARRIERS.map((c) => (
+                        {shipCarrierChoices(defaultCarrier).map((c) => (
                           <option key={c.value} value={c.value}>
                             {c.label}
                           </option>

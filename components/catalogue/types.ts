@@ -56,4 +56,7 @@ export type Quote = {
   extrasFee: number;
   subtotal: number;
   total: number;
+  /** 買えるか（「代理配送で送る」の出品で、今の率と代理配送料では出品者の入金額が 0 円を下回るときは false。
+      listing_quote の proxy_ok。6回目の再点検 P2） */
+  proxyOk: boolean;
 };

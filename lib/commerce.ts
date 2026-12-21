@@ -6,7 +6,7 @@ import { authorsOf, toQuote } from "@/lib/catalogue";
 import { dbMessage } from "@/lib/db-errors";
 import { displayName } from "@/lib/format";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, toPaidOptions, type PaidOption } from "@/lib/paid-options";
-import { cartProxyChanged, PROXY_NAME, PROXY_UNSET_TEXT } from "@/lib/shipping";
+import { cartProxyChanged, PROXY_NAME, PROXY_NET_TEXT, PROXY_UNSET_TEXT } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -103,6 +103,9 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
       if (quote && cartProxyChanged(r.shown_proxy, quote.anonymous ? quote.anonymousBy : null)) {
         return { ...base, quote, problem: PROXY_UNSET_TEXT, proxyChanged: true };
       }
+      // 「代理配送で送る」の出品で、今の率と代理配送料では出品者の入金額が 0 円を下回る（DB の create_checkout も止める。
+      // 6回目の再点検 P2）。行ごとの小計で見る（同じ箱のほかの物が負担を受けられる稀な場合も、ここでは止める）
+      if (quote && !quote.proxyOk) return { ...base, quote, problem: PROXY_NET_TEXT };
       return { ...base, quote };
     }),
   );

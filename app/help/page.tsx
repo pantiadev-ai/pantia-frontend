@@ -18,6 +18,7 @@ import {
   PROXY_NAME,
   autoCompleteDaysFor,
   boxShipFee,
+  proxyFeeYen,
   sellerCharge,
 } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
@@ -50,9 +51,12 @@ export default async function HelpPage() {
   // 「代理配送で送る」の受け取り額の例（個人の出品者・購入者がレターパックライトを選んだとき。式は DB の order_money・ship_seller_charge と同じ部品）
   const examplePrice = 4000;
   const exampleFee = orderMoney({ subtotal: examplePrice, shippingFee: 0, feeRate: s.feeRate }).fee;
+  // 代理配送料を読めないとき（null）は、例を出さない（前の既定の額で計算しない）
   const exampleNet =
-    orderMoney({ subtotal: examplePrice, shippingFee: LIGHT_FEE, feeRate: s.feeRate }).sellerNet -
-    sellerCharge("letterpack_light", true, "seller", s.anonymousFee);
+    s.anonymousFee === null
+      ? null
+      : orderMoney({ subtotal: examplePrice, shippingFee: LIGHT_FEE, feeRate: s.feeRate }).sellerNet -
+        sellerCharge("letterpack_light", true, "seller", s.anonymousFee);
   const available = await payMethods();
   const methods = available.map((m) => m.name).join("・");
   const payLimit = payLimitText(available);
@@ -117,7 +121,7 @@ export default async function HelpPage() {
           </Q>
           <Q q="オプションの料金は？">
             <p>
-              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。{PROXY_NAME}の{PROXY_FEE_NAME}は{yen(s.anonymousFee)}です（{ANONYMOUS_FEE_PER_BOX_SHORT}）。{PROXY_FEE_NAME}は運営が受け取り、売上には入りません。
+              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。{PROXY_NAME}の{PROXY_FEE_NAME}は{proxyFeeYen(s.anonymousFee)}です（{ANONYMOUS_FEE_PER_BOX_SHORT}）。{PROXY_FEE_NAME}は運営が受け取り、売上には入りません。
             </p>
             <p>{PROXY_BURDEN_RULE}（くわしくは<Link href="#h7">7. {PROXY_NAME}</Link>）。</p>
             <p>{shippingNetNote()}</p>
@@ -176,7 +180,7 @@ export default async function HelpPage() {
       <Section id="h6" num={6} icon="📦" title="発送・受け取り">
         <div className="pt-faq">
           <Q q="発送したら何をすればいい？（出品者）">
-            <p>取引の画面の「発送」から、配送会社（ヤマト運輸・佐川急便・日本郵便・その他）と追跡番号を入れてください。購入者に自動で知らせます。</p>
+            <p>取引の画面の「発送」から、配送会社（日本郵便）と追跡番号を入れてください。購入者に自動で知らせます。</p>
           </Q>
           <Q q="受け取ったら何をすればいい？（購入者）">
             <p>
@@ -202,7 +206,7 @@ export default async function HelpPage() {
           </Q>
           <Q q="郵便局留めの保管期限が過ぎてしまいました">
             <p>
-              保管期限が過ぎると、商品は出品者へ戻ります。この場合は購入者のご都合として扱い、原則キャンセル・返金はできません。再送を希望するときは、
+              保管期限が過ぎると、商品は出品者へ戻ります（{PROXY_NAME}の注文は運営へ戻ります）。この場合は購入者のご都合として扱い、原則キャンセル・返金はできません。再送を希望するときは、
               <Link href="/contact">お問い合わせ</Link>からご連絡ください。再送にかかる送料は購入者のご負担です。詳しくは
               <Link href="/terms#s9">利用規約 9</Link>をご覧ください。
             </p>
@@ -226,10 +230,10 @@ export default async function HelpPage() {
               {PROXY_NAME}の注文は、出品者から運営に届いたあと、運営が中身を確かめて、運営の名義でお届け先へ発送します。運営から発送したときに、配送会社と追跡番号をお知らせします（出品者には伝わりません）。
             </p>
             <p>
-              {PROXY_FEE_NAME}は{yen(s.anonymousFee)}です。{PROXY_BURDEN_RULE}。
+              {PROXY_FEE_NAME}は{proxyFeeYen(s.anonymousFee)}です。{PROXY_BURDEN_RULE}。
             </p>
             <p>
-              {PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。購入者の負担のときは、同じ出品者の商品を2点まとめて{PROXY_NAME}で買っても、1つの箱で届くので{yen(s.anonymousFee)}
+              {PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。購入者の負担のときは、同じ出品者の商品を2点まとめて{PROXY_NAME}で買っても、1つの箱で届くので{proxyFeeYen(s.anonymousFee)}
               です（出品者が違えば、箱ごとにかかります）。同じ箱の一部の注文が取り消しになったときは、{PROXY_FEE_NAME}は取引中の残りの注文に付け替え、残りが無いときに返金します。
             </p>
           </Q>
@@ -239,10 +243,10 @@ export default async function HelpPage() {
               <strong>購入者の負担のとき</strong>（出品者が「{PROXY_NAME}で送る」を選んでいない商品で、購入者が{PROXY_NAME}を選んだとき）
             </p>
             <p>
-              ・{PROXY_NAME}＋着払い：商品の代金に{PROXY_FEE_NAME}{yen(s.anonymousFee)}を足して払います。送料は、受け取りのときに着払いで払います
+              ・{PROXY_NAME}＋着払い：商品の代金に{PROXY_FEE_NAME}{proxyFeeYen(s.anonymousFee)}を足して払います。送料は、受け取りのときに着払いで払います
             </p>
             <p>
-              ・{PROXY_NAME}＋レターパックライト：商品の代金に、{PROXY_FEE_NAME}{yen(s.anonymousFee)}と、送料2枚分の{yen(boxShipFee("letterpack_light", true, "buyer"))}（{yen(LIGHT_FEE)} × 2枚。出品者 → 運営・運営 → お届け先）を足して払います
+              ・{PROXY_NAME}＋レターパックライト：商品の代金に、{PROXY_FEE_NAME}{proxyFeeYen(s.anonymousFee)}と、送料2枚分の{yen(boxShipFee("letterpack_light", true, "buyer"))}（{yen(LIGHT_FEE)} × 2枚。出品者 → 運営・運営 → お届け先）を足して払います
             </p>
             <p>
               <strong>出品者の負担のとき</strong>（出品者が「{PROXY_NAME}で送る」を選んだ商品）
@@ -267,11 +271,18 @@ export default async function HelpPage() {
               出品の設定で選ぶ、配送の決め方です。「{PROXY_CHOICE_BUYER}」にすると、購入者が着払い・レターパックライト・{PROXY_NAME}＋着払い・{PROXY_NAME}＋レターパックライトから選び、{PROXY_NAME}の費用は購入者の負担です。「{PROXY_CHOICE_SELLER}」にすると、購入者は{PROXY_NAME}＋着払い・{PROXY_NAME}＋レターパックライトからだけ選び、購入者へ直接送ることはありません。
             </p>
             <p>{proxyChargeNote(s.anonymousFee)}</p>
+            {exampleNet !== null ? (
+              <p>
+                例えば、個人の出品者が{yen(examplePrice)}の商品を「{PROXY_NAME}で送る」にして、購入者がレターパックライトを選ぶと、受け取り額は{yen(exampleNet)}です（{yen(examplePrice)}
+                − 手数料{yen(exampleFee)} ＋ ライト{yen(LIGHT_FEE)} − {PROXY_FEE_NAME}{proxyFeeYen(s.anonymousFee)} − ライト{yen(LIGHT_FEE)}）。
+              </p>
+            ) : null}
             <p>
-              例えば、個人の出品者が{yen(examplePrice)}の商品を「{PROXY_NAME}で送る」にして、購入者がレターパックライトを選ぶと、受け取り額は{yen(exampleNet)}です（{yen(examplePrice)}
-              − 手数料{yen(exampleFee)} ＋ ライト{yen(LIGHT_FEE)} − {PROXY_FEE_NAME}{yen(s.anonymousFee)} − ライト{yen(LIGHT_FEE)}）。
+              受け取り額が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。手数料の率や{PROXY_FEE_NAME}が変わって受け取り額が0円を下回るようになった商品は、価格を見直すまで購入できません（出品の編集の画面に出ます）。
             </p>
-            <p>受け取り額が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。</p>
+            <p>
+              「{PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。移す先が無いときは、完了した注文の売上から引き、次の振込から差し引きます。
+            </p>
           </Q>
           <Q q={`${PROXY_NAME}の注文はどう送ればいい？（出品者）`}>
             <p>
@@ -295,6 +306,7 @@ export default async function HelpPage() {
             <p>{shippingNetNote()}</p>
             <p>
               「{PROXY_NAME}で送る」にした商品は、売上から{PROXY_FEE_NAME}などを引きます（<Link href="#h7">7. {PROXY_NAME}</Link>）。
+              「{PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。移す先が無いときは、完了した注文の売上から引き、次の振込から差し引きます。
             </p>
             <p>
               {PROXY_NAME}の注文の売上は、運営から購入者へ発送したあと、購入者の受け取りの連絡か、発送から{autoDays}日（郵便局留めは{postOfficeDays}日）で申請できる額に入ります。

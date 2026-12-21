@@ -85,6 +85,7 @@ declare
   y11 uuid; y12 uuid; y13 uuid; v_nb integer; v_na integer;
   y14 uuid; y15 uuid; y16 uuid; y17 uuid; v_det text;
   y18 uuid; y19 uuid; y20 uuid; y21 uuid; y22 uuid; y23 uuid; y24 uuid; od uuid; v_no integer;
+  s3 uuid; lq uuid; lq2 uuid;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -657,6 +658,47 @@ begin
       and (select bool_and('search_path=""' = any (p.proconfig)) from pg_proc p
            where p.oid in (to_regprocedure('public.admin_cancel_order_shown(uuid, uuid, text, jsonb)'),
                            to_regprocedure('public.cancel_shown_check(jsonb, integer)'), to_regprocedure('public.cancel_shown_norm(jsonb)'))), '');
+
+  -- 画面の入口 seller_cancel_order_shown は、見せた額を必ず求める（null で照らしを飛ばせない。6回目の再点検 P2）。
+  -- 中身の seller_cancel_order_run は画面から呼べない
+  y24 := pg_temp.listing(s2, 'published', 'price = 3000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y24, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0);
+  perform pg_temp.chk('N01 下ごしらえ（¥3,000・着払い・入金）', pg_temp.pay(g) = 'paid', r);
+  perform pg_temp.ng('N02 見せた額なし（null）では、画面の入口から取り消せない', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, null)', oa, '在庫の都合'), 'pantia:bad_request');
+  perform pg_temp.ng('N02b 中身（seller_cancel_order_run）は画面から呼べない', s2, 'authenticated',
+    format('select public.seller_cancel_order_run(%L, %L, null)', oa, '在庫の都合'), 'permission denied');
+  perform pg_temp.chk('N02c 止めたときは取り消していない', (select o.status from public.orders o where o.id = oa) = 'paid', pg_temp.money(oa));
+  perform pg_temp.ok('N03 前の呼び方（seller_cancel_order）は、アプリを出すまでは照らさずに取り消せる（post-deploy の 20 で閉じる）', s2, 'authenticated',
+    format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+
+  -- 「代理配送で送る」の商品は、出品のあとに率か代理配送料が替わって入金額が 0 を下回ると、見積もりで proxy_ok = false を返し、
+  -- 購入の確定はどの商品かを detail に入れて止める（6回目の再点検 P2）
+  s3 := pg_temp.mkuser('しょっぷ', 'seller');
+  perform pg_temp.ok('Q00 下ごしらえ（s3 を店舗に）', null, 'service_role', format('select public.admin_set_shop(%L, %L, true, %L, %L)', adm, s3,
+      (select s.fee_rate from public.site_settings s where s.id), (select s.shop_fee_rate from public.site_settings s where s.id)));
+  -- 店舗 10%: ¥700 − 70 − 600 ＝ 30（出品できる）
+  lq := pg_temp.listing(s3, 'published', 'price = 700, anonymous_only = true, title = $q$試験の代理配送の品$q$');
+  lq2 := pg_temp.listing(s3, 'published', 'price = 700');
+  perform pg_temp.eq('Q01 店舗のあいだは買える（proxy_ok = true）', b1, 'authenticated',
+    format('select public.quote_listing(%L, %L::jsonb) ->> %L', lq, '{}', 'proxy_ok'), 'true');
+  perform pg_temp.ok('Q01b 店舗の印を外す（15% になる）', null, 'service_role', format('select public.admin_set_shop(%L, %L, false, %L, %L)', adm, s3,
+      (select s.shop_fee_rate from public.site_settings s where s.id), (select s.fee_rate from public.site_settings s where s.id)));
+  -- 個人 15%: ¥700 − 105 − 600 ＝ −5
+  perform pg_temp.eq('Q02 入金額が 0 を下回ると、見積もりが proxy_ok = false を返す（値段の答えは今までどおり）', b1, 'authenticated',
+    format('select (public.quote_listing(%L, %L::jsonb) ->> %L) || %L || (public.quote_listing(%L, %L::jsonb) ->> %L)', lq, '{}', 'proxy_ok', '/', lq, '{}', 'total'),
+    'false/700');
+  perform pg_temp.eq('Q02b 「購入者の希望に合わせる」の商品はいつも proxy_ok = true（購入者が代理配送を選んでも）', b1, 'authenticated',
+    format('select public.quote_listing(%L, %L::jsonb) ->> %L', lq2, '{"anonymous":true}', 'proxy_ok'), 'true');
+  begin
+    perform public.create_checkout(pg_temp.nb(), jsonb_build_array(pg_temp.it(lq2, 'yupack_cod', 0), pg_temp.it(lq, 'yupack_cod', 0)), 'mock', pg_temp.addr());
+    v_got := 'no error|';
+  exception when others then
+    get stacked diagnostics m = message_text, v_det = pg_exception_detail;
+    v_got := m || '|' || coalesce(v_det, '');
+  end;
+  perform pg_temp.chk('Q03 購入の確定は pantia:proxy_net で止め、どの商品かを detail で返す', v_got = 'pantia:proxy_net|試験の代理配送の品', v_got);
 
   -- 移す先は、引いても入金額が 0 を下回りにくい注文（入金額の大きい方）から（Codex の再点検 P2。前は注文の順で、¥500 に移った）
   y5 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');

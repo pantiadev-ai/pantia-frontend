@@ -9,7 +9,7 @@
    出品者が「代理配送で送る」を選んだ商品（listings.anonymous_only）は、代理配送料と運営が再発送に使うライトの1枚分を、受け取り額から
    引く（0035。orders.seller_charge）。売上が 0 を下回る値段は出品の保存で止める（DB の public.proxy_price_ok と同じ式の proxyPriceOk）。 */
 import { yen } from "./format.ts";
-import { LIGHT_FEE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, SELLER_PROXY_COD_NOTE } from "./shipping.ts";
+import { LIGHT_FEE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, SELLER_PROXY_COD_NOTE, proxyFeeYen } from "./shipping.ts";
 
 /** 送料の行き先。"seller"（出品者の売上に入れ、販売手数料はかけない）に決定（2026-12-20 社長）。
     替えるときは DB の public.shipping_fee_to() も同じ値にする（postcheck 37・tests/unit/price-estimate.test.ts・supabase/tests/22 が見張る）
@@ -58,10 +58,10 @@ export function proxyMinPrice(feeRate: number, proxyFee: number): number {
   return p;
 }
 
-/** 出品の画面の「代理配送で送る」の下に出す一言（額は設定から渡す） */
-export function proxyChargeNote(proxyFee: number): string {
+/** 出品の画面の「代理配送で送る」の下に出す一言（額は設定から渡す。読めないとき null は額を出さない） */
+export function proxyChargeNote(proxyFee: number | null): string {
   return (
-    `${PROXY_NAME}の費用はあなたの負担です。受け取り額から${PROXY_FEE_NAME}（${yen(proxyFee)}）を引きます。` +
+    `${PROXY_NAME}の費用はあなたの負担です。受け取り額から${PROXY_FEE_NAME}（${proxyFeeYen(proxyFee)}）を引きます。` +
     `購入者がレターパックライトを選ぶと、ライト1枚分（${yen(LIGHT_FEE)}）を足し、運営がお届け先へ送る1枚分（${yen(LIGHT_FEE)}）を引きます。` +
     `着払いのときは、${SELLER_PROXY_COD_NOTE}`
   );

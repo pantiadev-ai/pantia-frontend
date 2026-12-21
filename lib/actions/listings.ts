@@ -22,6 +22,7 @@ import {
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
+import { PROXY_FEE_UNREAD } from "@/lib/shipping";
 import { createClient } from "@/lib/supabase/server";
 
 /* 入力の確かめ方と DB に渡す列は lib/listing-input.ts（キャラの出品と同じ物を使う） */
@@ -101,6 +102,8 @@ export async function saveListing(
     const proxyChanged = !current || d.price !== current.price || !current.anonymous_only;
     if (d.anonymous_only && d.price !== null && proxyChanged) {
       const [settings, me] = await Promise.all([getSettings(), getMyProfile()]);
+      // 代理配送料を読めないときは、前の既定の額で確かめずに止める（DB の trigger も今の額で確かめる。6回目の再点検 P2）
+      if (settings.anonymousFee === null) throw new ActionError(PROXY_FEE_UNREAD);
       const proxyError = proxyPriceError(d, feeRateFor(me?.is_shop, settings), settings.anonymousFee);
       if (proxyError) throw new ActionError(proxyError);
     }

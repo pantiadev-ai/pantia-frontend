@@ -110,7 +110,7 @@ test.describe("管理者によるプロフィールの編集", () => {
     const u = await freshUser("d-pe", { role: "seller", nickname: name });
     const oldAvatar = await seedImage("avatars", u.id);
     await sql(`update public.profiles set avatar_path = ${lit(oldAvatar)}, bio = '前の自己紹介', occupation = '前の職業',
-               supported_options = array['photo'], accept_messages = true where id = ${lit(u.id)}`);
+               supported_options = array['photo', 'anonymous'], accept_messages = true where id = ${lit(u.id)}`);
     const adm = await asAdmin(context);
     await page.goto(`/admin/users/${u.id}`);
     const form = editForm(page);
@@ -121,9 +121,11 @@ test.describe("管理者によるプロフィールの編集", () => {
     await form.getByLabel("ニックネーム").fill(`D直後${r}`);
     await form.getByLabel("自己紹介").fill(`E2E直した自己紹介${r}`);
     await form.getByLabel("職業").fill("会社員");
-    const anon = form.getByRole("button", { name: "📦 代理配送" });
-    await anon.click();
-    await expect(anon).toHaveAttribute("aria-pressed", "true");
+    // 代理配送は対応オプションに出さない（運営の仕組み。前に選んだ値は保存し直すと落ちる。6回目の再点検 P2）
+    await expect(form.getByRole("button", { name: "📦 代理配送" })).toHaveCount(0);
+    const letter = form.getByRole("button", { name: "💌 手紙" });
+    await letter.click();
+    await expect(letter).toHaveAttribute("aria-pressed", "true");
     await form.getByRole("checkbox", { name: "メッセージを受け付ける" }).uncheck();
     // アイコンは外してから選び直す
     const icon = imageGroup(page, "アイコン");
@@ -162,7 +164,7 @@ test.describe("管理者によるプロフィールの編集", () => {
       )
     )[0]!;
     expect(p).toMatchObject({ nickname: `D直後${r}`, bio: `E2E直した自己紹介${r}`, occupation: "会社員", accept_messages: false });
-    expect([...p.opts].sort()).toEqual(["anonymous", "photo"]);
+    expect([...p.opts].sort()).toEqual(["letter", "photo"]);
     const own = new RegExp(`^${u.id}/[0-9a-f-]{36}\\.webp$`);
     expect(p.avatar_path).toMatch(own);
     expect(p.avatar_path).not.toBe(oldAvatar);

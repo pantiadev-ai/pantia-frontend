@@ -114,3 +114,10 @@ test("「代理配送で送る」の一言に、代理配送料の額とライ�
   assert.match(t, /¥430/);
   assert.match(t, /着払い/);
 });
+
+// 代理配送料を読めないときは、額を出さない（6回目の再点検 P2）
+test("出品の画面の代理配送の一言は、代理配送料を読めないときは額を出さない", () => {
+  const t = proxyChargeNote(null);
+  assert.match(t, /所定の額/);
+  assert.doesNotMatch(t, /代理配送料（¥/);
+});

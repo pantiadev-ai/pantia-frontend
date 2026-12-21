@@ -194,7 +194,8 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       const to = int(d.to_order_no);
       const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
       const bits = [
-        moved > 0 ? `${yen(moved)} を同じ箱の取引中の注文${to != null ? `（注文 #${to} から）` : ""}へ移しました` : "",
+        // to_order_no は移した先（送料・代理配送料の移す先で、出品者の負担もまずここへ。足りない分は同じ箱のほかの取引中の注文へ）
+        moved > 0 ? `${yen(moved)} を同じ箱の取引中の注文へ移しました${to != null ? `（移した先: 注文 #${to} など）` : ""}` : "",
         clawed > 0 ? `${yen(clawed)} を同じ箱の完了した注文の売上から差し引きました` : "",
         waived > 0 ? `${yen(waived)} は売上が足りないため運営の負担にしました` : "",
       ].filter(Boolean);

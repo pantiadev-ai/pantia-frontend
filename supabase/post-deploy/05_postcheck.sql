@@ -450,13 +450,13 @@ select 40, '匿名配送の料金は箱に1回（0032）。create_checkout は�
        when not exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_shipping_on_cancel' and tgenabled <> 'D') then 'NG'
        else 'OK' end, ''
 union all
-select 41, '取り消しの返金の文は実際の返金額（0033）。seller_cancel_order・admin_cancel_order は「全額返金」と書かず、箱の料金を移したあとの額と「移りました」を refund_notice で書く（0035 からは中身は seller_cancel_order_shown・admin_cancel_order_shown）。search_path を固定し、権限は前のまま',
+select 41, '取り消しの返金の文は実際の返金額（0033）。seller_cancel_order・admin_cancel_order は「全額返金」と書かず、箱の料金を移したあとの額と「移りました」を refund_notice で書く（0035 からは中身は seller_cancel_order_run・admin_cancel_order_shown）。search_path を固定し、権限は前のまま（前の seller_cancel_order を画面の利用者から閉じるのは post-deploy の 20。43 で見る）',
   case when to_regprocedure('public.refund_notice(public.orders,public.orders)') is null
          or to_regprocedure('public.seller_cancel_order(uuid,text)') is null or to_regprocedure('public.admin_cancel_order(uuid,uuid,text)') is null then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) not like '%を返金します%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) not like '%同じ箱で届くほかの注文に移りました%' then 'NG'
        -- 2つの取り消しは「全額返金」と書かず、文を refund_notice で作る。取り消したあとの行（trigger が料金を移したあと）を returning で読む
-       when exists (select 1 from pg_proc p where p.oid in (coalesce(to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'), to_regprocedure('public.seller_cancel_order(uuid,text)')),
+       when exists (select 1 from pg_proc p where p.oid in (coalesce(to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'), to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'), to_regprocedure('public.seller_cancel_order(uuid,text)')),
                                                             coalesce(to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'), to_regprocedure('public.admin_cancel_order(uuid,uuid,text)')))
                     and (p.prosrc like '%全額返金%' or p.prosrc not like '%refund_notice(%' or p.prosrc not like '%returning * into%'
                          or not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
@@ -465,7 +465,6 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
        when has_function_privilege('anon', 'public.refund_notice(public.orders,public.orders)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.refund_notice(public.orders,public.orders)', 'EXECUTE')
          or has_function_privilege('anon', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
-         or not has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
          or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
@@ -520,7 +519,7 @@ select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が�
     case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'is_shop')
          then 'select count(*) as c from public.profiles where is_shop' else 'select null::bigint as c' end, false, true, '')))[1]::text, '?') || ' 人'
 union all
-select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパック着払いとレターパックライトだけ（クール便の決まりは無い）。代理配送の負担は箱ごと（購入者: 代理配送料＋ライト2枚分、出品者: 代理配送料と2枚目を入金額から引く）。値は画面（lib/shipping.ts）と同じ。足した列と売上の決まり。出品者の負担で売上が 0 を下回る値段は出品で止める。出品者と運営の取り消しは、確認で見せた額（移す先・注文ごとの額）を DB で照らし、同じ箱の注文を id の順に押さえる。部品は search_path を固定して画面から呼べない',
+select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパック着払いとレターパックライトだけ（クール便の決まりは無い）。代理配送の負担は箱ごと（購入者: 代理配送料＋ライト2枚分、出品者: 代理配送料と2枚目を入金額から引く）。値は画面（lib/shipping.ts）と同じ。足した列と売上の決まり。出品者の負担で売上が 0 を下回る値段は出品で止める。出品者と運営の取り消しは、確認で見せた額（移す先・注文ごとの額）を DB で照らし（画面の入口は見せた額を必ず求める。前の呼び方は post-deploy の 20 で閉じる）、同じ箱の注文を作った順（created_at・order_no。発送の関数と同じ）に押さえる。部品は search_path を固定して画面から呼べない',
   case when to_regprocedure('public.ship_method_offered(text)') is null or to_regprocedure('public.ship_box_fee(text,boolean,text)') is null
          or to_regprocedure('public.ship_operator_fee(text,boolean,text)') is null
          or to_regprocedure('public.ship_seller_charge(text,boolean,text,integer)') is null
@@ -626,13 +625,19 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
          or not exists (select 1 from pg_constraint where conname = 'cart_items_shown_proxy_check')
          or not has_column_privilege('authenticated', 'public.cart_items', 'shown_proxy', 'INSERT')
          or not has_column_privilege('authenticated', 'public.cart_items', 'shown_proxy', 'UPDATE') then 'NG'
-       -- 出品者の取り消しは、確認で見せた額と実際に動く額を照らす（14）。前の呼び方はここを呼ぶ
-       when to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)') is null then 'NG'
+       -- 出品者の取り消しは、確認で見せた額と実際に動く額を照らす（14）。中身は seller_cancel_order_run（画面から呼べない）。
+       -- 画面の入口 seller_cancel_order_shown は見せた額を必ず求める（null を断る）。前の呼び方は照らさずに中身を呼ぶ（6回目の再点検 P2）
+       when to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)') is null or to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)') is null then 'NG'
        when not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'))
+         or not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'))
          or has_function_privilege('anon', 'public.seller_cancel_order_shown(uuid,text,jsonb)', 'EXECUTE')
          or not has_function_privilege('authenticated', 'public.seller_cancel_order_shown(uuid,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.seller_cancel_order_run(uuid,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.seller_cancel_order_run(uuid,text,jsonb)', 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)')) not like '%p_shown is null%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)')) not like '%seller_cancel_order_run(%'
          -- 止める文（pantia:cancel_changed）は照らす部品 cancel_shown_check の中（下で見る）
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order(uuid,text)')) not like '%seller_cancel_order_shown%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order(uuid,text)')) not like '%seller_cancel_order_run(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%pantia.cancel_move%' then 'NG'
        -- 管理の取り消しも、確認で見せた額を照らす（5回目の再点検 P1）。前の呼び方はここを呼ぶ。照らす部品は画面から呼べない
        when to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)') is null
@@ -642,25 +647,33 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
          or has_function_privilege('authenticated', 'public.admin_cancel_order_shown(uuid,uuid,text,jsonb)', 'EXECUTE')
          or not has_function_privilege('service_role', 'public.admin_cancel_order_shown(uuid,uuid,text,jsonb)', 'EXECUTE')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)')) not like '%cancel_shown_check(p_shown%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)')) not like '%cancel_shown_check(p_shown%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')) not like '%cancel_shown_check(p_shown%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order(uuid,uuid,text)')) not like '%admin_cancel_order_shown%' then 'NG'
+       -- post-deploy の 20 を当てたあと（手数料の率の列を画面の利用者が読めない）は、前の出品者の取り消しも画面の利用者から呼べない
+       when not has_column_privilege('authenticated', 'public.orders', 'fee_rate', 'SELECT')
+        and (has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
+             or has_function_privilege('anon', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')) then 'NG'
        when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.cancel_shown_check(jsonb,integer)'), to_regprocedure('public.cancel_shown_norm(jsonb)'))
                     and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE')
                          or not ('search_path=""' = any (p.proconfig))))
          or (select prosrc from pg_proc where oid = to_regprocedure('public.cancel_shown_check(jsonb,integer)')) not like '%pantia:cancel_changed%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.cancel_shown_check(jsonb,integer)')) not like '%''claws''%' then 'NG'
-       -- 取り消す注文を押さえる前に、同じ箱の注文を id の順に押さえる（箱ごとに一列。5回目の再点検 P2）。遅れた入金も id の順。
-       -- 照らすのは移す先と注文ごとの額も（box_fee_give が返す）
-       when position('order by o.id' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'))) = 0
-         or position('order by o.id' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'))) > position('select * into v_was' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)')))
-         or position('order by o.id' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))) = 0
-         or position('order by o.id' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))) > position('select * into v_o' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)')))
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%order by id for update%'
+       -- 取り消す注文を押さえる前に、同じ箱の注文を押さえる（箱ごとに一列。5回目の再点検 P2）。遅れた入金も同じ。
+       -- 順は箱を押さえるほかの関数（0030 の prepare_shipment・ship_shipment、0036 の到着・再発送）と同じ created_at・order_no
+       -- （id の順だと、発送と取り消しが互いに待って片方が落ちる。6回目の再点検 P2）。照らすのは移す先と注文ごとの額も（box_fee_give が返す）
+       when position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'))) = 0
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'))) > position('select * into v_was' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')))
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))) = 0
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))) > position('select * into v_o' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)')))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%order by created_at, order_no for update%'
+         or exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'), to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'),
+                                                            to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'), to_regprocedure('public.mark_group_paid(uuid,text,integer)'))
+                    and (p.prosrc like '%order by o.id%' or p.prosrc like '%order by id%'))
          or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%''claws''%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%''charges''%' then 'NG'
        -- box_fee_give は、完了した注文の行を押さえてから振込の鍵（admin_revert_test_order と同じ順。逆だと互いに待つ）
-       when position('order by o.id' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'))) = 0
-         or position('order by o.id' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')))
+       when position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'))) = 0
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')))
             > position('pantia.payout:' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'))) then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_operator%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%seller_charge%' then 'NG'
@@ -674,7 +687,9 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
          or has_function_privilege('anon', 'public.ship_order(uuid,text,text)', 'EXECUTE') then 'NG'
        else 'OK' end,
   -- 出品者の負担の代理配送の注文の数（記録）
-  '出品者の負担の代理配送 ' || coalesce((select count(*)::text from public.orders where anonymous_by = 'seller'), '?') || ' 件'
+  '出品者の負担の代理配送 ' || coalesce((select count(*)::text from public.orders where anonymous_by = 'seller'), '?') || ' 件・post-deploy の 20 は '
+    || case when has_column_privilege('authenticated', 'public.orders', 'fee_rate', 'SELECT') then 'まだ' else '当てた' end
+    || '（前の出品者の取り消しは画面から' || case when has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE') then '呼べる' else '呼べない' end || '）'
 union all
 select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通（ニックネームは「. : / @」を全角に）。拾うのは同じ種類を1時間に1回分。表は RLS つきで利用者も service_role も直には触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
   case when to_regclass('public.admin_mail_queue') is null

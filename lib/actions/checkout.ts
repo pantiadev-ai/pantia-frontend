@@ -28,7 +28,7 @@ import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { PROXY_UNSET_TEXT } from "@/lib/shipping";
+import { PROXY_UNSET_TEXT, proxyNetText } from "@/lib/shipping";
 import type { Json } from "@/lib/database.types";
 
 // 入力の決まりと誤りの文は lib/checkout-input.ts（tests/unit/checkout-input.test.ts で試す）
@@ -82,6 +82,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
       await expireStaleOrders().catch((e: unknown) => console.error("[checkout] 期限切れの片付けに失敗", e instanceof Error ? e.message : e));
       ({ data, error } = await create());
     }
+    // 「代理配送で送る」の出品で、出品者の入金額が 0 円を下回る物（DB が商品の名前を detail に入れる）。どの商品かを書く（6回目の再点検 P2）
+    if (dbCode(error) === "proxy_net") throw new ActionError(proxyNetText(error?.details));
     throwDb(error, "注文を作れませんでした。時間をおいて、もう一度お試しください。");
     const created = data as { group_id?: unknown; total?: unknown } | null;
     if (!created || !isUuid(created.group_id) || typeof created.total !== "number") {

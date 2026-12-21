@@ -31,6 +31,7 @@ import { publicImageUrl } from "@/lib/storage";
 import { putImage, removeImages, signedUrls, type Bucket } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { shownProfileOptions } from "@/lib/listing-options";
 
 /* ───────────── 共通の小道具 ───────────── */
 
@@ -292,7 +293,8 @@ export async function adminUpdateProfile(userId: string, input: AdminProfileInpu
       p_height_cm: d.height_cm,
       p_body_type: d.body_type,
       p_ship_estimate: d.ship_estimate,
-      p_supported_options: Array.from(new Set(d.supported_options)),
+      // 代理配送（前の値）は受けても保存しない（選択肢から外した。開いたままの前の画面から来ても止めない）
+      p_supported_options: shownProfileOptions(Array.from(new Set(d.supported_options))),
       p_ng_note: d.ng_note,
       p_accept_messages: d.accept_messages,
       p_reason: why,

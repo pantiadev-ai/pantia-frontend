@@ -64,6 +64,13 @@ export const LIGHT_FEE = 430;
 export const PROXY_NAME = "代理配送";
 /** 代理配送料の名前 */
 export const PROXY_FEE_NAME = "代理配送料";
+/** 代理配送料の額の言い方。運営の設定を読めないとき（null）は額を出さない（前の既定の額を出さない。6回目の再点検 P2） */
+export function proxyFeeYen(fee: number | null | undefined): string {
+  return typeof fee === "number" ? yen(fee) : "所定の額";
+}
+/** 代理配送料を読めないときに、「代理配送で送る」の出品の保存を止める文（出品の画面と action） */
+export const PROXY_FEE_UNREAD =
+  "代理配送料を読み込めませんでした。時間をおいて画面を開き直してから、「代理配送で送る」の出品を保存してください。";
 /** 着払いの一言（購入の画面・カート・商品の詳細） */
 export const COD_NOTE = "受取時に別途送料がかかります";
 /** 出品の画面の選択肢の名前（listings.anonymous_only） */
@@ -155,8 +162,23 @@ export function autoCompleteDaysFor(delivery: string | null | undefined, days: n
 export const POST_OFFICE_NOTES: readonly string[] = [
   "配送方法は、日本郵便のレターパックライトだけ選べます（代理配送でも選べます）。",
   "受け取りのときに、本人確認書類（運転免許証・マイナンバーカードなど）が要ります。受取人の氏名は、書類と同じフルネームにしてください。",
-  "郵便局での保管期限は、原則10日間です。期限を過ぎると、出品者へ戻ります。",
+  "郵便局での保管期限は、原則10日間です。期限を過ぎると、出品者へ戻ります（代理配送は運営へ戻ります）。",
 ];
+
+/** 郵便局留めの氏名・電話の欄の一言。proxy は箱の代理配送（"all" = 全部が代理配送・"some" = 一部・"none" = 無し）。
+    代理配送の箱は、運営が転送するので出品者には見えない（6回目の再点検 P2） */
+export function postOfficeFieldHints(proxy: "all" | "some" | "none"): { name: string; phone: string } {
+  const same = "受け取りのときに見せる本人確認書類と同じ氏名にしてください。";
+  const hidden = "出品者には見えません（運営が転送します）";
+  if (proxy === "all") {
+    return { name: `${same}${hidden}。`, phone: `入れると、郵便局からの連絡用に伝票に載ります。${hidden}。` };
+  }
+  if (proxy === "some") {
+    const where = `直接配送の物は出品者の伝票に載ります。${PROXY_NAME}の物は${hidden}。`;
+    return { name: `${same}${where}`, phone: `入れると、郵便局からの連絡用に伝票に載ります。${where}` };
+  }
+  return { name: `${same}出品者の伝票に載ります。`, phone: "入れると、郵便局からの連絡用に出品者の伝票に載ります。" };
+}
 
 /** 配送方法の短い名前（出品者への一言。「日本郵便 」と末尾の（…）を落とす） */
 function shortShipName(m: ShipMethodInfo): string {
@@ -216,8 +238,8 @@ export function postOfficeLabel(name: string): string {
 export const SHIP_SUMMARY = `ゆうパック（送料着払い）・レターパックライト。どの商品でも${PROXY_NAME}を選べます`;
 
 /** 規約・表記・購入の流れの、送料の文（配送方法から作る。代理配送料の額は設定から渡す） */
-export function shippingChargeText(proxyFee?: number): string {
-  const proxy = proxyFee === undefined ? PROXY_FEE_NAME : `${PROXY_FEE_NAME}（${yen(proxyFee)}）`;
+export function shippingChargeText(proxyFee?: number | null): string {
+  const proxy = typeof proxyFee === "number" ? `${PROXY_FEE_NAME}（${yen(proxyFee)}）` : PROXY_FEE_NAME;
   return (
     `送料は、購入の手続きで選ぶ配送方法で決まります。配送方法は、日本郵便のゆうパック（送料着払い）とレターパックライトの2つです。` +
     `レターパックライトは ${yen(LIGHT_FEE)} で、商品の代金と一緒にお支払いいただきます。ゆうパックの着払いは、受け取りのときに配送会社へお支払いいただきます。` +
@@ -233,6 +255,21 @@ export function shippingChargeText(proxyFee?: number): string {
 /** 商品ページで「代理配送で届きます（出品者の負担）」と見せたあと、カートに入れる前に出品者が指定を外したときの文。
     カートの action（lib/actions/cart.ts）が返し、商品ページはこの文を見て選び直しを出す */
 export const PROXY_UNSET_TEXT = "出品者が代理配送の指定を外しました。配送を選び直してください。";
+
+/** 「代理配送で送る」（出品者の負担）の出品が、販売手数料の率か代理配送料が変わったあと、出品者の入金額が 0 円を下回るため
+    今は買えないときの文（商品ページ・カート。DB の listing_quote の proxy_ok が false。6回目の再点検 P2） */
+export const PROXY_NET_TEXT = `この商品は今は購入できません（出品者が負担する${PROXY_NAME}の費用が、商品の代金を上回っています）。`;
+
+/** 出品者への文（出品の編集の画面・自分の商品のページ）。同じ時に購入者には PROXY_NET_TEXT が出る */
+export const PROXY_NET_OWN_TEXT =
+  `今の販売手数料の率と${PROXY_FEE_NAME}では、受け取り額が 0 円を下回るため、購入者はこの商品を買えません。価格を上げるか、「${PROXY_CHOICE_BUYER}」にしてください。`;
+
+/** 購入の手続きで DB が pantia:proxy_net で止めたときの文。どの商品かが分かるように名前を入れる（長い名前は 40 字で切る） */
+export function proxyNetText(title: string | null | undefined): string {
+  const t = (title ?? "").trim();
+  const name = t ? `「${t.length > 40 ? `${t.slice(0, 40)}…` : t}」` : "この商品";
+  return `${name}は、今は購入できません（出品者が負担する${PROXY_NAME}の費用が、商品の代金を上回っています）。カートから外してください。`;
+}
 
 /** カートの行に残した、商品ページで見せた配送の区分（cart_items.shown_proxy。0035） */
 export type ShownProxy = "buyer" | "seller" | "none";

@@ -29,7 +29,7 @@ import {
   type PaidOption,
 } from "@/lib/paid-options";
 import { priceEstimate, proxyChargeNote, proxyPriceError, rangeText, shippingNetNote } from "@/lib/price-estimate";
-import { LIGHT_FEE, PROXY_BURDEN_RULE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, boxShipFee } from "@/lib/shipping";
+import { LIGHT_FEE, PROXY_BURDEN_RULE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, PROXY_NET_OWN_TEXT, PROXY_FEE_UNREAD, boxShipFee, proxyFeeYen } from "@/lib/shipping";
 
 export type ListingFormValues = Omit<ListingInput, "image_paths">;
 export type ListingFormStatus = "draft" | "published" | "private";
@@ -42,8 +42,8 @@ type Props = {
   kycOk: boolean;
   /** その出品者の販売手数料の率（lib/fee-rate.ts の feeRateFor） */
   feeRate: number;
-  /** 代理配送料（設定の anonymous_fee） */
-  anonymousFee: number;
+  /** 代理配送料（設定の anonymous_fee）。読めないときは null（額を出さず、「代理配送で送る」の保存を止める） */
+  anonymousFee: number | null;
   videoFee: number;
   extendFeePerDay: number;
   sellerName: string;
@@ -212,7 +212,9 @@ export default function ListingForm({
   const extrasError = paidOptionsError(extras);
   // 決まりに合う有料オプションだけを見込みとプレビューに入れる
   const validExtras = extras.filter((x) => paidOptionsError([x]) === null);
-  const estimate = priceOk(price)
+  // 代理配送料を読めないまま「代理配送で送る」なら、受け取り額の見込みを出さない（前の既定の額で計算しない）
+  const proxyFeeUnknown = f.anonymous_only && anonymousFee === null;
+  const estimate = priceOk(price) && !proxyFeeUnknown
     ? priceEstimate({
         price: price as number,
         feeRate,
@@ -228,7 +230,18 @@ export default function ListingForm({
   // 「代理配送で送る」で受け取り額が 0 円を下回る価格（保存の前に止める。文は action と同じ）。保存してある値段と印のままなら見ない
   const proxyChanged = saved === null || price !== saved.price || !saved.anonymousOnly;
   const proxyError =
-    priceOk(price) && proxyChanged ? proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee) : null;
+    proxyFeeUnknown && proxyChanged && priceOk(price)
+      ? PROXY_FEE_UNREAD
+      : priceOk(price) && proxyChanged && anonymousFee !== null
+        ? proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee)
+        : null;
+  // 保存してある値段と印のままでも、率か代理配送料が変わって受け取り額が 0 円を下回るなら、今は買えない（DB の listing_quote の
+  // proxy_ok）。保存は止めずに知らせる（6回目の再点検 P2）
+  const proxyStale =
+    priceOk(price) &&
+    !proxyChanged &&
+    anonymousFee !== null &&
+    proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee) !== null;
 
   /** 公開するときに足りない項目（DB の listings_complete と同じ） */
   function missing(): string[] {
@@ -344,7 +357,7 @@ export default function ListingForm({
       value: false,
       id: "lf-proxy-buyer",
       name: PROXY_CHOICE_BUYER,
-      desc: `購入者が${PROXY_NAME}を選べます。選んだときの費用（${PROXY_FEE_NAME} ${yen(anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}）は購入者の負担です。`,
+      desc: `購入者が${PROXY_NAME}を選べます。選んだときの費用（${PROXY_FEE_NAME} ${proxyFeeYen(anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}）は購入者の負担です。`,
     },
     {
       value: true,
@@ -671,7 +684,9 @@ export default function ListingForm({
               {f.anonymous_only && (
                 <div className="pp-row lf-pp-proxy">
                   <span>{PROXY_FEE_NAME}（あなたの負担）</span>
-                  <span style={{ color: "var(--err)" }}>- {yen(estimate?.proxyCharge?.cod ?? anonymousFee)}</span>
+                  <span style={{ color: "var(--err)" }}>
+                    {anonymousFee === null ? "- ¥ ---" : `- ${yen(estimate?.proxyCharge?.cod ?? anonymousFee)}`}
+                  </span>
                 </div>
               )}
               <hr className="pp-divider" />
@@ -901,6 +916,11 @@ export default function ListingForm({
                 {proxyError && (
                   <div className="lf-po-err" role="alert">
                     {proxyError}
+                  </div>
+                )}
+                {proxyStale && (
+                  <div className="lf-po-err" role="status" data-testid="proxy-net-stale">
+                    {PROXY_NET_OWN_TEXT}
                   </div>
                 )}
                 <div className="form-hint lf-proxy-note">※ {PROXY_BURDEN_RULE}。</div>

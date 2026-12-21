@@ -18,6 +18,7 @@ import { getSettings } from "@/lib/settings";
 import {
   ANONYMOUS_FEE_PER_BOX,
   ANONYMOUS_FEE_PER_BOX_SHORT,
+  proxyFeeYen,
   LIGHT_FEE,
   PROXY_BURDEN_RULE,
   PROXY_CHOICE_BUYER,
@@ -288,7 +289,7 @@ export default async function TermsPage() {
         <Sub title="オプション料金">
           <div className="prose">
             <p>
-              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、{PROXY_NAME}の{PROXY_FEE_NAME}は{yen(s.anonymousFee)}
+              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、{PROXY_NAME}の{PROXY_FEE_NAME}は{proxyFeeYen(s.anonymousFee)}
               です（写真・手紙は無料）。どれも商品の代金と一緒にお支払いいただきます（{PROXY_FEE_NAME}は、購入者の負担のときだけです）。{PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。
               同じ箱の一部の注文が取り消しになったときは、送料と{PROXY_FEE_NAME}は、取引中の残りの注文に付け替えます（残りが無いときは、取り消した注文と一緒に返金します）。
             </p>
@@ -310,8 +311,12 @@ export default async function TermsPage() {
               {yen(LIGHT_FEE)}だけです。残りの1枚分は、運営がお届け先へ送るのに使います。
             </p>
             <p>
-              出品者が「{PROXY_CHOICE_SELLER}」を選んだ商品は、売上から{PROXY_FEE_NAME}（{yen(s.anonymousFee)}）を引きます。購入者がレターパックライトを選んだときは、出品者が使う1枚分の
+              出品者が「{PROXY_CHOICE_SELLER}」を選んだ商品は、売上から{PROXY_FEE_NAME}（{proxyFeeYen(s.anonymousFee)}）を引きます。購入者がレターパックライトを選んだときは、出品者が使う1枚分の
               {yen(LIGHT_FEE)}を売上に足し、運営がお届け先へ送る1枚分の{yen(LIGHT_FEE)}を引きます。売上が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。
+              サービス手数料の率や{PROXY_FEE_NAME}が変わって売上が0円を下回るようになった商品は、価格を見直すまで購入できません。
+            </p>
+            <p>
+              「{PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。移す先が無いときは、完了した注文の売上から引き、次の振込から差し引きます。
             </p>
             <p>
               残高が{yen(s.minPayout)}以上になると振込を申請できます。申請のあと、運営が確認してご登録の口座へ振り込みます（目安：数営業日）。
@@ -361,7 +366,7 @@ export default async function TermsPage() {
         </Sub>
         <RuleList>
           <Rule kind="ok" icon="📦">
-            <strong>{PROXY_NAME}（推奨・{PROXY_FEE_NAME}{yen(s.anonymousFee)}・{ANONYMOUS_FEE_PER_BOX_SHORT}）：</strong>
+            <strong>{PROXY_NAME}（推奨・{PROXY_FEE_NAME}{proxyFeeYen(s.anonymousFee)}・{ANONYMOUS_FEE_PER_BOX_SHORT}）：</strong>
             出品者は運営の送り先（代行センター）へ送り、代行センターから購入者へ届けます。出品者に購入者の名前・住所は見えず、購入者に届く荷物の差出人は「代行センター」になります。どの商品でも選べ、配送方法は、ゆうパック（送料着払い）とレターパックライトから選べます
           </Rule>
           <Rule kind="note">
@@ -406,7 +411,7 @@ export default async function TermsPage() {
             </Rule>
             <Rule kind="note" icon="⏰">
               <strong>保管期限は原則10日間です：</strong>
-              郵便局に届いた日の翌日から原則10日間を過ぎると、商品は出品者へ戻ります。郵便局から到着の連絡はないため、追跡番号で到着を確かめ、早めに受け取ってください
+              郵便局に届いた日の翌日から原則10日間を過ぎると、商品は出品者へ戻ります（{PROXY_NAME}の注文は運営へ戻ります）。郵便局から到着の連絡はないため、追跡番号で到着を確かめ、早めに受け取ってください
             </Rule>
             <Rule kind="note" icon="⚠️">
               <strong>保管期限切れは購入者の責任です：</strong>

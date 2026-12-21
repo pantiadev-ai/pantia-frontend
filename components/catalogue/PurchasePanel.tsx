@@ -16,7 +16,7 @@ import { addToCart } from "@/lib/actions/cart";
 import { quoteListing } from "@/lib/actions/catalogue";
 import { FormMessage, useAction } from "@/components/useAction";
 import { yen } from "@/lib/format";
-import { ANONYMOUS_FEE_PER_BOX, PROXY_FEE_NAME, PROXY_NAME, PROXY_UNSET_TEXT, boxShipFee } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, PROXY_FEE_NAME, PROXY_NAME, PROXY_NET_OWN_TEXT, PROXY_NET_TEXT, PROXY_UNSET_TEXT, boxShipFee, proxyFeeYen } from "@/lib/shipping";
 import { optionLabel, type OptionKey } from "@/lib/listing-options";
 import type { PaidOption } from "@/lib/paid-options";
 import MessageButton from "./MessageButton";
@@ -41,8 +41,8 @@ type Props = {
   maxDays: number;
   extendFee: number;
   videoFee: number;
-  /** 代理配送料（設定の anonymous_fee） */
-  anonymousFee: number;
+  /** 代理配送料（設定の anonymous_fee。読めないときは null で、額を出さない） */
+  anonymousFee: number | null;
   /** 出品者が「代理配送で送る（費用は出品者の負担）」を選んだ商品（listings.anonymous_only） */
   anonymousOnly: boolean;
   supports: Record<AddKey, boolean>;
@@ -152,7 +152,9 @@ export default function PurchasePanel(p: Props) {
   }
 
   const opts = optionsOf(days, adds, extras, proxy);
-  const canOrder = p.mode === "buy" && !!quote && !quoteError && !quoting && !needProxyChoice;
+  // 「代理配送で送る」の出品で、今の率と代理配送料では出品者の入金額が 0 円を下回る（DB の create_checkout も止める）
+  const proxyBlocked = !!quote && !quote.proxyOk;
+  const canOrder = p.mode === "buy" && !!quote && !quoteError && !quoting && !needProxyChoice && !proxyBlocked;
   /** カートに入れる。見せた区分（出品者の負担）が古ければ、サーバーが PROXY_UNSET_TEXT で断るので、選び直しを出す */
   async function addChecked() {
     const r = await addToCart(p.listingId, opts, sellerProxy);
@@ -296,12 +298,12 @@ export default function PurchasePanel(p: Props) {
             {needProxyChoice ? (
               <div data-testid="proxy-rechoose">
                 <p className="pt-msg error" role="alert">
-                  出品者が{PROXY_NAME}の指定を外しました。{PROXY_NAME}にするなら{PROXY_FEE_NAME} {yen(p.anonymousFee)}
+                  出品者が{PROXY_NAME}の指定を外しました。{PROXY_NAME}にするなら{PROXY_FEE_NAME} {proxyFeeYen(p.anonymousFee)}
                   （レターパックライトは送料2枚分 {yen(proxyLightFee)}）は購入者の負担です。どちらで届けるかを選び直してください。
                 </p>
                 <div className="opt-chips" role="group" aria-label="配送の選び直し">
                   <button type="button" className="opt-chip" onClick={() => chooseProxy(true)}>
-                    📦 {PROXY_NAME}にする（＋{yen(p.anonymousFee)}）
+                    📦 {PROXY_NAME}にする（＋{proxyFeeYen(p.anonymousFee)}）
                   </button>
                   <button type="button" className="opt-chip" onClick={() => chooseProxy(false)}>
                     🚚 直接配送にする
@@ -320,7 +322,7 @@ export default function PurchasePanel(p: Props) {
                 <span>
                   📦 {PROXY_NAME}にする
                   <span className="opt-proxy-fee">
-                    （＋{PROXY_FEE_NAME} {yen(p.anonymousFee)}・レターパックライトは送料2枚分 {yen(proxyLightFee)}）
+                    （＋{PROXY_FEE_NAME} {proxyFeeYen(p.anonymousFee)}・レターパックライトは送料2枚分 {yen(proxyLightFee)}）
                   </span>
                 </span>
               </label>
@@ -348,6 +350,16 @@ export default function PurchasePanel(p: Props) {
           <p className="pt-msg error" role="alert">
             {quoteError}
           </p>
+        ) : null}
+        {proxyBlocked && (p.mode === "buy" || p.mode === "login") ? (
+          <div className="cat-notice" data-testid="proxy-net-blocked">
+            {PROXY_NET_TEXT}
+          </div>
+        ) : null}
+        {proxyBlocked && p.mode === "own" ? (
+          <div className="cat-notice" data-testid="proxy-net-blocked">
+            {PROXY_NET_OWN_TEXT}
+          </div>
         ) : null}
 
         {p.requestOnly && p.mode !== "own" && p.mode !== "unavailable" ? (

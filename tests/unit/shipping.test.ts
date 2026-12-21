@@ -18,6 +18,13 @@ import {
   shippingChargeText,
   ANONYMOUS_FEE_PER_BOX,
   ANONYMOUS_FEE_PER_BOX_SHORT,
+  PROXY_NET_TEXT,
+  proxyNetText,
+  proxyFeeYen,
+  PROXY_FEE_NAME,
+  PROXY_FEE_UNREAD,
+  POST_OFFICE_NOTES,
+  postOfficeFieldHints,
   PROXY_BURDEN_RULE,
   boxedTotal,
   cartProxyChanged,
@@ -494,4 +501,53 @@ test("出品者の取り消し: 送料が運営の受け取りの注文（前の
   const operator = boxFeeMove(from, [order({ id: "b", orderNo: 11, sellerNet: 300, shippingFeeTo: "operator" })]);
   assert.deepEqual(operator?.charges.map((c) => [c.amount, c.netAfter]), [[300, 0]]);
   assert.equal(operator?.waived, 300);
+});
+
+// 「代理配送で送る」（出品者の負担）の出品が、率か代理配送料が変わって入金額が 0 円を下回るときの文（6回目の再点検 P2）。
+// どの商品かが分かるように名前を入れる。長い名前は切る
+test("出品者の負担の代理配送で買えない物の文は、商品の名前を入れてカートから外すように書く", () => {
+  assert.match(PROXY_NET_TEXT, /今は購入できません/);
+  assert.match(PROXY_NET_TEXT, /代理配送/);
+  const t = proxyNetText("試験の代理配送の品");
+  assert.match(t, /^「試験の代理配送の品」は、今は購入できません/);
+  assert.match(t, /カートから外してください/);
+  assert.match(proxyNetText(null), /^この商品は、今は購入できません/);
+  assert.match(proxyNetText("   "), /^この商品は、今は購入できません/);
+  const long = proxyNetText("あ".repeat(100));
+  assert.ok(long.includes("あ".repeat(40) + "…"), long);
+  assert.ok(!long.includes("あ".repeat(41)), long);
+});
+
+// 郵便局留めの注意: 保管期限を過ぎたときに戻る先は、直接配送は出品者・代理配送は運営（6回目の再点検 P2）
+test("郵便局留めの注意は、戻る先を直接配送と代理配送で分けて書く", () => {
+  const last = POST_OFFICE_NOTES.find((t) => /保管期限/.test(t)) ?? "";
+  assert.match(last, /出品者へ戻ります/);
+  assert.match(last, /代理配送/);
+  assert.match(last, /運営へ戻ります/);
+});
+
+// 郵便局留めの氏名・電話の欄: 代理配送の箱では出品者に見えない（運営が転送する）（6回目の再点検 P2）
+test("郵便局留めの氏名・電話の欄の一言は、代理配送かどうかで替える", () => {
+  const none = postOfficeFieldHints("none");
+  assert.match(none.name, /出品者の伝票に載ります/);
+  assert.match(none.phone, /出品者の伝票に載ります/);
+  const all = postOfficeFieldHints("all");
+  assert.doesNotMatch(all.name, /出品者の伝票に載ります/);
+  assert.match(all.name, /出品者には見えません（運営が転送します）/);
+  assert.match(all.phone, /出品者には見えません（運営が転送します）/);
+  const some = postOfficeFieldHints("some");
+  assert.match(some.name, /直接配送の物は出品者の伝票に載ります/);
+  assert.match(some.name, /代理配送の物は出品者には見えません（運営が転送します）/);
+  for (const h of [none, all, some]) assert.match(h.name, /本人確認書類と同じ氏名/);
+});
+
+// 運営の設定（代理配送料）を読めないときは、前の既定の額を出さない（6回目の再点検 P2）
+test("代理配送料を読めないときは額を出さず、送料の文も額なしにする", () => {
+  assert.equal(proxyFeeYen(600), "¥600");
+  assert.equal(proxyFeeYen(0), "¥0");
+  assert.equal(proxyFeeYen(null), "所定の額");
+  assert.doesNotMatch(proxyFeeYen(null), /¥/);
+  assert.doesNotMatch(shippingChargeText(null), new RegExp(`${PROXY_FEE_NAME}（¥`));
+  assert.match(shippingChargeText(600), new RegExp(`${PROXY_FEE_NAME}（¥600）`));
+  assert.match(PROXY_FEE_UNREAD, /読み込めませんでした/);
 });

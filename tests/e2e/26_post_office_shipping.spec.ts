@@ -571,12 +571,12 @@ test.describe("郵便局留めと配送方法", () => {
     await expect(modal.getByTestId("action-body")).toContainText(`支払い済みの ${yen(Number(cRow.total))} を購入者に返金し`);
     await modal.getByLabel(/キャンセルの理由/).fill("運営の判断（試験）");
 
-    // その間に、出品者が前の呼び方（見せた額なし）で ¥4,000 を取り消す: 出品者の負担が c へ移り、残りは完了した b の売上から引く
+    // その間に、出品者が別のタブで ¥4,000 を取り消す: 出品者の負担が c へ移り、残りは完了した b の売上から引く。
+    // DB で出品者として取り消しの中身を直に呼ぶ（画面の入口は見せた額が要り、前の呼び方は post-deploy の 20 で閉じてある）
     const claims = JSON.stringify({ sub: seller.id, role: "authenticated" });
     await sql(`begin;
       select set_config('request.jwt.claims', ${lit(claims)}, true);
-      set local role authenticated;
-      select public.seller_cancel_order(${lit(oa)}, '在庫の都合（試験）');
+      select public.seller_cancel_order_run(${lit(oa)}, '在庫の都合（試験）', null);
       commit;`);
     expect(await status(oa)).toBe("cancelled");
     const [now] = await sql<{ chg: number }>(`select seller_charge as chg from public.orders where id = ${lit(oc)}`);

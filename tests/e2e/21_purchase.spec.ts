@@ -336,13 +336,15 @@ test.describe("注文の流れ", () => {
     await page.getByLabel("追跡番号").fill("E2E-12345");
     await page.getByRole("button", { name: "発送を連絡する" }).click();
     await expect(formAlert(page)).toHaveText("配送会社を選んでください。");
-    await page.getByLabel("配送会社").selectOption("yamato");
+    // 選べる配送会社は日本郵便だけ（配送方法はゆうパック着払いとレターパックライト。6回目の再点検 P2）
+    await expect(page.getByLabel("配送会社").locator("option")).toHaveText(["選んでください", "日本郵便"]);
+    await page.getByLabel("配送会社").selectOption("japanpost");
     await page.getByRole("button", { name: "発送を連絡する" }).click();
     await expect(statusChip(page, "発送済み")).toBeVisible();
     const [shipped] = await sql<{ status: string; tracking_no: string; carrier: string }>(
       `select status, tracking_no, carrier from public.orders where id = ${lit(orderId)}`,
     );
-    expect(shipped).toEqual({ status: "shipped", tracking_no: "E2E-12345", carrier: "yamato" });
+    expect(shipped).toEqual({ status: "shipped", tracking_no: "E2E-12345", carrier: "japanpost" });
 
     await loginAs(context, buyer);
     await page.goto(`/orders/${orderId}`);
@@ -953,6 +955,66 @@ test.describe("対応オプションの見え方", () => {
       await expect(page.getByTestId("checkout-proxy")).toContainText(`¥${fee.toLocaleString("ja-JP")}`);
     } finally {
       await setListingStatus([id], "deleted");
+    }
+  });
+
+  // 6回目の再点検 P2: 「代理配送で送る」（出品者の負担）の出品で、出品のあとに率が替わって受け取り額が 0 円を下回ると、
+  // 何も出ないまま購入の確定で止まっていた。商品ページ・カートで買えないと出し、出品者の画面にも知らせる（保存は止めない）
+  test("「代理配送で送る」の出品で、店舗の印を外して受け取り額が 0 円を下回ると、商品ページとカートで買えないと出し、出品者に知らせる", async ({ page, context }) => {
+    const seller = await freshUser("b-net", { role: "seller" });
+    const buyer = await freshUser("b-net", { role: "buyer" });
+    const admin = await cast("admin");
+    const [st] = await sql<{ fee: number; rate: string; shop: string }>(
+      "select anonymous_fee as fee, fee_rate::text as rate, shop_fee_rate::text as shop from public.site_settings where id",
+    );
+    const before = Number(st!.fee);
+    const rate = Number(st!.rate);
+    const shop = Number(st!.shop);
+    // 最低の値段（¥500）でも、代理配送料が ¥425 より安いと受け取り額は 0 円を下回らない。この試験のあいだだけ仕様書の ¥600 にし、
+    // 終わったら（落ちても）元に戻す
+    const fee = 600;
+    const net = (p: number, r: number) => p - Math.round(p * r) - fee;
+    // 店舗の率なら受け取り額が 0 円以上、個人の率なら 0 円を下回る値段
+    let price = 500;
+    while (price <= 100000 && !(net(price, shop) >= 0 && net(price, rate) < 0)) price += 100;
+    expect(price, "店舗なら出品でき、個人なら 0 円を下回る値段が見つかる").toBeLessThanOrEqual(100000);
+    const setShop = (on: boolean) =>
+      sql(`select public.admin_set_shop(${lit(admin.id)}, ${lit(seller.id)}, ${on}, ${on ? rate : shop}, ${on ? shop : rate})`);
+    const title = `E2E代理配送の品 ${rand()}`;
+    let id: string | null = null;
+    try {
+      await sql(`update public.site_settings set anonymous_fee = ${fee} where id`);
+      await setShop(true);
+      id = await seedListing(seller, { title, price, set: `${none}, anonymous_only = true` });
+      // 店舗のあいだは買える（カートに入れておく）
+      await loginAs(context, buyer);
+      await page.goto(`/items/${id}`);
+      await expect(page.getByTestId("proxy-choice")).toContainText("代理配送で届きます（費用は出品者の負担）");
+      await expect(page.getByTestId("proxy-net-blocked")).toHaveCount(0);
+      await page.getByRole("button", { name: /カートに入れる/ }).click();
+      await expect(page.getByText("カートに入れました。")).toBeVisible();
+
+      // 店舗の印を外す（15% になり、受け取り額が 0 円を下回る）
+      await setShop(false);
+      await page.goto(`/items/${id}`);
+      await expect(page.getByTestId("proxy-net-blocked")).toContainText("この商品は今は購入できません");
+      await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeDisabled();
+      await page.goto("/cart");
+      await expect(page.getByText("この商品は今は購入できません（出品者が負担する代理配送の費用が、商品の代金を上回っています）。")).toBeVisible();
+      await expect(page.getByRole("checkbox", { name: `${title}を購入する` })).toBeDisabled();
+      // 購入の画面へは進めない（カートへ戻す）
+      await page.goto(`/checkout?items=${id}`);
+      await expect(page).toHaveURL(/\/cart$/);
+
+      // 出品者: 自分の商品のページと編集の画面に知らせる（保存は止めない）
+      await loginAs(context, seller);
+      await page.goto(`/items/${id}`);
+      await expect(page.getByTestId("proxy-net-blocked")).toContainText("受け取り額が 0 円を下回るため、購入者はこの商品を買えません");
+      await page.goto(`/listings/${id}/edit`);
+      await expect(page.getByTestId("proxy-net-stale")).toContainText("受け取り額が 0 円を下回るため、購入者はこの商品を買えません");
+    } finally {
+      await sql(`update public.site_settings set anonymous_fee = ${before} where id`);
+      if (id) await setListingStatus([id], "deleted");
     }
   });
 });

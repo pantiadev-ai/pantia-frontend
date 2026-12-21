@@ -10,7 +10,7 @@ import { useState } from "react";
 import { FormMessage, useAction } from "@/components/useAction";
 import { rechooseCartProxy, removeFromCart } from "@/lib/actions/cart";
 import { yen } from "@/lib/format";
-import { ANONYMOUS_FEE_PER_BOX, COD_NOTE, PROXY_FEE_NAME, PROXY_NAME, boxedTotal, type ProxyBy } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, COD_NOTE, PROXY_FEE_NAME, PROXY_NAME, boxedTotal, proxyFeeYen, type ProxyBy } from "@/lib/shipping";
 
 export type CartRow = {
   listingId: string;
@@ -31,7 +31,7 @@ export type CartRow = {
   proxyChanged?: boolean;
 };
 
-export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRow[]; max: number; canBuy: boolean; proxyFee: number }) {
+export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRow[]; max: number; canBuy: boolean; proxyFee: number | null }) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
   const buyable = rows.filter((r) => !r.problem && r.total !== null);
@@ -123,11 +123,11 @@ export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRo
                 <div data-testid={`cart-proxy-rechoose-${r.listingId}`}>
                   <div className="chip danger">{r.problem}</div>
                   <p className="hint">
-                    {PROXY_NAME}にするなら、{PROXY_FEE_NAME} {yen(proxyFee)}（レターパックライトは送料2枚分）は購入者の負担です。直接配送なら、お届け先は出品者に伝わります。
+                    {PROXY_NAME}にするなら、{PROXY_FEE_NAME} {proxyFeeYen(proxyFee)}（レターパックライトは送料2枚分）は購入者の負担です。直接配送なら、お届け先は出品者に伝わります。
                   </p>
                   <div className="row wrap">
                     <button type="button" className="btn small" disabled={pending} onClick={() => rechoose(r.listingId, true)}>
-                      📦 {PROXY_NAME}にする（＋{yen(proxyFee)}）
+                      📦 {PROXY_NAME}にする（＋{proxyFeeYen(proxyFee)}）
                     </button>
                     <button type="button" className="btn small" disabled={pending} onClick={() => rechoose(r.listingId, false)}>
                       🚚 直接配送にする

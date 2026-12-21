@@ -19,6 +19,7 @@ import {
   PROXY_FEE_NAME,
   PROXY_NAME,
   boxShipFee,
+  postOfficeFieldHints,
   sellerBurdenText,
   shipAllowed,
   shipChoiceLabel,
@@ -91,6 +92,8 @@ export default function CheckoutForm({
   const someCod = chosen.some((m) => m?.cod);
   const proxyBoxes = units.filter((u) => u.anonymous);
   const sellerProxy = proxyBoxes.some((u) => u.by === "seller");
+  // 郵便局留めの氏名・電話が出品者に見えるか（代理配送の箱は運営が転送するので見えない）
+  const proxyKind = proxyBoxes.length === 0 ? "none" : proxyBoxes.length === units.length ? "all" : "some";
 
   function chooseDelivery(d: Delivery) {
     setDelivery(d);
@@ -157,7 +160,7 @@ export default function CheckoutForm({
 
       <hr className="divider" />
       {delivery === "post_office" ? (
-        <PostOfficeFields po={po} setP={setP} />
+        <PostOfficeFields po={po} setP={setP} proxy={proxyKind} />
       ) : (
         <>
           <h2 className="section-title">お届け先</h2>
@@ -371,10 +374,14 @@ function ShipUnitField({
 function PostOfficeFields({
   po,
   setP,
+  proxy,
 }: {
   po: PostOfficeValue;
   setP: (k: keyof PostOfficeValue) => (e: { target: { value: string } }) => void;
+  /** 箱の代理配送（全部・一部・無し）。氏名・電話の欄の一言を替える */
+  proxy: "all" | "some" | "none";
 }) {
+  const hints = postOfficeFieldHints(proxy);
   return (
     <>
       <h2 className="section-title">受け取る郵便局</h2>
@@ -417,12 +424,12 @@ function PostOfficeFields({
           受取人氏名（フルネーム）<span className="req">必須</span>
         </label>
         <input id="po-name" type="text" autoComplete="name" maxLength={30} value={po.name} onChange={setP("name")} required />
-        <p className="hint">受け取りのときに見せる本人確認書類と同じ氏名にしてください。出品者の伝票に載ります。</p>
+        <p className="hint" data-testid="po-name-hint">{hints.name}</p>
       </div>
       <div className="field">
         <label htmlFor="po-phone">電話番号（任意）</label>
         <input id="po-phone" type="tel" autoComplete="tel" placeholder="09012345678" maxLength={15} value={po.phone} onChange={setP("phone")} />
-        <p className="hint">入れると、郵便局からの連絡用に出品者の伝票に載ります。</p>
+        <p className="hint">{hints.phone}</p>
       </div>
       <div className="notice" role="note" aria-label="郵便局留めの注意">
         <p className="strong">郵便局留めの注意</p>

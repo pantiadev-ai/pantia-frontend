@@ -61,7 +61,8 @@
 --   ・直接のライト・ゆうパック着払い → 今までどおり通る（額も同じ。手数料の率は出品者ごとになる）
 --   ・listings.anonymous_only を送らない出品の保存 → 既定の false（今までどおり）
 --   ・seller_cancel_order(uuid, text)・admin_cancel_order(uuid, uuid, text)（確認で見せた額を渡さない）→ 今までどおり取り消す
---     （照らさない。同じ箱の注文を id の順に先に押さえるのだけ新しい）
+--     （照らさない。同じ箱の注文を先に押さえるのだけ新しい）。新しいアプリを出したあとに、post-deploy の 20 で
+--     seller_cancel_order(uuid, text) を画面から呼べなくする（照らしを飛ばして取り消せないように）
 -- 古い注文の行は書き換えない（足した列は既定の 0・null。古い代理配送の注文の anonymous_by は null = 購入者の負担）
 
 -- -----------------------------------------------------------------------------
@@ -283,7 +284,11 @@ begin
     'anonymous_by', case when coalesce(p_listing.anonymous_only, false) then 'seller' when v_anon then 'buyer' end,
     'base_price', p_listing.price, 'worn_surcharge', v_sur, 'video_fee', v_vfee, 'anonymous_fee', v_afee,
     'extras', v_extras, 'extras_fee', v_xfee,
-    'subtotal', v_sub, 'total', v_sub + v_afee
+    'subtotal', v_sub, 'total', v_sub + v_afee,
+    -- 「代理配送で送る」の商品で、今の率と代理配送料でも入金額が 0 以上か（出品のあとに率か代理配送料が替わると下回ることがある。
+    -- 下回れば create_checkout が pantia:proxy_net で止めるので、商品ページとカートで先に「今は購入できません」と出す。6回目の再点検 P2）
+    'proxy_ok', not coalesce(p_listing.anonymous_only, false)
+                or public.proxy_price_ok(v_sub, public.seller_fee_rate(p_listing.seller_id), p_anonymous_fee)
   );
 end;
 $$;
@@ -405,11 +410,12 @@ begin
     end loop;
     -- 3. まだ残れば、同じ箱の完了した注文へ移し、台帳から差し引く（振込の申請と同じ鍵で、残高の読み書きを1本ずつにする）。
     --    押さえる順は admin_revert_test_order と同じ「注文の行が先、振込の鍵があと」（逆にすると、同じ注文で互いに待って片方が落ちる。
-    --    4回目の再点検 P2）
+    --    4回目の再点検 P2）。行は、箱を押さえるほかの関数（0030 の prepare_shipment・ship_shipment、0036 の到着・再発送）と同じ
+    --    created_at・order_no の順（6回目の再点検 P2）
     if v_left > 0 then
       perform 1 from public.orders o
       where o.shipment_id = p_from.shipment_id and o.id <> p_from.id and o.status = 'completed' and o.seller_net > 0
-      order by o.id
+      order by o.created_at, o.order_no
       for update;
       perform pg_advisory_xact_lock(hashtext('pantia.payout:' || p_from.seller_id::text));
       for v_o in
@@ -714,7 +720,8 @@ begin
     v_money := public.order_money(v_sub, v_sfee - v_sop, v_rate, public.shipping_fee_to());
     v_net := (v_money ->> 'seller_net')::integer - v_chg;
     if v_net < 0 then
-      raise exception 'pantia:proxy_net' using errcode = '22023';
+      -- どの商品かを detail で返す（画面が商品名を出す。ほかの商品と一緒だと、どれが原因か分からなかった。6回目の再点検 P2）
+      raise exception 'pantia:proxy_net' using errcode = '22023', detail = coalesce(v_l.title, '');
     end if;
     begin
       insert into public.orders (
@@ -816,8 +823,9 @@ declare
   v_anon   integer;
   v_chg    integer;
 begin
-  -- 押さえる順は id の順（取り消しが同じ箱の注文を id の順に押さえるのとそろえる。14）
-  perform 1 from public.orders where group_id = p_group order by id for update;
+  -- 押さえる順は created_at・order_no の順（箱を押さえるほかの関数と同じ。取り消し（14）・まとめて発送（0030）・
+  -- 代理配送の到着と再発送（0036）。順が違うと、同じ箱で同時に走ったときに互いに待って片方が落ちる。6回目の再点検 P2）
+  perform 1 from public.orders where group_id = p_group order by created_at, order_no for update;
   if not found then
     return 'not_found';
   end if;
@@ -1346,10 +1354,14 @@ grant execute on function public.seller_order_money(uuid[]) to authenticated;
 --   ・取り消してから（trigger が box_fee_give で動かした額を pantia.cancel_move に残す）実際の額と照らし、1つでも違えば
 --     pantia:cancel_changed で止める（例外なので、取り消しも移しも台帳もすべて戻る）。合計だけでなく、移す先と注文ごとの額も照らす
 --     （3件の箱で別のタブから2件目を取り消すと、合計は同じまま移す先が変わる）。今の額は detail で返す（画面が見せて、もう一度押してもらう）
---   ・取り消す注文を押さえる前に、同じ箱の注文を id の順に押さえる（箱ごとに一列。負担を分けた2件を同時に取り消すと、それぞれが自分を
---     押さえてから相手を待って片方が落ちた）。mark_group_paid も id の順にした（7）
---   ・前の seller_cancel_order(uuid, text)・admin_cancel_order(uuid, uuid, text) は、見せた額なし（照らさない）でここを呼ぶ。
---     前のアプリはそれを呼ぶので今までどおり（箱を押さえる順だけ新しくなる）
+--   ・取り消す注文を押さえる前に、同じ箱の注文を押さえる（箱ごとに一列。負担を分けた2件を同時に取り消すと、それぞれが自分を
+--     押さえてから相手を待って片方が落ちた）。順は、箱を押さえるほかの関数（0030 の prepare_shipment・ship_shipment、0036 の
+--     到着・再発送、7 の mark_group_paid）と同じ created_at・order_no の順（id の順にすると、まとめて発送と取り消しが互いに待った。
+--     6回目の再点検 P2）
+--   ・出品者の取り消しの中身は seller_cancel_order_run（画面から呼べない）。画面が呼ぶ seller_cancel_order_shown は見せた額を必ず求め、
+--     前の seller_cancel_order(uuid, text) は見せた額なし（照らさない）で中身を呼ぶ。前のアプリはそれを呼ぶので今までどおり。
+--     新しいアプリを出したあとに post-deploy の 20 で前の関数を画面から呼べなくする（照らしを飛ばして取り消せないように。6回目の再点検 P2）
+--   ・前の admin_cancel_order(uuid, uuid, text) は、見せた額なし（照らさない）で admin_cancel_order_shown を呼ぶ（service_role だけ）
 --   ・中身は 0033 の seller_cancel_order・admin_cancel_order のまま（押さえる所と照らす所を足しただけ）
 -- -----------------------------------------------------------------------------
 -- 見せた額を比べる形にそろえる（額は文字で比べる。注文ごとの物は id の順に並べ、番号などの見せるだけの物は落とす）
@@ -1401,7 +1413,8 @@ end;
 $$;
 revoke all on function public.cancel_shown_check(jsonb, integer) from public, anon, authenticated;
 
-create or replace function public.seller_cancel_order_shown(p_order uuid, p_reason text, p_shown jsonb)
+-- 出品者の取り消しの中身（画面から呼べない。入口は seller_cancel_order_shown と、前の seller_cancel_order）
+create or replace function public.seller_cancel_order_run(p_order uuid, p_reason text, p_shown jsonb)
 returns void
 language plpgsql
 security definer
@@ -1417,11 +1430,12 @@ begin
   if p_shown is not null and jsonb_typeof(p_shown) <> 'object' then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
-  -- 同じ箱の注文を id の順に先に押さえる（箱ごとに一列にする。5回目の再点検 P2）。自分が出品者の箱だけ
+  -- 同じ箱の注文を先に押さえる（箱ごとに一列にする。5回目の再点検 P2）。自分が出品者の箱だけ。
+  -- 順は箱を押さえるほかの関数と同じ created_at・order_no（6回目の再点検 P2）
   perform 1 from public.orders o
   where o.shipment_id = (select o2.shipment_id from public.orders o2 where o2.id = p_order)
     and o.seller_id = (select auth.uid())
-  order by o.id
+  order by o.created_at, o.order_no
   for update;
   -- 取り消す前の行（料金が同じ箱の注文へ移ったかを、取り消したあとの行と比べて文にする）
   select * into v_was from public.orders
@@ -1457,10 +1471,27 @@ begin
     jsonb_build_object('order_no', v_o.order_no, 'reason', left(btrim(p_reason), 200)));
 end;
 $$;
+revoke all on function public.seller_cancel_order_run(uuid, text, jsonb) from public, anon, authenticated;
+
+-- 画面の入口: 確認で見せた額を必ず受ける（null や物でない物は断る。照らしを飛ばして取り消せないように。6回目の再点検 P2）
+create or replace function public.seller_cancel_order_shown(p_order uuid, p_reason text, p_shown jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if p_shown is null or jsonb_typeof(p_shown) <> 'object' then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  perform public.seller_cancel_order_run(p_order, p_reason, p_shown);
+end;
+$$;
 revoke all on function public.seller_cancel_order_shown(uuid, text, jsonb) from public, anon;
 grant execute on function public.seller_cancel_order_shown(uuid, text, jsonb) to authenticated;
 
--- 前の呼び方（見せた額なし）。照らさずに取り消す（前のアプリと、確認の額を持たない呼び出しのため）
+-- 前の呼び方（見せた額なし）。照らさずに取り消す（前のアプリのため。新しいアプリは呼ばない。
+-- アプリを出して確かめたあとに、post-deploy の 20 で画面から呼べなくする）
 create or replace function public.seller_cancel_order(p_order uuid, p_reason text)
 returns void
 language plpgsql
@@ -1468,7 +1499,7 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform public.seller_cancel_order_shown(p_order, p_reason, null);
+  perform public.seller_cancel_order_run(p_order, p_reason, null);
 end;
 $$;
 revoke all on function public.seller_cancel_order(uuid, text) from public, anon;
@@ -1493,11 +1524,12 @@ begin
   if p_shown is not null and jsonb_typeof(p_shown) <> 'object' then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
-  -- 同じ箱の注文を id の順に先に押さえる（箱ごとに一列にする。取り消す注文を先に押さえると、負担を分けた2件を同時に取り消したとき、
-  -- それぞれが相手を待って片方が落ちる。5回目の再点検 P2）
+  -- 同じ箱の注文を先に押さえる（箱ごとに一列にする。取り消す注文を先に押さえると、負担を分けた2件を同時に取り消したとき、
+  -- それぞれが相手を待って片方が落ちる。5回目の再点検 P2）。順は箱を押さえるほかの関数と同じ created_at・order_no
+  -- （id の順にすると、代理配送の到着（0036）と互いに待った。6回目の再点検 P2）
   perform 1 from public.orders o
   where o.shipment_id = (select o2.shipment_id from public.orders o2 where o2.id = p_order)
-  order by o.id
+  order by o.created_at, o.order_no
   for update;
   select * into v_o from public.orders where id = p_order for update;
   if not found or v_o.status not in ('pending', 'paid', 'preparing', 'shipped') then

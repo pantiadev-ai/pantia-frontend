@@ -9,7 +9,7 @@ import { cartProxyChoice } from "@/lib/checkout-input";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { PAID_OPTION_ID, PAID_OPTION_MAX } from "@/lib/paid-options";
-import { PROXY_UNSET_TEXT, type ShownProxy } from "@/lib/shipping";
+import { PROXY_NET_TEXT, PROXY_UNSET_TEXT, type ShownProxy } from "@/lib/shipping";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 
@@ -43,6 +43,9 @@ async function checkedOptions(listingId: unknown, options: unknown, shownSellerP
   // せず、選び直してもらう（2回目の再点検 P2）
   const by = data && typeof data === "object" && !Array.isArray(data) ? (data as { anonymous_by?: unknown }).anonymous_by : null;
   if (shownSellerProxy && by !== "seller") throw new ActionError(PROXY_UNSET_TEXT);
+  // 「代理配送で送る」の出品で、今の率と代理配送料では出品者の入金額が 0 円を下回る（買えない物をカートに入れない。6回目の再点検 P2）
+  const proxyOk = data && typeof data === "object" && !Array.isArray(data) ? (data as { proxy_ok?: unknown }).proxy_ok : undefined;
+  if (proxyOk === false) throw new ActionError(PROXY_NET_TEXT);
   // 見せた区分をカートの行に残す（購入の画面で今の区分と違えば、選び直してもらう。3回目の再点検 P1）
   const shown: ShownProxy = shownSellerProxy ? "seller" : parsed.data.anonymous ? "buyer" : "none";
   return { supabase, id: listingId, options: parsed.data, shown };

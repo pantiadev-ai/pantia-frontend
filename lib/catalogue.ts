@@ -14,7 +14,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import type { ListingCard, Quote } from "@/components/catalogue/types";
 import { toPaidOptions, type PaidOption } from "@/lib/paid-options";
-import type { ListingOptionFlags } from "@/lib/listing-options";
+import { shownProfileOptions, type ListingOptionFlags } from "@/lib/listing-options";
 
 /* ───────── jsonb を読む小さな道具 ───────── */
 
@@ -233,7 +233,8 @@ const toSeller = (r: SellerRow): SellerCard => ({
   salesCount: r.sales_count ?? 0,
   ratingSum: r.rating_sum ?? 0,
   ratingCount: r.rating_count ?? 0,
-  supportedOptions: r.supported_options ?? [],
+  // 代理配送（前の値 "anonymous"）は対応オプションに出さない（運営の仕組みで、どの商品でも選べる。6回目の再点検 P2）
+  supportedOptions: shownProfileOptions(r.supported_options ?? []),
   shipEstimate: r.ship_estimate,
   createdAt: r.created_at,
 });
@@ -452,6 +453,8 @@ export function toQuote(v: unknown): Quote | null {
     extrasFee: int(o.extras_fee),
     subtotal: int(o.subtotal),
     total: int(o.total),
+    // 前の DB（proxy_ok を返さない）では買える
+    proxyOk: o.proxy_ok !== false,
   };
 }
 

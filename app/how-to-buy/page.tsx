@@ -20,6 +20,7 @@ import {
   autoCompleteDaysFor,
   boxShipFee,
   buyerProxyFee,
+  proxyFeeYen,
   shipChoiceLabel,
   shipFeeText,
   shipMethodsFor,
@@ -58,11 +59,18 @@ const proxyShips = shipMethodsFor("home");
 /** 購入者の負担の代理配送＋レターパックライトの箱の送料（2枚分） */
 const proxyLightFee = boxShipFee("letterpack_light", true, "buyer");
 
-/** 例の表の1行（額は lib/shipping.ts の部品から出す。代理配送料は設定の額） */
-function exampleRow(value: "yupack_cod" | "letterpack_light", anonymous: boolean, proxyBy: "buyer" | "seller", proxyFee: number) {
+/** 例の表の1行（額は lib/shipping.ts の部品から出す。代理配送料は設定の額）。代理配送料を読めないとき（null）は、
+    購入者の負担の代理配送の行を出さない（前の既定の額で計算しない） */
+function exampleRow(
+  value: "yupack_cod" | "letterpack_light",
+  anonymous: boolean,
+  proxyBy: "buyer" | "seller",
+  proxyFee: number | null,
+): string[] | null {
+  if (proxyFee === null && anonymous && proxyBy === "buyer") return null;
   const cod = value === "yupack_cod";
   const ship = boxShipFee(value, anonymous, proxyBy);
-  const fee = buyerProxyFee(anonymous, proxyBy, proxyFee);
+  const fee = buyerProxyFee(anonymous, proxyBy, proxyFee ?? 0);
   const name = `${anonymous ? `${PROXY_NAME}＋` : ""}${cod ? "着払い" : "レターパックライト"}${
     anonymous ? (proxyBy === "seller" ? "（出品者の負担）" : "（購入者の負担）") : ""
   }`;
@@ -214,7 +222,7 @@ export default async function HowToBuyPage() {
             </Rule>
             <Rule kind="ok" icon="📦">
               <strong>{PROXY_NAME}：</strong>
-              {PROXY_FEE_NAME} {yen(s.anonymousFee)}（{ANONYMOUS_FEE_PER_BOX_SHORT}。運営の送り先を経由して届けるので、出品者に購入者の名前・住所が見えず、届く荷物の差出人は「代行センター」になります）。
+              {PROXY_FEE_NAME} {proxyFeeYen(s.anonymousFee)}（{ANONYMOUS_FEE_PER_BOX_SHORT}。運営の送り先を経由して届けるので、出品者に購入者の名前・住所が見えず、届く荷物の差出人は「代行センター」になります）。
               {PROXY_BURDEN_RULE}
             </Rule>
             <Rule kind="ok" icon="📸">
@@ -236,7 +244,7 @@ export default async function HowToBuyPage() {
             {proxyShips.map((m) => (
               <Rule key={`proxy-${m.value}`} kind="ok" icon="📦">
                 <strong>{shipChoiceLabel(m, true)}（購入者の負担）：</strong>
-                {PROXY_FEE_NAME} {yen(s.anonymousFee)} ＋ {shipFeeText(m, true, "buyer")}
+                {PROXY_FEE_NAME} {proxyFeeYen(s.anonymousFee)} ＋ {shipFeeText(m, true, "buyer")}
               </Rule>
             ))}
             {proxyShips.map((m) => (
@@ -260,16 +268,18 @@ export default async function HowToBuyPage() {
               exampleRow("letterpack_light", true, "buyer", s.anonymousFee),
               exampleRow("yupack_cod", true, "seller", s.anonymousFee),
               exampleRow("letterpack_light", true, "seller", s.anonymousFee),
-            ]}
+            ].filter((r): r is string[] => r !== null)}
           />
           <div className="prose" style={{ marginTop: 10 }}>
             <p>
               出品者の負担のときは、購入者が払う額は直接送るときと同じです。{PROXY_FEE_NAME}と、レターパックライトのときは運営からお届け先への送料（1枚分）を、出品者の売上から引きます（着払いのときの運営からお届け先への送料は、購入者が受け取りのときに払います）。
             </p>
-            <p>
-              購入者の負担のときに、同じ出品者の{yen(EXAMPLE_PRICE)}の商品2点を、{PROXY_NAME}＋レターパックライトでまとめて買うと、
-              {yen(EXAMPLE_PRICE * 2 + s.anonymousFee + proxyLightFee)}です（送料と{PROXY_FEE_NAME}は1つの箱に1回）。
-            </p>
+            {s.anonymousFee !== null ? (
+              <p>
+                購入者の負担のときに、同じ出品者の{yen(EXAMPLE_PRICE)}の商品2点を、{PROXY_NAME}＋レターパックライトでまとめて買うと、
+                {yen(EXAMPLE_PRICE * 2 + s.anonymousFee + proxyLightFee)}です（送料と{PROXY_FEE_NAME}は1つの箱に1回）。
+              </p>
+            ) : null}
           </div>
         </Sub>
         <Sub title="お支払い方法">
