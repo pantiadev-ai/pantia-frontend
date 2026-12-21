@@ -15,10 +15,19 @@ $f$;
 create function pg_temp.setp(p_admin uuid, p_patch text) returns text language sql as $f$
   select format('select public.admin_update_settings(%L, %L::jsonb)', p_admin, p_patch);
 $f$;
+-- 振込先を5つまとめて送るときの中身: 変える振込先 p_patch と、画面を開いたときの振込先 p_seen（transfer_expected）
+create function pg_temp.acct(p_patch text, p_seen text) returns text language sql as $f$
+  select (p_patch::jsonb || jsonb_build_object('transfer_expected', p_seen::jsonb))::text;
+$f$;
 
 do $t$
 declare
   adm uuid; shop1 uuid; solo uuid; buyer uuid; gone uuid;
+  -- 振込先（架空の値）。開いたときの振込先 a_old・新しい振込先 a_new・ほかの管理者が先に入れた振込先 a_other
+  a_old   text := '{"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"1111111","transfer_holder":"カ）テスト"}';
+  a_new   text := '{"transfer_bank":"みほん銀行","transfer_branch":"駅前支店","transfer_type":"checking","transfer_number":"2222222","transfer_holder":"カ）ミホン"}';
+  a_other text := '{"transfer_bank":"あおば銀行","transfer_branch":"北支店","transfer_type":"ordinary","transfer_number":"4444444","transfer_holder":"カ）アオバ"}';
+  q_acct  text := $q$select concat_ws('/', transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder) from public.site_settings where id$q$;
 begin
   -- 率をそろえる（試験の終わりに全部取り消される）
   -- 全体の率と店舗の率を両方決めてから試す（S02b・S07c などは店舗の率 0.100 が前提。PR #43 の点検 P3）
@@ -123,4 +132,55 @@ begin
   perform pg_temp.eq('S10c 監査ログ user.shop_off が残る', null, 'postgres',
     format('select count(*)::text from public.audit_logs where action = %L and actor_id = %L and target_id = %L', 'user.shop_off', adm, shop1::text), '1');
   perform pg_temp.ng('S10d 店舗でない人の印は外せない（もう外れている）', null, 'service_role', pg_temp.shop(adm, shop1, false), 'bad_state');
+
+  -- 振込先は一組（PR #43 の点検 Codex P1） -------------------------------------------------
+  -- 設定の保存は変えた項目だけを送る（P2 の直し）。そのままだと、古い画面から口座番号だけを直すと、
+  -- ほかの管理者が替えた銀行・支店と、古い画面の番号が組み合わさる（必須の確かめも通ってしまう）。
+  -- 振込先（銀行名・支店名・種別・口座番号・名義）は5つまとめて、画面を開いたときの振込先（transfer_expected）と一緒に送る。
+  -- 今の振込先が transfer_expected と違えば settings_conflict で断る（ほかの管理者が先に変えた）
+  update public.site_settings set transfer_enabled = false, transfer_bank = 'テスト銀行', transfer_branch = '本店', transfer_type = 'ordinary',
+    transfer_number = '1111111', transfer_holder = 'カ）テスト' where id;
+  perform pg_temp.ng('S11 口座番号だけを送ると断る（振込先は5つまとめて送る）', null, 'service_role',
+    pg_temp.setp(adm, '{"transfer_number":"3333333"}'), 'bad_request');
+  perform pg_temp.ng('S11b 銀行名だけでも断る', null, 'service_role', pg_temp.setp(adm, '{"transfer_bank":"みほん銀行"}'), 'bad_request');
+  perform pg_temp.ng('S11c 開いたときの振込先があっても、5つそろっていなければ断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct('{"transfer_number":"3333333"}', a_old)), 'bad_request');
+  perform pg_temp.eq('S11d 断ったあとも振込先はそのまま', null, 'postgres', q_acct, 'テスト銀行/本店/ordinary/1111111/カ）テスト');
+  perform pg_temp.ng('S11e 5つそろっていても、開いたときの振込先が無ければ断る', null, 'service_role', pg_temp.setp(adm, a_new), 'bad_request');
+  perform pg_temp.ok('S12 開いたときの振込先が今と同じなら、5つまとめて変えられる', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_new, a_old)));
+  perform pg_temp.eq('S12b 5つとも新しい振込先になる', null, 'postgres', q_acct, 'みほん銀行/駅前支店/checking/2222222/カ）ミホン');
+  perform pg_temp.chk('S12c 記録に口座番号を残さない（新しい番号も、開いたときの番号も・開いたときの振込先も残さない）',
+    (select detail::text not like '%1111111%' and detail::text not like '%2222222%' and not (detail ? 'transfer_expected')
+            and detail ->> 'transfer_number' = 'changed' and detail ->> 'transfer_bank' = 'みほん銀行'
+       from public.audit_logs where action = 'settings.update' and actor_id = adm order by id desc limit 1), '');
+  perform pg_temp.ok('S12d 名義だけ直しても5つまとめて送る（開いたときの振込先は今と同じ）', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(jsonb_set(a_new::jsonb, '{transfer_holder}', '"カ）ミホン２"')::text, a_new)));
+  perform pg_temp.chk('S12e 番号を変えていなければ、記録は same（番号は残さない）',
+    (select detail ->> 'transfer_number' = 'same' and detail::text not like '%2222222%' and detail ->> 'transfer_holder' = 'カ）ミホン２'
+       from public.audit_logs where action = 'settings.update' and actor_id = adm order by id desc limit 1), '');
+  -- ほかの管理者が先に振込先を変えた（表を直に書き換えて、別の画面から保存したことにする）
+  update public.site_settings set transfer_bank = 'あおば銀行', transfer_branch = '北支店', transfer_type = 'ordinary',
+    transfer_number = '4444444', transfer_holder = 'カ）アオバ' where id;
+  perform pg_temp.ng('S13 古い画面（開いたときは a_new）から口座番号だけ直しても断る（ほかの管理者が先に変えた）', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(jsonb_set(a_new::jsonb, '{transfer_number}', '"3333333"')::text, a_new)), 'settings_conflict');
+  perform pg_temp.eq('S13b 断ったあとも、ほかの管理者の振込先のまま（混ざらない）', null, 'postgres', q_acct, 'あおば銀行/北支店/ordinary/4444444/カ）アオバ');
+  perform pg_temp.ng('S13c 受付をオンにするときも、開いたときの振込先が今と違えば断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct('{"transfer_enabled":true}', a_new)), 'settings_conflict');
+  perform pg_temp.eq('S13d 断ったので受付はオフのまま', null, 'postgres', 'select transfer_enabled::text from public.site_settings where id', 'false');
+  perform pg_temp.ok('S13e 開いたときの振込先が今と同じなら、受付をオンにできる', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct('{"transfer_enabled":true}', a_other)));
+  perform pg_temp.ok('S13f 受付をオフにするのは、振込先を送らなくてもできる', null, 'service_role', pg_temp.setp(adm, '{"transfer_enabled":false}'));
+  perform pg_temp.ok('S13g 振込先に触れないほかの設定は、今までどおり変えた項目だけで保存できる', null, 'service_role',
+    pg_temp.setp(adm, '{"auto_complete_days":9}'));
+  -- 開いたときの振込先の形
+  perform pg_temp.ng('S14 開いたときの振込先が1つ欠けていれば断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_new, (a_other::jsonb - 'transfer_holder')::text)), 'bad_request');
+  perform pg_temp.ng('S14b 開いたときの振込先に知らない項目があれば断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_new, (a_other::jsonb || '{"fee_rate":"0.1"}')::text)), 'bad_request');
+  perform pg_temp.ng('S14c 開いたときの振込先の値が文字でなければ断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_new, jsonb_set(a_other::jsonb, '{transfer_number}', '4444444')::text)), 'bad_request');
+  perform pg_temp.ng('S14d 開いたときの振込先が object でなければ断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_new, '"x"')), 'bad_request');
+  perform pg_temp.eq('S14e 形で断ったあとも、ほかの管理者の振込先のまま', null, 'postgres', q_acct, 'あおば銀行/北支店/ordinary/4444444/カ）アオバ');
 end $t$;

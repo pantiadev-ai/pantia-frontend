@@ -1026,12 +1026,25 @@ const SettingsSchema = z.object({
     .trim()
     .regex(/^([0-9]{7})?$/, "口座番号は7桁の数字で入れてください。"),
   transferHolder: optional(40, "口座名義"),
+  // 画面を開いたとき（最後に保存したとき）の振込先。振込先を変える・受付をオンにするときに一緒に送る。
+  // DB が今の振込先と比べ、違えば pantia:settings_conflict で断る（PR #43 の点検 Codex P1）。DB の値そのままと比べるので trim しない
+  transferExpected: z.object(
+    {
+      transferBank: z.string().max(30),
+      transferBranch: z.string().max(30),
+      transferType: z.string().max(10),
+      transferNumber: z.string().max(7),
+      transferHolder: z.string().max(40),
+    },
+    "画面を読み込み直してから、もう一度お試しください。",
+  ),
   // メッセージの禁止ワード。細かい決まりは bannedWordsError と DB の banned_words_ok
   bannedWords: z
     .array(z.string().max(BANNED_WORD_MAX * 2), "禁止ワードを確かめてください。")
     .max(BANNED_WORDS_MAX * 2, `禁止ワードは${BANNED_WORDS_MAX}語までです。`),
 })
   // 画面は変えた項目だけを送る（開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない。PR #43 の点検 P2）。
+  // ただし振込先（銀行名・支店名・種別・口座番号・名義）は5つまとめて、開いたときの振込先と一緒に送る（同 P1。DB が確かめる: pantia:bad_request）。
   // 振込先がそろっているかは、今の値と合わせて DB の admin_update_settings が確かめる（pantia:transfer_incomplete）
   .partial();
 
@@ -1073,11 +1086,20 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
       transfer_type: s.transferType,
       transfer_number: s.transferNumber,
       transfer_holder: s.transferHolder,
+      // 開いたときの振込先（DB が今の振込先と比べる。監査ログには残さない）
+      transfer_expected: s.transferExpected && {
+        transfer_bank: s.transferExpected.transferBank,
+        transfer_branch: s.transferExpected.transferBranch,
+        transfer_type: s.transferExpected.transferType,
+        transfer_number: s.transferExpected.transferNumber,
+        transfer_holder: s.transferExpected.transferHolder,
+      },
       // 監査ログには語を残さず、語の数だけ（DB が書く）
       banned_words: s.bannedWords,
     };
     const patch = Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined));
-    if (Object.keys(patch).length === 0) throw new ActionError("変えた項目がありません。");
+    // 開いたときの振込先（transfer_expected）だけでは、変えた項目にならない
+    if (Object.keys(patch).every((k) => k === "transfer_expected")) throw new ActionError("変えた項目がありません。");
     const { error } = await createServiceClient().rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
     adminThrowDb(error);
     refresh();

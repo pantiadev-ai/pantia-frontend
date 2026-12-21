@@ -3,10 +3,11 @@
    サイト名・送信元・メールの送り方は環境変数で決まるので、ここでは見せるだけ（変えられない）。 */
 import Link from "next/link";
 import { useState, useTransition, type ReactNode } from "react";
-import { updateSettings, type SettingsInput } from "@/lib/actions/admin";
+import { updateSettings } from "@/lib/actions/admin";
 import { BANNED_WORD_MAX, BANNED_WORDS_MAX, bannedWordsError, parseBannedWords } from "@/lib/banned-words";
 import { useFlash } from "./Flash";
 import { Modal } from "./Modal";
+import { settingsInput } from "./settings-input";
 
 type NumKey = "feePercent" | "shopFeePercent" | "anonymousFee" | "videoFee" | "extendFeePerDay" | "minPayout" | "payoutFee" | "autoCompleteDays";
 type BoolKey = "registrationOpen" | "maintenance" | "mailOrder" | "mailKyc" | "mailPayout" | "modSpamFilter" | "showPresence" | "transferEnabled";
@@ -149,40 +150,8 @@ export default function SettingsForm({
 
   function submit() {
     const v = current();
-    // 変えた項目だけを送る。開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない（PR #43 の点検 P2）
-    const changed = (k: NumKey | BoolKey | TextKey) => {
-      const a = saved[k];
-      const b = v[k];
-      return typeof a === "string" && typeof b === "string" ? a.trim() !== b.trim() : a !== b;
-    };
-    const pick = <K extends NumKey | BoolKey | TextKey>(k: K) => (changed(k) ? v[k] : undefined);
-    const wordsChanged = v.bannedWords.join("\n") !== saved.bannedWords.join("\n");
-    const input: SettingsInput = {
-      feePercent: pick("feePercent"),
-      shopFeePercent: pick("shopFeePercent"),
-      anonymousFee: pick("anonymousFee"),
-      videoFee: pick("videoFee"),
-      extendFeePerDay: pick("extendFeePerDay"),
-      minPayout: pick("minPayout"),
-      payoutFee: pick("payoutFee"),
-      autoCompleteDays: pick("autoCompleteDays"),
-      registrationOpen: pick("registrationOpen"),
-      maintenance: pick("maintenance"),
-      notice: pick("notice"),
-      mailOrder: pick("mailOrder"),
-      mailKyc: pick("mailKyc"),
-      mailPayout: pick("mailPayout"),
-      modSpamFilter: pick("modSpamFilter"),
-      showPresence: pick("showPresence"),
-      forwardingAddress: pick("forwardingAddress"),
-      transferEnabled: pick("transferEnabled"),
-      transferBank: pick("transferBank"),
-      transferBranch: pick("transferBranch"),
-      transferType: changed("transferType") ? (v.transferType === "checking" ? "checking" : "ordinary") : undefined,
-      transferNumber: pick("transferNumber"),
-      transferHolder: pick("transferHolder"),
-      bannedWords: wordsChanged ? v.bannedWords : undefined,
-    };
+    // 変えた項目だけを送る（PR #43 の点検 P2）。振込先は一組で、開いたときの振込先と一緒に送る（同 P1。settings-input.ts）
+    const input = settingsInput(saved, v);
     start(async () => {
       try {
         const r = await updateSettings(input);

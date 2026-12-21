@@ -6,6 +6,13 @@
 --   ・売手は入金前（pending）の注文を読める（orders_party_read）。オプション・合計・売上になる額も読める
 --   ・入金前は、売手にお届け先を見せない（order_addresses_seller は paid〜shipped だけ。今までどおり）
 --   ・カードの注文（pending）では、売手に入金待ちのお知らせを出さない（今までどおり）
+-- 振込先を5つまとめて変えるときの中身に、今の振込先（画面を開いたときの振込先 transfer_expected）を足す（0034・PR #43 の点検 P1）
+create function pg_temp.with_seen(p_patch text) returns text language sql as $f$
+  select (p_patch::jsonb || jsonb_build_object('transfer_expected', jsonb_build_object(
+    'transfer_bank', s.transfer_bank, 'transfer_branch', s.transfer_branch, 'transfer_type', s.transfer_type,
+    'transfer_number', s.transfer_number, 'transfer_holder', s.transfer_holder)))::text
+  from public.site_settings s where s.id;
+$f$;
 create function pg_temp.co(p_buyer uuid, p_items jsonb, p_method text default 'transfer') returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format('select public.create_checkout(%L, %L::jsonb, %L, %L::jsonb)::text',
     p_buyer, p_items, p_method, pg_temp.addr()));
@@ -23,8 +30,8 @@ begin
   b1 := pg_temp.mkuser('たろう', 'buyer');
   l1 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   l2 := pg_temp.listing(s2);
-  perform pg_temp.run(null, 'service_role', format('select public.admin_update_settings(%L, %L::jsonb)', adm,
-    '{"transfer_enabled":true,"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"1234567","transfer_holder":"カ）パンティア"}'));
+  perform pg_temp.run(null, 'service_role', format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen(
+    '{"transfer_enabled":true,"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"1234567","transfer_holder":"カ）パンティア"}')));
 
   -- 匿名配送を付けた振込の注文 ------------------------------------------------------
   r := pg_temp.co(b1, jsonb_build_array(jsonb_build_object('listing_id', l1, 'options', jsonb_build_object('anonymous', true))));

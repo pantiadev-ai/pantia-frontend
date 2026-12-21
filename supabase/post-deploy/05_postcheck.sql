@@ -469,7 +469,7 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。設定の保存が shop_fee_rate を受ける',
+select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。設定の保存が shop_fee_rate を受け、振込先は5つまとめて開いたときの振込先（transfer_expected）と比べる（違えば settings_conflict・記録に残さない）',
   case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles'
                           and column_name = 'is_shop' and is_nullable = 'NO' and column_default = 'false') then 'NG'
        when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings'
@@ -502,6 +502,10 @@ select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が�
          or has_function_privilege('authenticated', 'public.profiles_guard_shop()', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_update_settings(uuid,jsonb)', 'EXECUTE') then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%shop_fee_rate%' then 'NG'
+       -- 振込先は一組（PR #43 の点検 P1）: 5つまとめて送らせ、開いたときの振込先と比べ、記録には残さない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%pantia:settings_conflict%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%p_patch ?& v_acct%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%- ''transfer_expected''%' then 'NG'
        else 'OK' end,
   -- 店舗の数（記録。行の中身は読まない）
   '店舗 ' || coalesce((select count(*)::text from public.profiles where is_shop), '?') || ' 人'

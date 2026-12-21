@@ -17,7 +17,13 @@
 --         自分自身は替えない（自分の手数料を下げさせない）・退会済みは替えない・店舗にできるのは出品者だけ・
 --         今と同じ値にはしない（bad_state。画面を読み込み直してもらう）
 --   ・site_settings.shop_fee_rate（既定 0.100）。fee_rate と同じ形（numeric(4,3)・0 以上 0.5 未満）。誰でも読める（fee_rate と同じ）
---       変えるのは admin_update_settings だけ（0021 の定義に shop_fee_rate を1つ足した。ほかは同じ）
+--       変えるのは admin_update_settings だけ（0021 の定義に shop_fee_rate を1つ足した）
+--   ・admin_update_settings の振込先は一組（PR #43 の点検 Codex P1）
+--       画面は変えた項目だけを送る（P2 の直し）ので、そのままだと古い画面から口座番号だけ直すと、ほかの管理者が替えた銀行・支店と混ざる。
+--       振込先（transfer_bank・transfer_branch・transfer_type・transfer_number・transfer_holder）は、どれかを送るなら5つ全部と、
+--       画面を開いたときの振込先 transfer_expected（同じ5つの文字）を一緒に送る（足りなければ bad_request）。
+--       transfer_expected があれば、行を for update で押さえてから今の振込先と比べ、違えば pantia:settings_conflict で断る
+--       （画面は受付をオンにするときも送る）。transfer_expected は監査ログに残さない（開いたときの口座番号が入っている）
 --   ・seller_fee_rate(p_seller) は、店舗なら shop_fee_rate、ほかは fee_rate を返す（知らない id も fee_rate）
 --       create_checkout などの security definer の関数の中から呼ぶ前提。画面（public・anon・authenticated）からは呼べない
 --   ・前の注文の fee_rate・fee は書き換えない（注文は、買われたときの率を持っている）
@@ -105,7 +111,7 @@ revoke all on function public.admin_set_shop(uuid, uuid, boolean) from public, a
 grant execute on function public.admin_set_shop(uuid, uuid, boolean) to service_role;
 
 -- -----------------------------------------------------------------------------
--- 5. 管理画面: サイト設定に shop_fee_rate を足す（0021 の定義に1つ足した。ほかは同じ）
+-- 5. 管理画面: サイト設定に shop_fee_rate を足す（0021 の定義に1つ足した）。振込先は一組で、開いたときの振込先と比べる（PR #43 の点検 P1）
 -- -----------------------------------------------------------------------------
 create or replace function public.admin_update_settings(p_admin uuid, p_patch jsonb)
 returns void
@@ -118,6 +124,9 @@ declare
   v_cur   public.site_settings;
   v_log   jsonb;
   v_words text[];
+  -- 振込先の一組（PR #43 の点検 P1）
+  v_acct  constant text[] := array['transfer_bank', 'transfer_branch', 'transfer_type', 'transfer_number', 'transfer_holder'];
+  v_exp   jsonb;
 begin
   perform public.assert_admin(p_admin);
   if jsonb_typeof(p_patch) <> 'object' then
@@ -127,10 +136,23 @@ begin
     if v_key not in ('fee_rate', 'shop_fee_rate', 'anonymous_fee', 'min_payout', 'payout_fee', 'auto_complete_days', 'video_fee', 'extend_fee_per_day',
                      'registration_open', 'maintenance', 'notice', 'mail_order', 'mail_kyc', 'mail_payout', 'mod_spam_filter', 'show_presence',
                      'forwarding_address', 'transfer_enabled', 'transfer_bank', 'transfer_branch', 'transfer_type',
-                     'transfer_number', 'transfer_holder', 'banned_words') then
+                     'transfer_number', 'transfer_holder', 'transfer_expected', 'banned_words') then
       raise exception 'pantia:bad_request' using errcode = '22023';
     end if;
   end loop;
+  -- 振込先はどれかを送るなら5つ全部と、開いたときの振込先を一緒に（項目ごとに送ると、ほかの管理者の振込先と混ざる）
+  if p_patch ?| v_acct and not (p_patch ?& v_acct and p_patch ? 'transfer_expected') then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 開いたときの振込先は、5つの項目の文字だけ（ほかの項目・文字でない値は断る）
+  if p_patch ? 'transfer_expected' then
+    v_exp := p_patch -> 'transfer_expected';
+    if jsonb_typeof(v_exp) <> 'object'
+       or not (v_exp ?& v_acct)
+       or exists (select 1 from jsonb_each(v_exp) e where e.key <> all (v_acct) or jsonb_typeof(e.value) <> 'string') then
+      raise exception 'pantia:bad_request' using errcode = '22023';
+    end if;
+  end if;
   if p_patch ? 'banned_words' then
     if jsonb_typeof(p_patch -> 'banned_words') <> 'array'
        or exists (select 1 from jsonb_array_elements(p_patch -> 'banned_words') e where jsonb_typeof(e) <> 'string') then
@@ -139,6 +161,12 @@ begin
     v_words := array(select e.v from jsonb_array_elements_text(p_patch -> 'banned_words') with ordinality as e(v, i) order by e.i);
   end if;
   select * into v_cur from public.site_settings where id for update;
+  -- 開いたあとで、ほかの管理者が振込先を変えていたら断る（画面を読み込み直してもらう）
+  if v_exp is not null
+     and (v_exp ->> 'transfer_bank', v_exp ->> 'transfer_branch', v_exp ->> 'transfer_type', v_exp ->> 'transfer_number', v_exp ->> 'transfer_holder')
+         is distinct from (v_cur.transfer_bank, v_cur.transfer_branch, v_cur.transfer_type, v_cur.transfer_number, v_cur.transfer_holder) then
+    raise exception 'pantia:settings_conflict';
+  end if;
   -- 受付をオンにするなら振込先が全部そろっていること（制約の 23514 より先に、わかる文で止める）
   if coalesce((p_patch ->> 'transfer_enabled')::boolean, v_cur.transfer_enabled)
      and (coalesce(p_patch ->> 'transfer_bank', v_cur.transfer_bank) = ''
@@ -174,9 +202,11 @@ begin
     banned_words       = coalesce(v_words, s.banned_words),
     updated_by         = p_admin
   where s.id;
-  v_log := p_patch - 'transfer_number' - 'banned_words';
+  v_log := p_patch - 'transfer_number' - 'transfer_expected' - 'banned_words';
   if p_patch ? 'transfer_number' then
-    v_log := v_log || jsonb_build_object('transfer_number', 'changed');
+    -- 振込先は5つまとめて届くので、番号を変えたか（changed）・前のままか（same）だけを残す
+    v_log := v_log || jsonb_build_object('transfer_number',
+      case when (p_patch ->> 'transfer_number') is distinct from v_cur.transfer_number then 'changed' else 'same' end);
   end if;
   if p_patch ? 'banned_words' then
     v_log := v_log || jsonb_build_object('banned_words', cardinality(v_words));
