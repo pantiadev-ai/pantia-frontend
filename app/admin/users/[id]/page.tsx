@@ -59,8 +59,13 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
   if (!p) notFound();
 
   const head = { count: "exact" as const, head: true };
-  // 販売手数料の率（個人・店舗。0034）。下の Promise.all と並べて読む
-  const ratesQuery = service.from("site_settings").select("fee_rate, shop_fee_rate").limit(1).maybeSingle();
+  // 販売手数料の率（個人・店舗。0034）。下の Promise.all と並べて読む（then を呼ぶと、その場で問い合わせが始まる）
+  const ratesQuery = service
+    .from("site_settings")
+    .select("fee_rate, shop_fee_rate")
+    .limit(1)
+    .maybeSingle()
+    .then((r) => r);
   const [auth, asSeller, asBuyer, openOrders, listings, ledger, ledgerRecent, reports, sanctions, kycApps, orders, proxy, character, adminRow, threads] = await Promise.all([
     service.auth.admin.getUserById(id),
     service.from("orders").select("id", head).eq("seller_id", id),
