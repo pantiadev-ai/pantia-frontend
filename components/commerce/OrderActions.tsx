@@ -15,6 +15,7 @@ export function SellerActions({
   defaultCarrier,
   boxOthers = 0,
   cancelNote = null,
+  cancelBlocked = null,
 }: {
   orderId: string;
   status: string;
@@ -23,6 +24,8 @@ export function SellerActions({
   boxOthers?: number;
   /** 取り消すと箱の料金（送料・代理配送料）が同じ箱の注文へ移るときの一言（0032。移る額と実際の返金の額）。移らなければ null */
   cancelNote?: string | null;
+  /** 取り消しの確認に要る額（同じ箱の注文の入金額）を読めなかったときの一言。あれば取り消しを止める（誤った額を見せない） */
+  cancelBlocked?: string | null;
 }) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
@@ -44,6 +47,7 @@ export function SellerActions({
 
   function cancel(e: FormEvent) {
     e.preventDefault();
+    if (cancelBlocked) return setError(cancelBlocked);
     if (!reason.trim()) return setError("取り消す理由を書いてください。");
     const refund = cancelNote ? `この注文を取り消します。${cancelNote}。` : "この注文を取り消して、購入者に全額を返金します。";
     if (!window.confirm(`${refund}元に戻せません。よろしいですか？`)) return;
@@ -143,13 +147,18 @@ export function SellerActions({
                   取り消す理由<span className="req">必須</span>
                 </label>
                 <textarea id="cancel-reason" rows={3} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
+                {cancelBlocked && (
+                  <p className="pt-msg error" role="alert" data-testid="cancel-blocked">
+                    {cancelBlocked}
+                  </p>
+                )}
                 <p className="hint">
                   購入者に見えます（200文字まで）。
                   {cancelNote ? `取り消すと、${cancelNote}。商品は非公開に戻ります。` : "取り消すと全額を返金し、商品は非公開に戻ります。"}
                 </p>
               </div>
               <div className="row wrap">
-                <button type="submit" className="btn danger" disabled={pending}>
+                <button type="submit" className="btn danger" disabled={pending || !!cancelBlocked}>
                   取り消して返金する
                 </button>
                 <button type="button" className="btn" disabled={pending} onClick={() => setCancelOpen(false)}>

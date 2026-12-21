@@ -1,12 +1,14 @@
 "use client";
 /* カートの中身。買うものを選んで購入の手続きへ（1回に10点まで）。値段はサーバーが DB で見積もった値を出すだけ。
    行の額は物ごとの見積もり（購入者の負担の代理配送料を含む）。合計は、代理配送料を箱に1回にして出す（0032。DB の create_checkout と同じ）。
-   出品者が「代理配送で送る」を選んだ商品が入った箱は、代理配送料は出品者の負担（0035）。商品代金と代理配送料は分けて出す */
+   出品者が「代理配送で送る」を選んだ商品が入った箱は、代理配送料は出品者の負担（0035）。商品代金と代理配送料は分けて出す。
+   出品者の負担の代理配送と見せて入れた物を、出品者が指定を外したときは、その行で「代理配送にする／直接配送にする」を選び直して
+   もらう（選ぶまで買えない。黙って直接配送にして購入者の住所を出品者に見せない。3回目の再点検 P1） */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FormMessage, useAction } from "@/components/useAction";
-import { removeFromCart } from "@/lib/actions/cart";
+import { rechooseCartProxy, removeFromCart } from "@/lib/actions/cart";
 import { yen } from "@/lib/format";
 import { ANONYMOUS_FEE_PER_BOX, COD_NOTE, PROXY_FEE_NAME, PROXY_NAME, boxedTotal, type ProxyBy } from "@/lib/shipping";
 
@@ -25,9 +27,11 @@ export type CartRow = {
   /** この物の見積もりに入っている代理配送料（箱に1回にするとき引く） */
   anonymousFee: number;
   problem: string | null;
+  /** 出品者が「代理配送で送る」を外した（選び直してもらう） */
+  proxyChanged?: boolean;
 };
 
-export default function CartList({ rows, max, canBuy }: { rows: CartRow[]; max: number; canBuy: boolean }) {
+export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRow[]; max: number; canBuy: boolean; proxyFee: number }) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
   const buyable = rows.filter((r) => !r.problem && r.total !== null);
@@ -78,6 +82,10 @@ export default function CartList({ rows, max, canBuy }: { rows: CartRow[]; max: 
     );
   }
 
+  function rechoose(id: string, proxy: boolean) {
+    run(() => rechooseCartProxy(id, proxy), () => router.refresh());
+  }
+
   function proceed() {
     if (chosen.length === 0) {
       setError("購入する商品を選んでください。");
@@ -111,7 +119,26 @@ export default function CartList({ rows, max, canBuy }: { rows: CartRow[]; max: 
                 {r.sellerName}
                 {r.optionText.length > 0 && `　${r.optionText.join("・")}`}
               </div>
-              {r.problem ? <div className="chip danger">{r.problem}</div> : <div className="price">{yen(r.total)}</div>}
+              {r.proxyChanged ? (
+                <div data-testid={`cart-proxy-rechoose-${r.listingId}`}>
+                  <div className="chip danger">{r.problem}</div>
+                  <p className="hint">
+                    {PROXY_NAME}にするなら、{PROXY_FEE_NAME} {yen(proxyFee)}（レターパックライトは送料2枚分）は購入者の負担です。直接配送なら、お届け先は出品者に伝わります。
+                  </p>
+                  <div className="row wrap">
+                    <button type="button" className="btn small" disabled={pending} onClick={() => rechoose(r.listingId, true)}>
+                      📦 {PROXY_NAME}にする（＋{yen(proxyFee)}）
+                    </button>
+                    <button type="button" className="btn small" disabled={pending} onClick={() => rechoose(r.listingId, false)}>
+                      🚚 直接配送にする
+                    </button>
+                  </div>
+                </div>
+              ) : r.problem ? (
+                <div className="chip danger">{r.problem}</div>
+              ) : (
+                <div className="price">{yen(r.total)}</div>
+              )}
             </div>
             <button type="button" className="btn small" disabled={pending} onClick={() => remove(r.listingId)}>
               削除

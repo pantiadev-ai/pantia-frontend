@@ -7,7 +7,7 @@ import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/a
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { PAID_OPTION_ID, PAID_OPTION_MAX } from "@/lib/paid-options";
-import { PROXY_UNSET_TEXT } from "@/lib/shipping";
+import { PROXY_UNSET_TEXT, type ShownProxy } from "@/lib/shipping";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 
@@ -41,7 +41,9 @@ async function checkedOptions(listingId: unknown, options: unknown, shownSellerP
   // せず、選び直してもらう（2回目の再点検 P2）
   const by = data && typeof data === "object" && !Array.isArray(data) ? (data as { anonymous_by?: unknown }).anonymous_by : null;
   if (shownSellerProxy && by !== "seller") throw new ActionError(PROXY_UNSET_TEXT);
-  return { supabase, id: listingId, options: parsed.data };
+  // 見せた区分をカートの行に残す（購入の画面で今の区分と違えば、選び直してもらう。3回目の再点検 P1）
+  const shown: ShownProxy = shownSellerProxy ? "seller" : parsed.data.anonymous ? "buyer" : "none";
+  return { supabase, id: listingId, options: parsed.data, shown };
 }
 
 async function limitCart(userId: string) {
@@ -56,10 +58,14 @@ export async function addToCart(listingId: string, options: CartOptions, shownSe
     const v = await actionViewer();
     if (v.role !== "buyer") throw new ActionError("購入は購入者のアカウントで行えます。");
     await limitCart(v.id);
-    const { supabase, id, options: opts } = await checkedOptions(listingId, options, shownSellerProxy === true);
-    const { error } = await supabase.from("cart_items").insert({ listing_id: id, options: opts });
+    const { supabase, id, options: opts, shown } = await checkedOptions(listingId, options, shownSellerProxy === true);
+    const { error } = await supabase.from("cart_items").insert({ listing_id: id, options: opts, shown_proxy: shown });
     if (error?.code === "23505") {
-      const { error: e2 } = await supabase.from("cart_items").update({ options: opts }).eq("user_id", v.id).eq("listing_id", id);
+      const { error: e2 } = await supabase
+        .from("cart_items")
+        .update({ options: opts, shown_proxy: shown })
+        .eq("user_id", v.id)
+        .eq("listing_id", id);
       throwDb(e2);
     } else {
       throwDb(error, "カートに入れられませんでした。");
@@ -75,6 +81,37 @@ export async function updateCartOptions(listingId: string, options: CartOptions)
     await limitCart(v.id);
     const { supabase, id, options: opts } = await checkedOptions(listingId, options);
     const { error } = await supabase.from("cart_items").update({ options: opts }).eq("user_id", v.id).eq("listing_id", id);
+    throwDb(error);
+    revalidatePath("/cart");
+    return { ok: true };
+  });
+}
+
+/** カートで配送を選び直す（出品者が「代理配送で送る」を外した物。proxy = 代理配送にする＝購入者の負担）。
+    ほかのオプションはそのままにして、代理配送の印と見せた区分だけを替える */
+export async function rechooseCartProxy(listingId: string, proxy: boolean): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await actionViewer();
+    if (v.role !== "buyer") throw new ActionError("購入は購入者のアカウントで行えます。");
+    await limitCart(v.id);
+    if (!isUuid(listingId)) throw new ActionError("商品が見つかりません。");
+    const supabase = await createClient();
+    const { data: row, error: readErr } = await supabase
+      .from("cart_items")
+      .select("options")
+      .eq("user_id", v.id)
+      .eq("listing_id", listingId)
+      .maybeSingle();
+    throwDb(readErr);
+    if (!row) throw new ActionError("カートの中身が変わりました。カートを確かめてください。");
+    const base = row.options && typeof row.options === "object" && !Array.isArray(row.options) ? { ...row.options } : {};
+    delete (base as Record<string, unknown>).anonymous;
+    const { options: opts, shown } = await checkedOptions(listingId, proxy ? { ...base, anonymous: true } : base);
+    const { error } = await supabase
+      .from("cart_items")
+      .update({ options: opts, shown_proxy: shown })
+      .eq("user_id", v.id)
+      .eq("listing_id", listingId);
     throwDb(error);
     revalidatePath("/cart");
     return { ok: true };

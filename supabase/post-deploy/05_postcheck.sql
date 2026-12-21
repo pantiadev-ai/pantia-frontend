@@ -552,7 +552,6 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
        when exists (select 1 from public.orders where shipping_fee_operator > shipping_fee or shipping_fee_operator < 0
                       or seller_charge < 0 or seller_net < 0 or (anonymous_by is not null and not anonymous)) then 'NG'
        when not has_column_privilege('authenticated', 'public.orders', 'shipping_fee_operator', 'SELECT')
-         or not has_column_privilege('authenticated', 'public.orders', 'seller_charge', 'SELECT')
          or not has_column_privilege('authenticated', 'public.orders', 'anonymous_by', 'SELECT')
          or has_column_privilege('authenticated', 'public.orders', 'shipping_fee_operator', 'UPDATE')
          or has_column_privilege('authenticated', 'public.orders', 'seller_charge', 'UPDATE')
@@ -605,7 +604,14 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
        when to_regprocedure('public.seller_order_money(uuid[])') is null then 'NG'
        when not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_order_money(uuid[])'))
          or has_function_privilege('anon', 'public.seller_order_money(uuid[])', 'EXECUTE')
-         or not has_function_privilege('authenticated', 'public.seller_order_money(uuid[])', 'EXECUTE') then 'NG'
+         or not has_function_privilege('authenticated', 'public.seller_order_money(uuid[])', 'EXECUTE')
+         or pg_get_function_result(to_regprocedure('public.seller_order_money(uuid[])')) not like '%seller_charge%' then 'NG'
+       -- 出品者の負担は表から読ませない（率と店舗が分かる）。カートの行には見せた配送の区分を残す
+       when has_column_privilege('authenticated', 'public.orders', 'seller_charge', 'SELECT') then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cart_items' and column_name = 'shown_proxy')
+         or not exists (select 1 from pg_constraint where conname = 'cart_items_shown_proxy_check')
+         or not has_column_privilege('authenticated', 'public.cart_items', 'shown_proxy', 'INSERT')
+         or not has_column_privilege('authenticated', 'public.cart_items', 'shown_proxy', 'UPDATE') then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_operator%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%seller_charge%' then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%anonymous_only%'

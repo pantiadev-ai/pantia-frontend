@@ -83,7 +83,17 @@ alter table public.orders drop constraint orders_seller_net_ok;
 alter table public.orders add constraint orders_seller_net_ok
   check (seller_net = subtotal - fee + case when shipping_fee_to = 'operator' then 0 else shipping_fee - shipping_fee_operator end
                       - seller_charge);
-grant select (shipping_fee_operator, anonymous_by, seller_charge) on public.orders to authenticated;
+-- 出品者の負担（seller_charge）は画面の利用者に表から読ませない。500 円の注文に負担を移すと 個人 425・店舗 450 になり、
+-- 購入者に率と店舗かが分かるため（3回目の再点検 P2）。出品者は seller_order_money（13）で読む
+grant select (shipping_fee_operator, anonymous_by) on public.orders to authenticated;
+
+-- カートの行に、商品ページで見せた配送の区分を残す（3回目の再点検 P1）。'seller' = 出品者の負担の代理配送、'buyer' = 購入者が
+-- 選んだ代理配送、'none' = 直接配送。'seller' と見せて入れた物が、購入の画面で出品者の負担でなくなっていたら、購入者に選び直して
+-- もらう（黙って直接配送にして、購入者の住所を出品者に見せない）。null は前のアプリが入れた行（見ない）
+alter table public.cart_items
+  add column shown_proxy text,
+  add constraint cart_items_shown_proxy_check check (shown_proxy is null or shown_proxy in ('buyer', 'seller', 'none'));
+grant insert (shown_proxy), update (shown_proxy) on public.cart_items to authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 3. 配送方法と箱の料金（画面の lib/shipping.ts と同じ値。postcheck 43）
@@ -1280,19 +1290,20 @@ grant execute on function public.ship_order(uuid, text, text) to authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 13. 出品者の手数料・率・入金額を、出品者だけが読む道（2回目の再点検 P2）
+--   出品者の負担（seller_charge）も、表の許可は渡さず（2 の grant）ここから読む。
 --   注文の fee_rate・fee・seller_net は、0004 から購入者にも読ませていた。店舗の率（0034）で、購入者が出品者が店舗かを知れて
 --   しまう（SECURITY.md「ほかの人が店舗かは、画面の利用者には読ませない」）。購入者の画面はこの3つを使わない。
 --   ・新しいアプリは、この3つを表から読まず、ここから読む（出品者の自分の注文だけ。ほかの人の注文の id を渡しても 0 行）
 --   ・列の許可を外すのは、新しいアプリを出したあと（supabase/post-deploy/20_hide_seller_money.sql）。前のアプリは表から読むため
 -- -----------------------------------------------------------------------------
 create or replace function public.seller_order_money(p_ids uuid[])
-returns table (id uuid, fee_rate numeric, fee integer, seller_net integer)
+returns table (id uuid, fee_rate numeric, fee integer, seller_net integer, seller_charge integer)
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select o.id, o.fee_rate, o.fee, o.seller_net
+  select o.id, o.fee_rate, o.fee, o.seller_net, o.seller_charge
   from public.orders o
   where o.seller_id = (select auth.uid())
     and o.id = any ((coalesce(p_ids, '{}'::uuid[]))[1:500]);

@@ -185,8 +185,11 @@ begin
   v_got := pg_temp.val(s1, 'authenticated', 'select public.seller_stats(''month'') ->> ''sales_month''');
   perform pg_temp.chk('P06c 出品者の売上に、運営の分の送料と代理配送料は入らない（小計 ＋ 出品者の分の送料）',
     v_got::integer = 4000 + 430, v_got);
-  perform pg_temp.chk('P06d 出品者は送料のうち運営の分・負担の印・出品者の負担を読めるが、書き換えられない',
-    pg_temp.val(s1, 'authenticated', format('select shipping_fee_operator::text || anonymous_by || seller_charge::text from public.orders where id = %L', pg_temp.oid(r, 0))) = '430buyer0'
+  -- 出品者の負担は、500 円の注文に移すと 個人 425・店舗 450 になり率が分かるので、表からは読ませない（3回目の再点検 P2。seller_order_money で読む）
+  perform pg_temp.chk('P06d 出品者は送料のうち運営の分・負担の印を表から読み、出品者の負担は seller_order_money で読む。どれも書き換えられない',
+    pg_temp.val(s1, 'authenticated', format('select shipping_fee_operator::text || anonymous_by from public.orders where id = %L', pg_temp.oid(r, 0))) = '430buyer'
+      and pg_temp.val(s1, 'authenticated', format('select (select m.seller_charge::text from public.seller_order_money(array[%L]::uuid[]) m)', pg_temp.oid(r, 0))) = '0'
+      and pg_temp.val(s1, 'authenticated', format('select seller_charge::text from public.orders where id = %L', pg_temp.oid(r, 0))) like 'ERR %permission denied%'
       and pg_temp.run(s1, 'authenticated', format('update public.orders set shipping_fee_operator = 0 where id = %L', pg_temp.oid(r, 0))) like 'ERR %permission denied%'
       and pg_temp.run(s1, 'authenticated', format('update public.orders set seller_charge = 0 where id = %L', pg_temp.oid(r, 0))) like 'ERR %permission denied%', '');
   perform pg_temp.ok('P06e 出品者が代理配送の注文を発送する（運営の送り先へ）', s1, 'authenticated',
@@ -674,7 +677,7 @@ begin
   oa := pg_temp.oid(r, 0);
   select o.buyer_id into ob from public.orders o where o.id = oa;
   perform pg_temp.eq('P01 出品者は seller_order_money で自分の注文の率・手数料・入金額を読める（個人 15%: 4,000−600＋430）', s2, 'authenticated',
-    format('select (select m.fee_rate::text || '','' || m.fee || '','' || m.seller_net from public.seller_order_money(array[%L]::uuid[]) m)', oa), '0.150,600,3830');
+    format('select (select m.fee_rate::text || '','' || m.fee || '','' || m.seller_net || '','' || m.seller_charge from public.seller_order_money(array[%L]::uuid[]) m)', oa), '0.150,600,3830,0');
   perform pg_temp.eq('P02 購入者・ほかの出品者は seller_order_money で読めない（0 行）', ob, 'authenticated',
     format('select count(*)::text from public.seller_order_money(array[%L]::uuid[])', oa), '0');
   perform pg_temp.eq('P02b ほかの出品者も 0 行', s1, 'authenticated',
@@ -685,6 +688,17 @@ begin
       and has_function_privilege('authenticated', 'public.seller_order_money(uuid[])', 'EXECUTE')
       and (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p
            where p.oid = to_regprocedure('public.seller_order_money(uuid[])')), '');
+  perform pg_temp.ng('P03b 購入者は出品者の負担（seller_charge）を表から読めない（migration のときから。率と店舗が分かるため）', ob, 'authenticated',
+    format('select seller_charge from public.orders where id = %L', oa), 'permission denied');
+  -- カートに入れたときに見せた配送の区分（3回目の再点検 P1。購入の画面で今の区分と違えば選び直してもらう）
+  perform pg_temp.ok('K01 購入者はカートの行に、見せた区分を書ける', ob, 'authenticated',
+    format('insert into public.cart_items (listing_id, options, shown_proxy) values (%L, %L::jsonb, %L)', y11, '{}', 'seller'));
+  perform pg_temp.ok('K01b 置き換えるときも書ける', ob, 'authenticated',
+    format('update public.cart_items set shown_proxy = %L where listing_id = %L', 'none', y11));
+  perform pg_temp.ng('K02 区分は buyer・seller・none だけ', ob, 'authenticated',
+    format('update public.cart_items set shown_proxy = %L where listing_id = %L', 'x', y11), 'violates check');
+  perform pg_temp.eq('K03 ほかの人のカートの行は書き換えられない', s1, 'authenticated',
+    format('with u as (update public.cart_items set shown_proxy = %L where listing_id = %L returning 1) select count(*)::text from u', 'seller', y11), '0');
   execute 'revoke select (fee_rate, fee, seller_net) on public.orders from authenticated';
   perform pg_temp.ng('P04 列の許可を外したあと、購入者は注文の率・手数料・入金額を読めない', ob, 'authenticated',
     format('select fee_rate, fee, seller_net from public.orders where id = %L', oa), 'permission denied');
@@ -693,5 +707,5 @@ begin
   perform pg_temp.eq('P05 列の許可を外したあとも、seller_order_money は読める', s2, 'authenticated',
     format('select (select m.seller_net::text from public.seller_order_money(array[%L]::uuid[]) m)', oa), '3830');
   perform pg_temp.eq('P06 購入者は、画面が読むほかの列（合計・送料・代理配送の負担）は今までどおり読める', ob, 'authenticated',
-    format('select total || '','' || shipping_fee || '','' || shipping_fee_operator || '','' || seller_charge from public.orders where id = %L', oa), '4430,430,0,0');
+    format('select total || '','' || shipping_fee || '','' || shipping_fee_operator from public.orders where id = %L', oa), '4430,430,0');
 end $t$;

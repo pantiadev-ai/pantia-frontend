@@ -9,7 +9,7 @@
    出品者の指定と購入者の選択は分けて持つ: 見積もりとカートに「代理配送」の印を付けるのは購入者が選んだときだけ（出品者の指定の
    商品は、印が無くても DB が代理配送にする）。カートに入れるときも、見せた区分（出品者の負担）をサーバーで最新の見積もりと照らし、
    外れていれば PROXY_UNSET_TEXT で断って選び直しを出す（2回目の再点検 P2）。 */
-import { useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { addToCart } from "@/lib/actions/cart";
@@ -20,6 +20,7 @@ import { ANONYMOUS_FEE_PER_BOX, PROXY_FEE_NAME, PROXY_NAME, PROXY_UNSET_TEXT, bo
 import { optionLabel, type OptionKey } from "@/lib/listing-options";
 import type { PaidOption } from "@/lib/paid-options";
 import MessageButton from "./MessageButton";
+import { useSetSellerProxy } from "./ProxyDesignation";
 import type { Quote, QuoteOptions } from "./types";
 
 /** buy: 購入者 / login: ログインしていない / seller: 出品者の役割 / own: 自分の出品 / unavailable: 売り切れ・非公開 */
@@ -98,6 +99,9 @@ export default function PurchasePanel(p: Props) {
   const fee = (k: AddKey) => (k === "video" ? p.videoFee : 0);
   // 「代理配送で送る」の商品（最新の見積もりで決める。選び直しを待つ間は出さない）
   const sellerProxy = fixedProxy && !needProxyChoice;
+  // 商品ページの印と「配送方法と追加料金」も同じ区分にする（components/catalogue/ProxyDesignation）
+  const setPageSellerProxy = useSetSellerProxy();
+  useEffect(() => setPageSellerProxy(sellerProxy), [sellerProxy, setPageSellerProxy]);
   // 購入者の負担の代理配送＋レターパックライトの送料（2枚分）
   const proxyLightFee = boxShipFee("letterpack_light", true, "buyer");
 

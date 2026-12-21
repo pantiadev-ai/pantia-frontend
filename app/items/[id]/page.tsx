@@ -45,6 +45,7 @@ import Gallery from "@/components/catalogue/Gallery";
 import MessageButton from "@/components/catalogue/MessageButton";
 import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
 import PurchasePanel, { type PurchaseMode } from "@/components/catalogue/PurchasePanel";
+import { ProxyDesignationProvider, SellerProxySwitch } from "@/components/catalogue/ProxyDesignation";
 import { categoryIcon, initialOf } from "@/components/catalogue/card-helpers";
 import { payMethods } from "@/components/static/facts";
 import { payNamesText } from "@/lib/pay-text";
@@ -166,7 +167,10 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
     reserved && <span key="rs" className="badge badge-yellow">⏳ 取引中</span>,
     item.sameDay && <span key="sd" className="badge badge-green">⚡ 即日発送</span>,
     item.optPhoto && <span key="ph" className="badge badge-pk">📸 写真付き</span>,
-    item.anonymousOnly && <span key="an" className="badge badge-lilac">📦 {PROXY_NAME}（出品者の負担）</span>,
+    // 出品者の負担の代理配送の印は、購入欄の最新の見積もりにそろえる（開いたあとに出品者が外したら消す）
+    item.anonymousOnly && (
+      <SellerProxySwitch key="an" initial seller={<span className="badge badge-lilac">📦 {PROXY_NAME}（出品者の負担）</span>} />
+    ),
     item.optLetter && <span key="lt" className="badge badge-yellow">💌 手紙同封</span>,
     item.optVideo && <span key="vd" className="badge badge-pk">🎬 動画対応</span>,
     item.optZiplock && <span key="zl" className="badge badge-green">🧴 ジップロック梱包</span>,
@@ -193,6 +197,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
         <span>{item.title}</span>
       </div>
 
+      <ProxyDesignationProvider initial={item.anonymousOnly}>
       <main className="main fade-in">
         {/* 左: 画像・出品者・商品情報 */}
         <div className="cat-detail-left">
@@ -310,13 +315,17 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
             <div className="detail-row">
               <span className="dl">{PROXY_NAME}</span>
               <span className="dv">
-                {item.anonymousOnly
-                  ? `この商品は${PROXY_NAME}で届きます（費用は出品者の負担）`
-                  : `＋${PROXY_FEE_NAME} ${yen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
+                {/* 購入欄の最新の見積もりにそろえる（開いたあとに出品者が「代理配送で送る」を外したら、購入者の負担の額を出す） */}
+                <SellerProxySwitch
+                  initial={item.anonymousOnly}
+                  seller={`この商品は${PROXY_NAME}で届きます（費用は出品者の負担）`}
+                  other={`＋${PROXY_FEE_NAME} ${yen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
+                />
               </span>
             </div>
             <p className="cat-ship-note">
-              ※ {PROXY_BURDEN_RULE}。{item.anonymousOnly ? "" : `${PROXY_FEE_NAME}は、${ANONYMOUS_FEE_PER_BOX}。`}
+              ※ {PROXY_BURDEN_RULE}。
+              <SellerProxySwitch initial={item.anonymousOnly} seller="" other={`${PROXY_FEE_NAME}は、${ANONYMOUS_FEE_PER_BOX}。`} />
             </p>
           </div>
 
@@ -370,6 +379,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
           ) : null}
         </div>
       </main>
+      </ProxyDesignationProvider>
 
       {/* 出品者のレビュー */}
       <div className="cat-section fade-in">

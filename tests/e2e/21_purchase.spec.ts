@@ -873,6 +873,10 @@ test.describe("対応オプションの見え方", () => {
       const again = page.getByTestId("proxy-rechoose");
       await expect(again.getByRole("alert")).toContainText("出品者が代理配送の指定を外しました");
       await expect(page.getByTestId("proxy-choice")).not.toContainText("費用は出品者の負担");
+      // 商品ページの印と「配送方法と追加料金」も、最新の見積もりにそろえる（3回目の再点検 P2）
+      await expect(page.getByTestId("ship-fees")).not.toContainText("この商品は代理配送で届きます（費用は出品者の負担）");
+      await expect(page.getByTestId("ship-fees")).toContainText(`＋代理配送料 ${y(fee)}`);
+      await expect(page.locator(".badges-row")).not.toContainText("代理配送（出品者の負担）");
       await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeDisabled();
       await again.getByRole("button", { name: "🚚 直接配送にする" }).click();
       await expect(page.getByTestId("proxy-rechoose")).toHaveCount(0);
@@ -905,8 +909,44 @@ test.describe("対応オプションの見え方", () => {
       await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeEnabled();
       await page.getByRole("button", { name: /カートに入れる/ }).click();
       await expect(page.getByText("カートに入れました。")).toBeVisible();
-      const [item] = await sql<{ anonymous: string | null }>(`select options ->> 'anonymous' as anonymous from public.cart_items where listing_id = ${lit(id)}`);
-      expect(item!.anonymous).toBeNull();
+      const [item] = await sql<{ anonymous: string | null; shown_proxy: string | null }>(
+        `select options ->> 'anonymous' as anonymous, shown_proxy from public.cart_items where listing_id = ${lit(id)}`,
+      );
+      expect(item).toMatchObject({ anonymous: null, shown_proxy: "none" });
+    } finally {
+      await setListingStatus([id], "deleted");
+    }
+  });
+
+  test("カートに入れたあとで出品者が「代理配送で送る」を外すと、カートで選び直しを求め、選ぶまで購入の画面へ進めない（黙って直接配送にしない）", async ({ page, context }) => {
+    const seller = await freshUser("b-opt4", { role: "seller" });
+    const id = await seedListing(seller, { price: 3000, set: `${none}, anonymous_only = true` });
+    const buyer = await freshUser("b-opt4", { role: "buyer" });
+    const [st] = await sql<{ anonymous_fee: number }>("select anonymous_fee from public.site_settings where id");
+    const fee = Number(st!.anonymous_fee);
+    try {
+      await loginAs(context, buyer);
+      await page.goto(`/items/${id}`);
+      await page.getByRole("button", { name: /カートに入れる/ }).click();
+      await expect(page.getByText("カートに入れました。")).toBeVisible();
+      const [row] = await sql<{ shown_proxy: string | null }>(`select shown_proxy from public.cart_items where listing_id = ${lit(id)}`);
+      expect(row!.shown_proxy).toBe("seller");
+      // 入れたあとで出品者が指定を外す
+      await sql(`update public.listings set anonymous_only = false where id = ${lit(id)}`);
+      await page.goto(`/checkout?items=${id}`);
+      await expect(page).toHaveURL(/\/cart$/);
+      const line = page.getByTestId(`cart-proxy-rechoose-${id}`);
+      await expect(line).toContainText("出品者が代理配送の指定を外しました");
+      await line.getByRole("button", { name: /代理配送にする/ }).click();
+      await expect(page.getByTestId(`cart-proxy-rechoose-${id}`)).toHaveCount(0);
+      const [after] = await sql<{ anonymous: string | null; shown_proxy: string | null }>(
+        `select options ->> 'anonymous' as anonymous, shown_proxy from public.cart_items where listing_id = ${lit(id)}`,
+      );
+      expect(after).toMatchObject({ anonymous: "true", shown_proxy: "buyer" });
+      // 選んだあとは購入の画面へ進め、代理配送料は購入者の負担として出る
+      await page.goto(`/checkout?items=${id}`);
+      await expect(page).toHaveURL(/\/checkout\?items=/);
+      await expect(page.getByTestId("checkout-proxy")).toContainText(`¥${fee.toLocaleString("ja-JP")}`);
     } finally {
       await setListingStatus([id], "deleted");
     }

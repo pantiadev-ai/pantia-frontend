@@ -179,18 +179,21 @@ export type Database = {
           added_at: string
           listing_id: string
           options: Json
+          shown_proxy: string | null
           user_id: string
         }
         Insert: {
           added_at?: string
           listing_id: string
           options?: Json
+          shown_proxy?: string | null
           user_id?: string
         }
         Update: {
           added_at?: string
           listing_id?: string
           options?: Json
+          shown_proxy?: string | null
           user_id?: string
         }
         Relationships: [
@@ -2732,6 +2735,7 @@ export type Database = {
           fee: number
           fee_rate: number
           id: string
+          seller_charge: number
           seller_net: number
         }[]
       }

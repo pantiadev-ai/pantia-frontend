@@ -27,9 +27,8 @@ import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
 import {
   autoCompleteDaysFor,
-  boxFeeMove,
-  boxFeeMoveText,
   boxOrderOf,
+  sellerCancelPlan,
   POST_OFFICE_NOTES,
   postOfficeLabel,
   PROXY_FEE_NAME,
@@ -94,19 +93,20 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     // 同じ箱で届く注文（同じ購入・同じ出品者・同じ代理配送か。0030）。RLS で当事者の分だけ
     supabase
       .from("orders")
-      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator, seller_charge")
+      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator")
       .eq("shipment_id", order.shipment_id)
       .neq("id", id)
       .order("order_no"),
   ]);
   if (boxRes.error) console.error("[orders] box", boxRes.error.message);
-  // 取り消しの確認に出す入金額は出品者だけが読む（購入者には要らない）
-  const box = (isSeller ? await withSellerMoney(supabase, boxRes.data ?? []) : null) ?? (boxRes.data ?? []);
+  // 取り消しの確認に出す入金額・出品者の負担は出品者だけが読む（購入者には要らない）。読めなければ null
+  const boxMoney = isSeller && !boxRes.error ? await withSellerMoney(supabase, boxRes.data ?? []) : null;
+  const box = boxRes.data ?? [];
   // 同じ箱のほかの注文が代理配送料を払っている（この注文は ¥0。0032）
   const anonPaidInBox = order.anonymous && order.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
-  // 出品者が取り消すと、箱の料金（送料・代理配送料）が同じ箱の注文へ移るか（DB の box_fee_target・box_fee_give と同じ決まり）
-  const cancelMove = boxFeeMove(boxOrderOf(order), box.map(boxOrderOf));
-  const cancelNote = cancelMove ? boxFeeMoveText(cancelMove, order.total - cancelMove.shipping - cancelMove.anonymous) : null;
+  // 出品者が取り消すと、箱の料金（送料・代理配送料・出品者の負担）が同じ箱の注文へ移るか（DB の box_fee_target・box_fee_give と
+  // 同じ決まり）。同じ箱の注文の入金額を読めなかったときは、入金額 0 として誤った額を出さず、取り消しを止める
+  const cancelPlan = sellerCancelPlan(boxOrderOf(order), boxMoney ? boxMoney.map(boxOrderOf) : null, order.total);
   // まとめて進められる、同じ箱のほかの注文（準備は支払い済みだけ、発送は支払い済み・準備中）
   const boxOthers = box.filter((b) => (order.status === "paid" ? b.status === "paid" : b.status === "paid" || b.status === "preparing")).length;
   if (addressRes.error) console.error("[orders] address", addressRes.error.message);
@@ -255,7 +255,8 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 status={order.status}
                 defaultCarrier={ship?.carrier}
                 boxOthers={boxOthers}
-                cancelNote={cancelNote}
+                cancelNote={cancelPlan.note}
+                cancelBlocked={cancelPlan.blocked}
               />
             )}
             {box.length > 0 && (

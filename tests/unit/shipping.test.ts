@@ -20,6 +20,9 @@ import {
   ANONYMOUS_FEE_PER_BOX_SHORT,
   PROXY_BURDEN_RULE,
   boxedTotal,
+  cartProxyChanged,
+  sellerCancelPlan,
+  CANCEL_MONEY_UNREAD,
   boxFeeMove,
   boxFeeMoveText,
   boxProxyBy,
@@ -370,4 +373,26 @@ test("代理配送料の決まりの一言（規約・ヘルプ・購入の流�
   assert.doesNotMatch(ANONYMOUS_FEE_PER_BOX, /¥/);
   assert.match(ANONYMOUS_FEE_PER_BOX_SHORT, /1つの箱につき1回$/);
   assert.doesNotMatch(ANONYMOUS_FEE_PER_BOX_SHORT, /¥/);
+});
+
+test("カートに入れたときに出品者の負担と見せた物は、今の区分が出品者の負担でなければ選び直し（3回目の再点検 P1）", () => {
+  assert.equal(cartProxyChanged("seller", "seller"), false);
+  assert.equal(cartProxyChanged("seller", null), true);
+  assert.equal(cartProxyChanged("seller", "buyer"), true);
+  // 購入者が選んだ代理配送・直接配送は、出品者が「代理配送で送る」にしても選び直さない（購入者の額は減り、住所も見えない）
+  assert.equal(cartProxyChanged("buyer", "seller"), false);
+  assert.equal(cartProxyChanged("none", "seller"), false);
+  // 前のアプリが入れた行（区分なし）は見ない
+  assert.equal(cartProxyChanged(null, null), false);
+});
+
+test("出品者の取り消し: 同じ箱の注文の入金額を読めなければ、確認の文を出さずに取り消しを止める（3回目の再点検 P2）", () => {
+  const from = order({ id: "a", orderNo: 10, sellerCharge: 600, sellerNet: 2800 });
+  const blocked = sellerCancelPlan(from, null, 4000);
+  assert.deepEqual(blocked, { note: null, blocked: CANCEL_MONEY_UNREAD });
+  const ok = sellerCancelPlan(from, [order({ id: "b", orderNo: 11, sellerNet: 2550 })], 4000);
+  assert.equal(ok.blocked, null);
+  assert.match(ok.note ?? "", /出品者の負担（代理配送の費用）¥600 は注文 #11 に移り、その注文の入金額は ¥1,950 になります/);
+  // 料金の移らない注文は、確認の文なし（全額を返金）
+  assert.deepEqual(sellerCancelPlan(order({ id: "c", orderNo: 12 }), [], 4000), { note: null, blocked: null });
 });

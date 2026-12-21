@@ -28,6 +28,7 @@ import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { PROXY_UNSET_TEXT } from "@/lib/shipping";
 import type { Json } from "@/lib/database.types";
 
 // 入力の決まりと誤りの文は lib/checkout-input.ts（tests/unit/checkout-input.test.ts で試す）
@@ -50,11 +51,15 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     const ids = [...new Set(listingIds)];
     const { data: cart, error: cartErr } = await supabase
       .from("cart_items")
-      .select("listing_id, options")
+      .select("listing_id, options, shown_proxy")
       .eq("user_id", v.id)
       .in("listing_id", ids);
     throwDb(cartErr);
     if (!cart || cart.length !== ids.length) throw new ActionError("カートの中身が変わりました。カートを確かめてください。");
+    // 出品者の負担の代理配送と見せてカートに入れた物は、購入の画面でも出品者の負担の代理配送のはず。違えば（画面を開いたあとに
+    // 出品者が指定を外した等）、カートで選び直してもらう。画面に出した区分と DB の今の区分の違いは、create_checkout が
+    // pantia:ship_changed で止める（3回目の再点検 P1）
+    if (cart.some((c) => c.shown_proxy === "seller" && proxies[c.listing_id] !== "seller")) throw new ActionError(PROXY_UNSET_TEXT);
     // 配送方法・画面に出した送料・箱の区分は物ごと（同じ箱の物は同じ値。違えば DB が pantia:bad_ship で止める）。
     // お支払い合計は全部の物に同じ値を入れる
     const items: Json = ids.map((id) => ({

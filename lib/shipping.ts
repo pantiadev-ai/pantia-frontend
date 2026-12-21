@@ -234,6 +234,17 @@ export function shippingChargeText(proxyFee?: number): string {
     カートの action（lib/actions/cart.ts）が返し、商品ページはこの文を見て選び直しを出す */
 export const PROXY_UNSET_TEXT = "出品者が代理配送の指定を外しました。配送を選び直してください。";
 
+/** カートの行に残した、商品ページで見せた配送の区分（cart_items.shown_proxy。0035） */
+export type ShownProxy = "buyer" | "seller" | "none";
+
+/** カートに入れたときに見せた区分と、今の見積もりの負担を比べ、購入者に選び直してもらうか（3回目の再点検 P1）。
+    出品者の負担と見せて入れた物が、出品者の負担でなくなっていたら選び直し（黙って直接配送にして住所を見せない・黙って購入者の
+    負担にしない）。購入者が選んだ代理配送・直接配送は、出品者が「代理配送で送る」にしても選び直さない（額は減り、住所も見えない）。
+    区分の無い行（前のアプリが入れた行）は見ない */
+export function cartProxyChanged(shown: string | null | undefined, quoteBy: ProxyBy | null | undefined): boolean {
+  return shown === "seller" && quoteBy !== "seller";
+}
+
 /** 代理配送料の決まりの一言（規約・ヘルプ・購入の流れ・特商法・商品ページ・購入の画面で同じ文。額は書かない） */
 export const ANONYMOUS_FEE_PER_BOX = "同じ出品者の商品をまとめて買うときは、1つの箱につき1回です";
 /** かっこの中に書く短い形 */
@@ -371,6 +382,17 @@ export function boxFeeMove(from: BoxOrder, others: readonly BoxOrder[]): BoxFeeM
   const clawed = Math.min(left, earned);
   if (!to && clawed <= 0 && charges.length === 0) return null;
   return { to, shipping, operator, anonymous, charges, clawed, waived: left - clawed };
+}
+
+/** 同じ箱の注文の入金額を読めなかったときの一言（取り消しを止める） */
+export const CANCEL_MONEY_UNREAD = "同じ箱の注文の金額を読めませんでした。ページを読み直してから取り消してください。";
+
+/** 出品者の取り消しの確認（取引の画面）。others は同じ箱のほかの注文（入金額つき）。読めなかったとき（null）は、入金額 0 として
+    「運営が負担します」と誤って出さないよう、確認の文を出さずに取り消しを止める（3回目の再点検 P2）。total は取り消す注文の合計 */
+export function sellerCancelPlan(from: BoxOrder, others: readonly BoxOrder[] | null, total: number): { note: string | null; blocked: string | null } {
+  if (others === null) return { note: null, blocked: CANCEL_MONEY_UNREAD };
+  const move = boxFeeMove(from, others);
+  return { note: move ? boxFeeMoveText(move, total - move.shipping - move.anonymous) : null, blocked: null };
 }
 
 /** 取り消しの確認の一言（移る料金と、実際の返金の額。出品者の負担の移り先・台帳から引く額も）。refund は移したあとの返金の額 */
