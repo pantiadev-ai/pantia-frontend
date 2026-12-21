@@ -26,7 +26,9 @@ with
     -- 0023 運営が会話を見る
     ('thread_view_grants'),
     -- 0027 週間ランキングの固定
-    ('ranking_pins')
+    ('ranking_pins'),
+    -- 0039 運営あての知らせのメール
+    ('admin_mail_queue')
   ),
   new_functions(name) as (values
     ('admin_cancel_order'), ('admin_dashboard'), ('admin_kyc_allow_resubmit'), ('admin_kyc_decide'), ('admin_kyc_start_review'), ('admin_ledger_adjust'),
@@ -66,7 +68,9 @@ with
     -- 0023 運営が会話を見る
     ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread'),
     -- 0027 週間ランキングの固定
-    ('admin_pin_ranking'), ('admin_unpin_ranking')
+    ('admin_pin_ranking'), ('admin_unpin_ranking'),
+    -- 0039 運営あての知らせのメール
+    ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail')
   ),
   new_buckets(id) as (values
     ('avatars'), ('chat-images'), ('kyc-documents'), ('listing-images'), ('post-images')
@@ -464,4 +468,43 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通。表は RLS つきで利用者は触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
+  case when to_regclass('public.admin_mail_queue') is null
+         or to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)') is null
+         or to_regprocedure('public.claim_admin_mail_batch(integer)') is null
+         or to_regprocedure('public.admin_set_admin_mail_to(uuid,text)') is null
+         or to_regprocedure('public.kyc_applications_admin_mail()') is null then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings' and column_name = 'admin_mail_to') then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.kyc_applications'::regclass and tgname = 'kyc_applications_admin_mail' and tgenabled <> 'D') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%enqueue_admin_mail(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%exception when others%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%birth_date%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%document_paths%' then 'NG'
+       when not coalesce((select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.admin_mail_queue')), false) then 'NG'
+       when has_table_privilege('anon', 'public.admin_mail_queue', 'SELECT') or has_table_privilege('authenticated', 'public.admin_mail_queue', 'SELECT')
+         or has_table_privilege('authenticated', 'public.admin_mail_queue', 'INSERT')
+         or has_column_privilege('anon', 'public.site_settings', 'admin_mail_to', 'SELECT')
+         or has_column_privilege('authenticated', 'public.site_settings', 'admin_mail_to', 'SELECT') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)'),
+                      to_regprocedure('public.claim_admin_mail_batch(integer)'), to_regprocedure('public.admin_set_admin_mail_to(uuid,text)'),
+                      to_regprocedure('public.kyc_applications_admin_mail()'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('anon', 'public.enqueue_admin_mail(text,text,text,text,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.enqueue_admin_mail(text,text,text,text,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or not has_function_privilege('service_role', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_set_admin_mail_to(uuid,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_set_admin_mail_to(uuid,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.kyc_applications_admin_mail()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.kyc_applications_admin_mail()', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 宛先が入っているか（アドレスは出さない）と、待っている知らせの数。0039 の前でも止まらないように、文にしてから流す
+  coalesce((xpath('/row/c/text()', query_to_xml(
+    case when to_regclass('public.admin_mail_queue') is not null
+              and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings' and column_name = 'admin_mail_to')
+         then 'select (case when (select admin_mail_to from public.site_settings limit 1) = '''' then ''宛先なし（管理画面のサイト設定で入れる）'' else ''宛先あり'' end)'
+              || ' || '' / 待ち '' || (select count(*) from public.admin_mail_queue where mailed_at is null and created_at > now() - interval ''3 days'') || '' 件'' as c'
+         else 'select ''0039 が未適用'' as c' end, false, true, '')))[1]::text, '')
 order by no;
