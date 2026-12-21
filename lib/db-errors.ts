@@ -48,6 +48,8 @@ const MESSAGES: Record<string, string> = {
   bad_amount: "入金額を確かめてください。",
   busy: "混み合っています。もう一度お試しください。",
   transfer_incomplete: "振込の受付をオンにするには、振込先をすべて入れてください。",
+  settings_conflict: "ほかの管理者が先に振込先か振込の受付を変えました。画面を読み込み直して、今の振込先を確かめてから保存してください。",
+  fee_rate_changed: "販売手数料の率が変わりました。画面を読み込み直して、今の率を確かめてから操作してください。",
   already_reviewed: "この取引のレビューは投稿済みです。",
   already_requested: "すでに申請しています。結果をお待ちください。",
   already_reported: "この内容はすでに通報済みです。ご協力ありがとうございます。",

@@ -2357,7 +2357,13 @@ export type Database = {
         Returns: undefined
       }
       admin_set_shop: {
-        Args: { p_admin: string; p_is_shop: boolean; p_user: string }
+        Args: {
+          p_admin: string
+          p_from: number
+          p_is_shop: boolean
+          p_to: number
+          p_user: string
+        }
         Returns: undefined
       }
       admin_set_user_status: {

@@ -6,6 +6,13 @@ $f$;
 create function pg_temp.items(variadic p_ids uuid[]) returns jsonb language sql as $f$
   select jsonb_agg(jsonb_build_object('listing_id', x, 'options', '{}'::jsonb)) from unnest(p_ids) x;
 $f$;
+-- 振込先を5つまとめて変える・受付をオンにするときの中身に、今の振込先と受付の状態（画面を開いたときの transfer_expected）を足す（0034・PR #43 の点検 P1）
+create function pg_temp.with_seen(p_patch text) returns text language sql as $f$
+  select (p_patch::jsonb || jsonb_build_object('transfer_expected', jsonb_build_object(
+    'transfer_bank', s.transfer_bank, 'transfer_branch', s.transfer_branch, 'transfer_type', s.transfer_type,
+    'transfer_number', s.transfer_number, 'transfer_holder', s.transfer_holder, 'transfer_enabled', s.transfer_enabled)))::text
+  from public.site_settings s where s.id;
+$f$;
 -- 運営が入金額を入れて確かめる（service_role。サーバーと同じ道）
 create function pg_temp.confirm(p_admin uuid, p_group uuid, p_amount integer) returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format('select public.admin_confirm_transfer(%L, %L, %s)::text', p_admin, p_group, p_amount));
@@ -91,16 +98,19 @@ begin
   -- 振込の受付と振込先（管理画面） -----------------------------------------------
   perform pg_temp.chk('T01 受付がオフなら振込では買えない', pg_temp.co(b1, pg_temp.items(l1)) like 'ERR pantia:bad_method%', pg_temp.co(b1, pg_temp.items(l1)));
   perform pg_temp.ng('T02 振込先が空のまま受付をオンにはできない', null, 'service_role',
-    format('select public.admin_update_settings(%L, %L::jsonb)', adm, '{"transfer_enabled":true}'), 'pantia:transfer_incomplete');
+    format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen('{"transfer_enabled":true}')), 'pantia:transfer_incomplete');
   perform pg_temp.ng('T03 管理者でなければ振込先を変えられない', null, 'service_role',
     format('select public.admin_update_settings(%L, %L::jsonb)', b1, '{"transfer_bank":"テスト銀行"}'), 'pantia:not_admin');
+  -- 振込先は5つまとめて、開いたときの振込先と一緒に送る（0034。一組の決まりは試験 25 の S11〜S14）
   perform pg_temp.ng('T04 口座番号は7桁の数字だけ', null, 'service_role',
-    format('select public.admin_update_settings(%L, %L::jsonb)', adm, '{"transfer_number":"12345"}'), 'transfer_number');
+    format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen(
+      '{"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"12345","transfer_holder":"カ）パンティア"}')), 'transfer_number');
   perform pg_temp.ng('T05 種別は普通・当座だけ', null, 'service_role',
-    format('select public.admin_update_settings(%L, %L::jsonb)', adm, '{"transfer_type":"savings"}'), 'transfer_type');
+    format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen(
+      '{"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"savings","transfer_number":"1234567","transfer_holder":"カ）パンティア"}')), 'transfer_type');
   perform pg_temp.ok('T06 振込先を全部入れて受付をオンにできる', null, 'service_role',
-    format('select public.admin_update_settings(%L, %L::jsonb)', adm,
-      '{"transfer_enabled":true,"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"1234567","transfer_holder":"カ）パンティア"}'));
+    format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen(
+      '{"transfer_enabled":true,"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"1234567","transfer_holder":"カ）パンティア"}')));
   perform pg_temp.chk('T07 監査ログに口座番号を残さない（変えた印だけ）',
     (select detail::text not like '%1234567%' and detail ->> 'transfer_number' = 'changed' and detail ->> 'transfer_bank' = 'テスト銀行'
        from public.audit_logs where action = 'settings.update' order by id desc limit 1), '');
@@ -239,5 +249,7 @@ begin
     format('select public.admin_update_settings(%L, %L::jsonb)', adm, '{"transfer_enabled":false}'));
   perform pg_temp.chk('T59 オフのあとは振込で買えない', pg_temp.co(b4, pg_temp.items(l2)) like 'ERR pantia:bad_method%', '');
   perform pg_temp.ng('T60 口座番号を空にしたまま受付はオンにできない', null, 'service_role',
-    format('select public.admin_update_settings(%L, %L::jsonb)', adm, '{"transfer_enabled":true,"transfer_number":""}'), 'pantia:transfer_incomplete');
+    format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen(
+      '{"transfer_enabled":true,"transfer_bank":"テスト銀行","transfer_branch":"本店","transfer_type":"ordinary","transfer_number":"","transfer_holder":"カ）パンティア"}')),
+    'pantia:transfer_incomplete');
 end $t$;

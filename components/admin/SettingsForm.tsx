@@ -3,10 +3,11 @@
    サイト名・送信元・メールの送り方は環境変数で決まるので、ここでは見せるだけ（変えられない）。 */
 import Link from "next/link";
 import { useState, useTransition, type ReactNode } from "react";
-import { updateSettings, type SettingsInput } from "@/lib/actions/admin";
+import { updateSettings } from "@/lib/actions/admin";
 import { BANNED_WORD_MAX, BANNED_WORDS_MAX, bannedWordsError, parseBannedWords } from "@/lib/banned-words";
 import { useFlash } from "./Flash";
 import { Modal } from "./Modal";
+import { settingsInput } from "./settings-input";
 
 type NumKey = "feePercent" | "shopFeePercent" | "anonymousFee" | "videoFee" | "extendFeePerDay" | "minPayout" | "payoutFee" | "autoCompleteDays";
 type BoolKey = "registrationOpen" | "maintenance" | "mailOrder" | "mailKyc" | "mailPayout" | "modSpamFilter" | "showPresence" | "transferEnabled";
@@ -53,6 +54,24 @@ const NUM_KEYS: NumKey[] = ["feePercent", "shopFeePercent", "anonymousFee", "vid
 const BOOL_KEYS: BoolKey[] = ["registrationOpen", "maintenance", "mailOrder", "mailKyc", "mailPayout", "modSpamFilter", "showPresence", "transferEnabled"];
 const TEXT_KEYS: TextKey[] = ["notice", "forwardingAddress", "transferBank", "transferBranch", "transferType", "transferNumber", "transferHolder"];
 
+function numsOf(v: SettingsValues): Record<NumKey, string> {
+  const o = {} as Record<NumKey, string>;
+  for (const k of NUM_KEYS) o[k] = String(v[k]);
+  return o;
+}
+
+function boolsOf(v: SettingsValues): Record<BoolKey, boolean> {
+  const o = {} as Record<BoolKey, boolean>;
+  for (const k of BOOL_KEYS) o[k] = v[k];
+  return o;
+}
+
+function textsOf(v: SettingsValues): Record<TextKey, string> {
+  const o = {} as Record<TextKey, string>;
+  for (const k of TEXT_KEYS) o[k] = v[k];
+  return o;
+}
+
 function toNum(s: string): number {
   const t = s.trim();
   return t === "" ? Number.NaN : Number(t);
@@ -66,21 +85,9 @@ export default function SettingsForm({
   env: { siteName: string; mailFrom: string; mailMode: string };
 }) {
   const [saved, setSaved] = useState<SettingsValues>(initial);
-  const [nums, setNums] = useState<Record<NumKey, string>>(() => {
-    const o = {} as Record<NumKey, string>;
-    for (const k of NUM_KEYS) o[k] = String(initial[k]);
-    return o;
-  });
-  const [bools, setBools] = useState<Record<BoolKey, boolean>>(() => {
-    const o = {} as Record<BoolKey, boolean>;
-    for (const k of BOOL_KEYS) o[k] = initial[k];
-    return o;
-  });
-  const [texts, setTexts] = useState<Record<TextKey, string>>(() => {
-    const o = {} as Record<TextKey, string>;
-    for (const k of TEXT_KEYS) o[k] = initial[k];
-    return o;
-  });
+  const [nums, setNums] = useState<Record<NumKey, string>>(() => numsOf(initial));
+  const [bools, setBools] = useState<Record<BoolKey, boolean>>(() => boolsOf(initial));
+  const [texts, setTexts] = useState<Record<TextKey, string>>(() => textsOf(initial));
   // 禁止ワードは1行に1語で書き、保存するときに語の並びに直す
   const [wordsText, setWordsText] = useState(() => initial.bannedWords.join("\n"));
   const [error, setError] = useState<string | null>(null);
@@ -149,49 +156,25 @@ export default function SettingsForm({
 
   function submit() {
     const v = current();
-    // 変えた項目だけを送る。開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない（PR #43 の点検 P2）
-    const changed = (k: NumKey | BoolKey | TextKey) => {
-      const a = saved[k];
-      const b = v[k];
-      return typeof a === "string" && typeof b === "string" ? a.trim() !== b.trim() : a !== b;
-    };
-    const pick = <K extends NumKey | BoolKey | TextKey>(k: K) => (changed(k) ? v[k] : undefined);
-    const wordsChanged = v.bannedWords.join("\n") !== saved.bannedWords.join("\n");
-    const input: SettingsInput = {
-      feePercent: pick("feePercent"),
-      shopFeePercent: pick("shopFeePercent"),
-      anonymousFee: pick("anonymousFee"),
-      videoFee: pick("videoFee"),
-      extendFeePerDay: pick("extendFeePerDay"),
-      minPayout: pick("minPayout"),
-      payoutFee: pick("payoutFee"),
-      autoCompleteDays: pick("autoCompleteDays"),
-      registrationOpen: pick("registrationOpen"),
-      maintenance: pick("maintenance"),
-      notice: pick("notice"),
-      mailOrder: pick("mailOrder"),
-      mailKyc: pick("mailKyc"),
-      mailPayout: pick("mailPayout"),
-      modSpamFilter: pick("modSpamFilter"),
-      showPresence: pick("showPresence"),
-      forwardingAddress: pick("forwardingAddress"),
-      transferEnabled: pick("transferEnabled"),
-      transferBank: pick("transferBank"),
-      transferBranch: pick("transferBranch"),
-      transferType: changed("transferType") ? (v.transferType === "checking" ? "checking" : "ordinary") : undefined,
-      transferNumber: pick("transferNumber"),
-      transferHolder: pick("transferHolder"),
-      bannedWords: wordsChanged ? v.bannedWords : undefined,
-    };
+    // 変えた項目だけを送る（PR #43 の点検 P2）。振込先は一組で、開いたときの振込先と一緒に送る（同 P1。settings-input.ts）
+    const input = settingsInput(saved, v);
     start(async () => {
       try {
         const r = await updateSettings(input);
         setConfirming(false);
         if (r.ok) {
-          const trimmed = { ...v };
-          for (const k of TEXT_KEYS) trimmed[k] = v[k].trim();
-          setSaved(trimmed);
-          setWordsText(v.bannedWords.join("\n"));
+          // 保存のあとの今の値（ほかの管理者が変えた項目も入る）で、入力欄と比べる元をそろえる（PR #43 の再点検 P2）。
+          // 読めなかったときは、送った値（文字は前後の空白を除く）でそろえる
+          let next = r.data;
+          if (!next) {
+            next = { ...v };
+            for (const k of TEXT_KEYS) next[k] = v[k].trim();
+          }
+          setSaved(next);
+          setNums(numsOf(next));
+          setBools(boolsOf(next));
+          setTexts(textsOf(next));
+          setWordsText(next.bannedWords.join("\n"));
           flash(r.message ?? "設定を保存しました。", "ok");
         } else {
           setError(r.error);

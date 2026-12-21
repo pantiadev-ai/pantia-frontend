@@ -11,6 +11,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import type { SettingsValues } from "@/components/admin/SettingsForm";
+import { SETTINGS_COLUMNS, settingsValuesOf } from "@/components/admin/settings-input";
 import { refundOrder } from "@/lib/adapters/payment";
 import { actionAdmin, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/admin";
@@ -390,12 +392,26 @@ export async function unmarkCharacter(userId: string): Promise<ActionResult> {
 /* ───────────── 店舗（販売手数料の率。0034） ─────────────
    店舗の印は管理者だけが替える（本人は書けない。DB の admin_set_shop が記録 user.shop_on / user.shop_off を残す）。 */
 
-/** 出品者に「店舗」の印を付ける（true）・外す（false）。店舗の販売手数料は site_settings.shop_fee_rate */
-export async function setShop(userId: string, isShop: boolean): Promise<ActionResult> {
+/** 出品者に「店舗」の印を付ける（true）・外す（false）。店舗の販売手数料は site_settings.shop_fee_rate。
+    fromRate・toRate は確認の窓に出した「替わる前の率」と「替わったあとの率」（小数）。
+    どちらかが今の率と違えば DB が pantia:fee_rate_changed で断る（PR #43 の再点検 3・4回目の点検） */
+export async function setShop(userId: string, isShop: boolean, fromRate: number, toRate: number): Promise<ActionResult> {
   return runAction(async () => {
     const v = await begin();
-    const input = parse(z.object({ userId: Id, isShop: z.boolean("操作が違います。") }), { userId, isShop });
-    const { error } = await createServiceClient().rpc("admin_set_shop", { p_admin: v.id, p_user: input.userId, p_is_shop: input.isShop });
+    const rate = z.number("画面を読み込み直してください。").min(0, "画面を読み込み直してください。").max(0.5, "画面を読み込み直してください。");
+    const input = parse(z.object({ userId: Id, isShop: z.boolean("操作が違います。"), fromRate: rate, toRate: rate }), {
+      userId,
+      isShop,
+      fromRate,
+      toRate,
+    });
+    const { error } = await createServiceClient().rpc("admin_set_shop", {
+      p_admin: v.id,
+      p_user: input.userId,
+      p_is_shop: input.isShop,
+      p_from: input.fromRate,
+      p_to: input.toRate,
+    });
     const code = error ? dbCode(error) : null;
     if (code === "bad_state" || code === "bad_request") {
       throw new ActionError(
@@ -1026,19 +1042,34 @@ const SettingsSchema = z.object({
     .trim()
     .regex(/^([0-9]{7})?$/, "口座番号は7桁の数字で入れてください。"),
   transferHolder: optional(40, "口座名義"),
+  // 画面を開いたとき（最後に保存したとき）の振込先と受付の状態。振込先を変える・受付をオンにするときに一緒に送る（DB が必ず求める）。
+  // DB が今の値と比べ、違えば pantia:settings_conflict で断る（PR #43 の点検 Codex P1・再点検 P1）。DB の値そのままと比べるので trim しない
+  transferExpected: z.object(
+    {
+      transferEnabled: z.boolean(),
+      transferBank: z.string().max(30),
+      transferBranch: z.string().max(30),
+      transferType: z.string().max(10),
+      transferNumber: z.string().max(7),
+      transferHolder: z.string().max(40),
+    },
+    "画面を読み込み直してから、もう一度お試しください。",
+  ),
   // メッセージの禁止ワード。細かい決まりは bannedWordsError と DB の banned_words_ok
   bannedWords: z
     .array(z.string().max(BANNED_WORD_MAX * 2), "禁止ワードを確かめてください。")
     .max(BANNED_WORDS_MAX * 2, `禁止ワードは${BANNED_WORDS_MAX}語までです。`),
 })
   // 画面は変えた項目だけを送る（開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない。PR #43 の点検 P2）。
+  // ただし振込先（銀行名・支店名・種別・口座番号・名義）は5つまとめて、開いたときの振込先と一緒に送る（同 P1。DB が確かめる: pantia:bad_request）。
   // 振込先がそろっているかは、今の値と合わせて DB の admin_update_settings が確かめる（pantia:transfer_incomplete）
   .partial();
 
 export type SettingsInput = z.input<typeof SettingsSchema>;
 
-/** サイト設定の保存（決まった項目のうち、送られてきた＝変えた項目だけ。手数料率は % で受けて小数に直す） */
-export async function updateSettings(raw: SettingsInput): Promise<ActionResult> {
+/** サイト設定の保存（決まった項目のうち、送られてきた＝変えた項目だけ。手数料率は % で受けて小数に直す）。
+    保存できたら今の値（ほかの管理者が変えた項目も入る）を返す。画面はこれで入力欄と比べる元をそろえる（PR #43 の再点検 P2） */
+export async function updateSettings(raw: SettingsInput): Promise<ActionResult<SettingsValues>> {
   return runAction(async () => {
     const v = await begin();
     const s = parse(SettingsSchema, raw);
@@ -1073,17 +1104,31 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
       transfer_type: s.transferType,
       transfer_number: s.transferNumber,
       transfer_holder: s.transferHolder,
+      // 開いたときの振込先（DB が今の振込先と比べる。監査ログには残さない）
+      transfer_expected: s.transferExpected && {
+        transfer_enabled: s.transferExpected.transferEnabled,
+        transfer_bank: s.transferExpected.transferBank,
+        transfer_branch: s.transferExpected.transferBranch,
+        transfer_type: s.transferExpected.transferType,
+        transfer_number: s.transferExpected.transferNumber,
+        transfer_holder: s.transferExpected.transferHolder,
+      },
       // 監査ログには語を残さず、語の数だけ（DB が書く）
       banned_words: s.bannedWords,
     };
     const patch = Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined));
-    if (Object.keys(patch).length === 0) throw new ActionError("変えた項目がありません。");
-    const { error } = await createServiceClient().rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
+    // 開いたときの振込先（transfer_expected）だけでは、変えた項目にならない
+    if (Object.keys(patch).every((k) => k === "transfer_expected")) throw new ActionError("変えた項目がありません。");
+    const service = createServiceClient();
+    const { error } = await service.rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
     adminThrowDb(error);
+    // 保存のあとの今の値。読めなければ返さない（画面は送った値で比べる元をそろえる）
+    const { data: now, error: readError } = await service.from("site_settings").select(SETTINGS_COLUMNS).limit(1).maybeSingle();
+    if (readError) console.error("[admin] site_settings", readError.message);
     refresh();
     // お知らせ・メンテナンスの帯はすべてのページに出るので、全体も作り直す
     revalidatePath("/", "layout");
-    return { ok: true, message: "設定を保存しました。" };
+    return { ok: true, message: "設定を保存しました。", data: now ? settingsValuesOf(now) : undefined };
   });
 }
 
