@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 };
 
 /** 運営者の情報を入れた日（利用規約の日付とは別に持つ） */
-const LEGAL_UPDATED = "2026年12月8日";
+const LEGAL_UPDATED = "2026年12月22日";
 
 const TOC = [
   { id: "l1", label: "1. 運営者の情報" },
@@ -66,7 +66,7 @@ export default async function LegalPage() {
             ],
             ["支払い方法", methods || "ただいま準備中です"],
             ["支払いの時期", payLimit ? `注文のときにお支払いください（期限：${payLimit}）` : "注文のときにお支払いください"],
-            ["出品者の手数料", `取引が完了したときに、売上からサービス手数料 ${feePct}（店舗の出品者は ${shopPct}）を差し引きます。手数料は送料にはかかりません。出品者が「${PROXY_NAME}で送る」を選んだ商品は、${PROXY_FEE_NAME}と運営からお届け先への送料を売上から差し引きます。振込の申請は ${yen(s.minPayout)} から`],
+            ["出品者の手数料", `取引が完了したときに、売上からサービス手数料 ${feePct}（店舗の出品者は ${shopPct}）を差し引きます。手数料は送料にはかかりません。出品者が「${PROXY_NAME}で送る」を選んだ商品は、${PROXY_FEE_NAME}と、レターパックライトのときは運営からお届け先への送料（1枚分）を売上から差し引きます（着払いのときの運営からお届け先への送料は、購入者が受け取りのときに払います）。振込の申請は ${yen(s.minPayout)} から`],
           ]}
         />
       </Section>

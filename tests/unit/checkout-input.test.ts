@@ -23,6 +23,8 @@ function input(address: Record<string, unknown>, rest: Record<string, unknown> =
     method: "transfer",
     ships: { [ID]: "letterpack_light" },
     shipFees: Object.fromEntries(ids.map((id) => [id, 0])),
+    proxies: Object.fromEntries(ids.map((id) => [id, "none"])),
+    shownTotal: 1000,
     address: { ...ADDRESS, ...address },
     ...rest,
   };
@@ -95,7 +97,17 @@ const POST_OFFICE = {
 };
 
 function poInput(address: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) {
-  return { listingIds: [ID], method: "transfer", ships: { [ID]: "letterpack_light" }, shipFees: { [ID]: 430 }, address: { ...POST_OFFICE, ...address }, ...rest };
+  const ids = Array.isArray(rest.listingIds) ? (rest.listingIds as string[]) : [ID];
+  return {
+    listingIds: [ID],
+    method: "transfer",
+    ships: { [ID]: "letterpack_light" },
+    shipFees: { [ID]: 430 },
+    proxies: Object.fromEntries(ids.map((id) => [id, "none"])),
+    shownTotal: 1430,
+    address: { ...POST_OFFICE, ...address },
+    ...rest,
+  };
 }
 
 test("配送方法は必須。知らない値・選べなくなった値（レターパックプラス・ヤマト）は配送方法の欄だと分かる文を返す", () => {
@@ -121,6 +133,33 @@ test("配送方法は買う物ごと。1つでも欠けたら配送方法の文�
   assert.equal(messageOf(parsePlaceInput(input({}, { ...two, ships: { [ID]: "letterpack_light" } }))), "配送方法を選んでください。");
   const d = okOf(parsePlaceInput(input({}, { ...two, ships: { [ID]: "letterpack_light", [ID2]: "yupack_cod" } })));
   assert.deepEqual(d.ships, { [ID]: "letterpack_light", [ID2]: "yupack_cod" });
+});
+
+test("画面に出した箱の区分（proxies）は買う物ごとに必須。知らない値・欠け・買わない物は止める", () => {
+  const reload = "画面を読み込み直して、配送の内容と金額を確かめてから注文してください。";
+  const noProxies: Record<string, unknown> = input({});
+  delete noProxies.proxies;
+  assert.equal(messageOf(parsePlaceInput(noProxies)), reload);
+  assert.equal(messageOf(parsePlaceInput(input({}, { proxies: {} }))), reload);
+  assert.equal(messageOf(parsePlaceInput(input({}, { proxies: { [ID]: "anonymous" } }))), reload);
+  assert.equal(
+    messageOf(parsePlaceInput(input({}, { proxies: { [ID]: "none", [ID2]: "buyer" } }))),
+    "カートの中身と支払い方法を確かめてください。",
+  );
+  for (const p of ["none", "buyer", "seller"]) {
+    assert.equal(okOf(parsePlaceInput(input({}, { proxies: { [ID]: p } }))).proxies[ID], p);
+  }
+});
+
+test("画面に出したお支払い合計（shownTotal）は必須。0 以上の整数だけ", () => {
+  const reload = "画面を読み込み直して、配送の内容と金額を確かめてから注文してください。";
+  const noTotal: Record<string, unknown> = input({});
+  delete noTotal.shownTotal;
+  assert.equal(messageOf(parsePlaceInput(noTotal)), reload);
+  assert.equal(messageOf(parsePlaceInput(input({}, { shownTotal: -1 }))), reload);
+  assert.equal(messageOf(parsePlaceInput(input({}, { shownTotal: 1.5 }))), reload);
+  assert.equal(messageOf(parsePlaceInput(input({}, { shownTotal: "5460" }))), reload);
+  assert.equal(okOf(parsePlaceInput(input({}, { shownTotal: 5460 }))).shownTotal, 5460);
 });
 
 test("買わない物の配送方法が混ざっていたら止める", () => {

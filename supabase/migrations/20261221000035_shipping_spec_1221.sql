@@ -45,6 +45,10 @@
 --   ・集計: 出品者の売上（seller_stats）は 小計 ＋ 出品者の分の送料。運営の受け取り（admin_dashboard の fee_month）に、運営の分の送料と
 --     出品者の負担を足す
 --   ・関数の引数・戻り値・権限は前のまま（create_checkout は service_role だけ）。新しい関数は search_path を固定し、画面から呼べない
+--   ・create_checkout は物ごとに "proxy"（画面に出した箱の区分）と "shown_total"（画面に出したお支払い合計）も受け、違えば
+--     pantia:ship_changed・pantia:total_changed で止める（出品者が「代理配送で送る」を替えたあとの、届け方と額のずれを止める）
+--   ・入金額が 0 円の注文（出品者の負担の付け替えで起きる）は、取引の完了とテスト取引の戻しで台帳に 0 円の行を入れない
+--     （台帳は amount <> 0。finish_order・admin_revert_test_order の中身のまま、その所だけ替えた）
 -- 古いアプリ（今の main）が当てたあとに呼んだとき:
 --   ・letterpack_plus・ヤマトの2つを送る → pantia:bad_ship（注文を作らない。お金は動かない）
 --   ・代理配送 × レターパックライトを送る → pantia:bad_ship（同上）
@@ -67,7 +71,8 @@ alter table public.orders
   add column seller_charge integer not null default 0,
   add constraint orders_shipping_fee_operator_check check (shipping_fee_operator >= 0 and shipping_fee_operator <= shipping_fee),
   add constraint orders_anonymous_by_check check (anonymous_by is null or (anonymous and anonymous_by in ('buyer', 'seller'))),
-  add constraint orders_seller_charge_check check (seller_charge >= 0 and (seller_charge = 0 or anonymous_by = 'seller'));
+  -- anonymous_by が null（直接配送）のときも断る（= 'seller' は null で UNKNOWN になり、check を通ってしまう）
+  add constraint orders_seller_charge_check check (seller_charge >= 0 and (seller_charge = 0 or anonymous_by is not distinct from 'seller'));
 alter table public.orders drop constraint orders_seller_net_ok;
 alter table public.orders add constraint orders_seller_net_ok
   check (seller_net = subtotal - fee + case when shipping_fee_to = 'operator' then 0 else shipping_fee - shipping_fee_operator end
@@ -385,7 +390,11 @@ revoke all on function public.orders_shipping_on_cancel() from public, anon, aut
 --   クール便の決まりを外した所だけ
 --   料金を付ける注文: 購入者の負担と直接配送は箱の最初の物（0030・0032 のまま）。出品者の負担は、箱の中で小計がいちばん大きい物
 --   （同じなら先の物。売上が 0 を下回りにくい物に付ける。それでも下回れば pantia:proxy_net で止める）
---   p_items: [{"listing_id", "options", "ship": "letterpack_light" など, "ship_fee": 画面に出した箱の送料}]
+--   p_items: [{"listing_id", "options", "ship": "letterpack_light" など, "ship_fee": 画面に出した箱の送料,
+--              "proxy": 画面に出した箱の区分（"none" 直接配送・"buyer" 購入者の負担の代理配送・"seller" 出品者の負担の代理配送）,
+--              "shown_total": 画面に出したお支払い合計（どの物も同じ値）}]
+--   画面を開いたあとに出品者が「代理配送で送る」を替えると、箱の区分が変わる（直接配送になると住所が出品者に見える・箱が分かれて送料が増える）。
+--   区分が画面と違えば pantia:ship_changed、合計が画面と違えば pantia:total_changed で止める（送らない前の画面は見ない）
 -- -----------------------------------------------------------------------------
 create or replace function public.create_checkout(p_buyer uuid, p_items jsonb, p_method text, p_address jsonb)
 returns jsonb
@@ -436,6 +445,8 @@ declare
   v_rate    numeric;
   v_net     integer;
   v_carry   integer;
+  v_cls     jsonb;
+  v_expect  jsonb;
   v_n       integer := 0;
   i         integer;
 begin
@@ -492,6 +503,19 @@ begin
     if v_shown <> 'null'::jsonb and (jsonb_typeof(v_shown) <> 'number' or v_shown::text !~ '^[0-9]{1,6}$') then
       raise exception 'pantia:bad_ship' using errcode = '22023';
     end if;
+    -- 画面に出した箱の区分と、お支払い合計（0035。送らない前の画面は null）
+    v_cls := case when coalesce(jsonb_typeof(v_item -> 'proxy'), 'null') = 'null' then 'null'::jsonb else v_item -> 'proxy' end;
+    if v_cls <> 'null'::jsonb and coalesce(v_cls #>> '{}', '') not in ('none', 'buyer', 'seller') then
+      raise exception 'pantia:bad_ship' using errcode = '22023';
+    end if;
+    if v_n = 0 then
+      v_expect := case when coalesce(jsonb_typeof(v_item -> 'shown_total'), 'null') = 'null' then 'null'::jsonb else v_item -> 'shown_total' end;
+      if v_expect <> 'null'::jsonb and (jsonb_typeof(v_expect) <> 'number' or v_expect::text !~ '^[0-9]{1,8}$') then
+        raise exception 'pantia:bad_ship' using errcode = '22023';
+      end if;
+    elsif coalesce(v_item -> 'shown_total', 'null'::jsonb) <> v_expect then
+      raise exception 'pantia:bad_ship' using errcode = '22023';
+    end if;
     select * into v_l from public.listings where id = (v_item ->> 'listing_id')::uuid for update;
     if not found or v_l.status <> 'published' or v_l.seller_id = p_buyer
        or not public.seller_is_public(v_l.seller_id) or public.blocked_between(p_buyer, v_l.seller_id)
@@ -512,8 +536,9 @@ begin
     v_sub := (v_q ->> 'subtotal')::integer;
     v_k := v_l.seller_id::text || ':' || ((v_q ->> 'anonymous')::boolean)::text;
     if v_boxes ? v_k then
-      -- 同じ箱の物は同じ配送方法・同じ送料の見せ方
-      if (v_boxes -> v_k ->> 'ship') is distinct from v_ship or (v_boxes -> v_k -> 'ship_fee') <> v_shown then
+      -- 同じ箱の物は同じ配送方法・同じ送料の見せ方・同じ区分の見せ方
+      if (v_boxes -> v_k ->> 'ship') is distinct from v_ship or (v_boxes -> v_k -> 'ship_fee') <> v_shown
+         or (v_boxes -> v_k -> 'proxy') <> v_cls then
         raise exception 'pantia:bad_ship' using errcode = '22023';
       end if;
       -- 出品者が「代理配送で送る」を選んだ商品が1つでもあれば、その箱は出品者の負担
@@ -525,7 +550,7 @@ begin
       end if;
     else
       v_boxes := v_boxes || jsonb_build_object(v_k, jsonb_build_object(
-        'id', gen_random_uuid(), 'ship', v_ship, 'ship_fee', v_shown,
+        'id', gen_random_uuid(), 'ship', v_ship, 'ship_fee', v_shown, 'proxy', v_cls,
         'anon', (v_q ->> 'anonymous')::boolean, 'by', v_q -> 'anonymous_by',
         'first', v_n, 'max_i', v_n, 'max_sub', v_sub));
     end if;
@@ -535,8 +560,13 @@ begin
     v_keys := array_append(v_keys, v_k);
   end loop;
 
-  -- 箱ごとの配送方法の決まり（public.ship_method_allowed の1か所）と、画面に出した送料（0035）
+  -- 箱ごとの配送方法の決まり（public.ship_method_allowed の1か所）と、画面に出した区分と送料（0035）
   for v_r in select key, value from jsonb_each(v_boxes) loop
+    -- 区分が先（出品者が「代理配送で送る」を替えると、送料が同じでも届け方と負担が変わる）
+    if (v_r.value -> 'proxy') <> 'null'::jsonb
+       and (v_r.value ->> 'proxy') <> (case when (v_r.value ->> 'anon')::boolean then coalesce(v_r.value ->> 'by', 'buyer') else 'none' end) then
+      raise exception 'pantia:ship_changed' using errcode = '22023';
+    end if;
     if not coalesce(public.ship_method_allowed(v_r.value ->> 'ship', v_deliv = 'post_office',
                                                 (v_r.value ->> 'anon')::boolean, false), false) then
       raise exception 'pantia:bad_ship' using errcode = '22023';
@@ -615,6 +645,11 @@ begin
     v_total := v_total + v_sub + v_afee + v_sfee;
     v_ids := v_ids || v_order;
   end loop;
+
+  -- 画面に出したお支払い合計と違えば止める（値段・設定・箱の分け方が画面を開いたあとに変わった。作った注文は戻る）
+  if v_expect <> 'null'::jsonb and (v_expect #>> '{}')::integer <> v_total then
+    raise exception 'pantia:total_changed' using errcode = '22023';
+  end if;
 
   if p_method = 'transfer' then
     -- 振込名義の番号（I と O は数字と見間違えるので使わない）。重なったら作り直す
@@ -992,3 +1027,141 @@ end;
 $$;
 revoke all on function public.admin_create_character_listing(uuid, uuid, jsonb, boolean) from public, anon, authenticated;
 grant execute on function public.admin_create_character_listing(uuid, uuid, jsonb, boolean) to service_role;
+
+-- -----------------------------------------------------------------------------
+-- 11. 入金額が 0 円の注文の完了と戻し: 台帳に 0 円の行を入れない（台帳は amount <> 0。0004・0029 の中身のまま、その所だけ替えた）
+--     出品者の負担を同じ箱の残りへ移すと、残りの入金額が 0 円になることがある（box_fee_give。売上が 0 を下回らない所まで移す）
+-- -----------------------------------------------------------------------------
+create or replace function public.finish_order(p_order uuid, p_auto boolean)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_o public.orders;
+begin
+  update public.orders set status = 'completed', completed_at = now(), auto_completed = p_auto
+  where id = p_order and status = 'shipped'
+  returning * into v_o;
+  if not found then
+    raise exception 'pantia:bad_state';
+  end if;
+  -- 入金額が 0 円なら台帳に入れない（残高は変わらない。0035）
+  if v_o.seller_net <> 0 then
+    insert into public.ledger_entries (user_id, kind, amount, order_id, note)
+    values (v_o.seller_id, 'sale', v_o.seller_net, v_o.id, left(v_o.title || ' 販売', 100));
+  end if;
+  update public.profiles set sales_count = sales_count + 1 where id = v_o.seller_id;
+  perform public.audit(case when p_auto then null else v_o.buyer_id end, 'order.complete', 'order', v_o.id::text,
+    jsonb_build_object('order_no', v_o.order_no, 'auto', p_auto, 'seller_net', v_o.seller_net));
+  perform public.notify(v_o.seller_id, 'order', '取引が完了しました',
+    case when v_o.seller_net <> 0
+         then '注文 #' || v_o.order_no || ' の売上 ¥' || v_o.seller_net || ' が残高に入りました。'
+         else '注文 #' || v_o.order_no || ' の取引が完了しました（代理配送の費用を引いたので、入金額は ¥0 です）。' end,
+    '/mypage/sales');
+  if p_auto then
+    perform public.notify(v_o.buyer_id, 'order', '取引が自動で完了しました',
+      '注文 #' || v_o.order_no || '。レビューをお願いします。', '/orders/' || v_o.id::text);
+  end if;
+end;
+$$;
+revoke all on function public.finish_order(uuid, boolean) from public, anon, authenticated;
+
+create or replace function public.admin_revert_test_order(p_admin uuid, p_order uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_o       public.orders;
+  v_l       public.listings;
+  v_counted boolean;  -- 商品の販売数・購入者の購入数を数えている（支払い済み〜完了）
+  v_done    boolean;  -- 台帳に受け取り額・売手の販売数が入っている（完了）
+  v_sum     integer;
+  v_balance integer;
+  v_to      text;     -- 商品の戻し先（変えないときは null）
+  v_ledger  integer;
+  v_reason  text := left('テスト取引のため運営が取り消し（' || to_char(now() at time zone 'Asia/Tokyo', 'YYYY-MM-DD') || '）', 200);
+begin
+  perform public.assert_admin(p_admin);
+  -- 順番は mark_group_paid・admin_mark_sold と同じ「注文が先、出品があと」
+  select * into v_o from public.orders where id = p_order for update;
+  if not found then
+    raise exception 'pantia:not_found';
+  end if;
+  if exists (select 1 from public.order_test_reverts r where r.order_id = p_order) then
+    raise exception 'pantia:test_reverted' using hint = 'この注文はもうテスト取引として戻してあります';
+  end if;
+  if exists (select 1 from public.reviews r where r.order_id = p_order) then
+    raise exception 'pantia:revert_review' using hint = 'レビューがある注文は戻せません';
+  end if;
+  v_counted := v_o.status in ('paid', 'preparing', 'shipped', 'completed');
+  v_done := v_o.status = 'completed';
+  v_ledger := case when v_done then -v_o.seller_net else 0 end;
+
+  -- 台帳: 振込申請（request_payout）と同じ鍵で、売手の残高の読み書きを1本ずつにする
+  perform pg_advisory_xact_lock(hashtext('pantia.payout:' || v_o.seller_id::text));
+  select coalesce(sum(e.amount), 0) into v_sum from public.ledger_entries e where e.order_id = p_order;
+  if v_sum <> -v_ledger then
+    raise exception 'pantia:revert_ledger' using hint = '台帳のこの注文の合計が、注文の状態と合いません';
+  end if;
+  if v_done then
+    if exists (select 1 from public.payouts p
+               where p.user_id = v_o.seller_id and p.status in ('requested', 'paid') and p.requested_at >= v_o.completed_at) then
+      raise exception 'pantia:revert_payout' using hint = '売上が入ったあとに、売手の振込申請があります';
+    end if;
+    select coalesce(sum(e.amount), 0) into v_balance from public.ledger_entries e where e.user_id = v_o.seller_id;
+    if v_balance < v_o.seller_net then
+      raise exception 'pantia:revert_balance' using hint = '引くと売手の残高が負になります';
+    end if;
+  end if;
+
+  -- 注文
+  update public.orders
+  set status = 'cancelled', cancelled_at = coalesce(cancelled_at, now()), needs_refund = false, cancel_reason = v_reason
+  where id = p_order;
+
+  -- 商品
+  select * into v_l from public.listings where id = v_o.listing_id for update;
+  if (v_l.status = 'private'
+      or (v_l.status = 'sold' and not exists (select 1 from public.listing_manual_sold m where m.listing_id = v_l.id)))
+     and not exists (select 1 from public.orders o2
+                     where o2.listing_id = v_l.id and o2.single_stock and o2.status <> 'cancelled' and o2.id <> p_order) then
+    v_to := case when public.seller_is_public(v_l.seller_id) then 'published' else 'private' end;
+    if v_to = v_l.status then
+      v_to := null;
+    end if;
+  end if;
+  if v_counted or v_to is not null then
+    update public.listings
+    set sales_count = case when v_counted then greatest(sales_count - 1, 0) else sales_count end,
+        status = coalesce(v_to, status)
+    where id = v_l.id;
+  end if;
+
+  -- 件数と台帳（入金額が 0 円の注文は台帳に行が無いので、戻しの行も入れない。0035）
+  if v_counted then
+    update public.profiles set purchase_count = greatest(purchase_count - 1, 0) where id = v_o.buyer_id;
+  end if;
+  if v_done then
+    update public.profiles set sales_count = greatest(sales_count - 1, 0) where id = v_o.seller_id;
+    if v_ledger <> 0 then
+      insert into public.ledger_entries (user_id, kind, amount, order_id, note)
+      values (v_o.seller_id, 'adjustment', v_ledger, v_o.id, left('テスト取引 #' || v_o.order_no || ' の取り消し', 100));
+    end if;
+  end if;
+
+  insert into public.order_test_reverts (order_id, prev_status, ledger_amount, reverted_by)
+  values (p_order, v_o.status, v_ledger, p_admin);
+  perform public.audit(p_admin, 'order.test_revert', 'order', p_order::text, jsonb_build_object(
+    'order_no', v_o.order_no, 'prev_status', v_o.status, 'prev_reason', left(coalesce(v_o.cancel_reason, ''), 200),
+    'prev_needs_refund', v_o.needs_refund, 'listing_id', v_l.id, 'listing_from', v_l.status,
+    'listing_to', coalesce(v_to, v_l.status), 'ledger', v_ledger, 'counted', v_counted));
+  return jsonb_build_object('order_no', v_o.order_no, 'prev_status', v_o.status,
+                            'listing_status', coalesce(v_to, v_l.status), 'ledger', v_ledger);
+end;
+$$;
+revoke all on function public.admin_revert_test_order(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.admin_revert_test_order(uuid, uuid) to service_role;

@@ -109,6 +109,11 @@ export default function ListingForm({
     initial.paid_options.map((o) => ({ id: o.id, name: o.name, price: String(o.price) })),
   );
   const [view, setView] = useState<"edit" | "preview">("edit");
+  // 保存してある値段と「代理配送で送る」の印（今ある商品だけ）。受け取り額の確かめは、新しく作る・値段か印を替えたときだけ
+  // （DB の trigger listings_proxy_price・lib/actions/listings.ts と同じ。手数料や代理配送料があとで変わっても、説明だけの直しは止めない）
+  const [saved, setSaved] = useState<{ price: number | null; anonymousOnly: boolean } | null>(
+    listingId ? { price: initial.price, anonymousOnly: initial.anonymous_only } : null,
+  );
   const previewHeadingRef = useRef<HTMLHeadingElement>(null);
   const editScroll = useRef(0);
   const firstView = useRef(true);
@@ -220,8 +225,10 @@ export default function ListingForm({
         proxyFee: f.anonymous_only ? anonymousFee : null,
       })
     : null;
-  // 「代理配送で送る」で受け取り額が 0 円を下回る価格（保存の前に止める。文は action と同じ）
-  const proxyError = priceOk(price) ? proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee) : null;
+  // 「代理配送で送る」で受け取り額が 0 円を下回る価格（保存の前に止める。文は action と同じ）。保存してある値段と印のままなら見ない
+  const proxyChanged = saved === null || price !== saved.price || !saved.anonymousOnly;
+  const proxyError =
+    priceOk(price) && proxyChanged ? proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee) : null;
 
   /** 公開するときに足りない項目（DB の listings_complete と同じ） */
   function missing(): string[] {
@@ -283,6 +290,7 @@ export default function ListingForm({
         const wasNew = id === null;
         setId(data.id);
         setStatus(data.status);
+        setSaved({ price: input.price, anonymousOnly: input.anonymous_only });
         if (intent === "publish") setDone("published");
         if (intent === "draft") {
           // 新しい下書きは編集の画面へ移る（「✓」は移った先で ?saved=draft から出す）

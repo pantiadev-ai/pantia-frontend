@@ -573,7 +573,19 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
          or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%ship_seller_charge(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%seller_fee_rate(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:proxy_net%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:ship_fee_changed%' then 'NG'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:ship_fee_changed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:ship_changed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:total_changed%' then 'NG'
+       -- 出品者の負担は代理配送の出品者の負担の注文だけ（負担の印が null の直接配送も断る。is not distinct from は
+       -- 「NOT (anonymous_by IS DISTINCT FROM 'seller'::text)」と書き出される）
+       when (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'public.orders'::regclass and conname = 'orders_seller_charge_check')
+              not like '%NOT (anonymous_by IS DISTINCT FROM%' then 'NG'
+       -- 入金額が 0 円の注文の完了・テスト取引の戻しで、台帳に 0 円の行を入れない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.finish_order(uuid,boolean)')) not like '%seller_net <> 0%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_revert_test_order(uuid,uuid)')) not like '%v_ledger <> 0%'
+         or has_function_privilege('authenticated', 'public.finish_order(uuid,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE')
+         or not has_function_privilege('service_role', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE') then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%seller_charge%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_target(public.orders)')) not like '%seller_charge%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%seller_charge%'

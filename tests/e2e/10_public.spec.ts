@@ -637,7 +637,7 @@ test.describe("静的なページ", () => {
   // 郵便局留め（先方の依頼 2026-12-20）。規約の 8・9・10・13 とヘルプに決まりを書く
   test("利用規約の 8・9・10・13 に、郵便局留めの決まり（日本郵便限定・氏名の開示・本人確認書類・保管期限・期限切れの扱い）がある", async ({ page }) => {
     await page.goto("/terms");
-    await expect(page.locator(".updated-badge")).toContainText("最終更新：2026年12月20日");
+    await expect(page.locator(".updated-badge")).toContainText("最終更新：2026年12月22日");
 
     const s8 = page.locator("#s8");
     await expect(s8.getByRole("heading", { level: 3, name: "郵便局留めで受け取る場合" })).toBeVisible();

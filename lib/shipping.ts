@@ -158,8 +158,16 @@ export const POST_OFFICE_NOTES: readonly string[] = [
   "郵便局での保管期限は、原則10日間です。期限を過ぎると、出品者へ戻ります。",
 ];
 
-/** 出品者への一言（郵便局留めの注文） */
-export const SELLER_POST_OFFICE_NOTE = "日本郵便（購入者が選んだレターパックライト）で発送してください。";
+/** 配送方法の短い名前（出品者への一言。「日本郵便 」と末尾の（…）を落とす） */
+function shortShipName(m: ShipMethodInfo): string {
+  return m.label.replace(/^日本郵便 /, "").replace(/（[^（）]*）$/, "");
+}
+
+/** 出品者への一言（郵便局留めの注文）。保存してある配送方法で書く（前に選べたレターパックプラスの注文もある） */
+export function sellerPostOfficeNote(value: unknown): string {
+  const m = shipMethodOf(value);
+  return m ? `日本郵便（購入者が選んだ${shortShipName(m)}）で発送してください。` : "購入者が選んだ配送方法で発送してください。";
+}
 
 /** 出品者への一言（代理配送＋着払いの注文。どちらの負担でも同じ）。替えるときはここだけ */
 export const SELLER_PROXY_COD_NOTE = "運営の送り先へ、着払いで送ってください（送料は運営が払います）。";
@@ -169,13 +177,24 @@ export const SELLER_PROXY_LIGHT_NOTE = "レターパックライトで、運営�
 export const SELLER_PROXY_LIGHT_SELF_NOTE =
   "レターパックライトで、運営の送り先へ送ってください（ライト1枚分の送料は売上に入り、代理配送料と運営からお届け先への1枚分は売上から引きます）。";
 
-/** 代理配送の注文の、出品者への一言（配送方法と負担から選ぶ）。代理配送でない・配送方法なしは null */
+/** 代理配送の注文の、出品者への一言（保存してある配送方法と負担から選ぶ）。代理配送でない・配送方法なしは null。
+    ライトの文はライトの注文だけ。前に選べたレターパックプラスなど、ほかの方法の注文はその名前で書く（送料は1枚分が売上に入っている） */
 export function sellerProxyNote(value: unknown, anonymous: boolean, proxyBy: ProxyBy | null): string | null {
   if (!anonymous) return null;
   const m = shipMethodOf(value);
   if (!m) return null;
   if (m.cod) return SELLER_PROXY_COD_NOTE;
-  return by(proxyBy) === "seller" ? SELLER_PROXY_LIGHT_SELF_NOTE : SELLER_PROXY_LIGHT_NOTE;
+  if (m.value === "letterpack_light") return by(proxyBy) === "seller" ? SELLER_PROXY_LIGHT_SELF_NOTE : SELLER_PROXY_LIGHT_NOTE;
+  return `${shortShipName(m)}で、運営の送り先へ送ってください（送料は売上に入っています）。`;
+}
+
+/** 購入の画面の、出品者の負担の代理配送の箱の一言（選んだ配送方法で替える）。運営からお届け先への送料を出品者が負担するのは
+    ライトのときだけ。着払いは、その送料を購入者が受け取りのときに払う */
+export function sellerBurdenText(value: unknown): string {
+  const m = shipMethodOf(value);
+  if (m?.cod) return `${PROXY_FEE_NAME}は出品者の負担です。着払いの送料（運営からお届け先へ）は、受け取りのときにお支払いください。`;
+  if (m) return `${PROXY_NAME}の費用（${PROXY_FEE_NAME}と、運営からお届け先への送料）は出品者の負担です。`;
+  return `${PROXY_FEE_NAME}は出品者の負担です（レターパックライトのときは、運営からお届け先への送料も出品者の負担）。`;
 }
 
 /** 郵便局名をそろえる（前後の空白・末尾の「留」「留め」を落とす）。「〇〇郵便局」の形・30字までなければ null */

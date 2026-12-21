@@ -19,6 +19,7 @@ import {
   PROXY_FEE_NAME,
   PROXY_NAME,
   boxShipFee,
+  sellerBurdenText,
   shipAllowed,
   shipChoiceLabel,
   shipFeeText,
@@ -117,6 +118,12 @@ export default function CheckoutForm({
           ships: Object.fromEntries(units.flatMap((u) => u.listingIds.map((id) => [id, ships[u.key] ?? ""]))),
           // 画面に出した箱の送料（DB が自分の額と違えば止める。画面の額と決済の額をずらさない）
           shipFees: Object.fromEntries(units.flatMap((u, i) => u.listingIds.map((id) => [id, boxFees[i]!]))),
+          // 画面に出した箱の区分と、お支払い合計（DB が決め直した区分・合計と違えば止める。出品者が「代理配送で送る」を
+          // 替えたあとに、代理配送が外れる・箱が分かれて高くなる、を止める）
+          proxies: Object.fromEntries(
+            units.flatMap((u) => u.listingIds.map((id) => [id, u.anonymous ? (u.by === "seller" ? "seller" : "buyer") : "none"] as const)),
+          ),
+          shownTotal: goodsTotal + proxyTotal + shippingTotal,
           address: delivery === "home" ? { delivery, ...addr } : { delivery, ...po },
           saveAddress: delivery === "home" && save,
         }),
@@ -348,7 +355,7 @@ function ShipUnitField({
       )}
       {unit.anonymous && unit.by === "seller" && (
         <p className="hint">
-          出品者が「{PROXY_NAME}で送る」を選んだ商品が入っているので、{PROXY_NAME}の費用（{PROXY_FEE_NAME}と、運営からお届け先への送料）は出品者の負担です。
+          出品者が「{PROXY_NAME}で送る」を選んだ商品が入っているので、{sellerBurdenText(value)}
         </p>
       )}
       {unit.anonymous && unit.by !== "seller" && (

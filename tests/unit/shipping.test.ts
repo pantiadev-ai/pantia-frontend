@@ -27,7 +27,9 @@ import {
   buyerProxyFee,
   chargeByBox,
   operatorShipFee,
+  sellerBurdenText,
   sellerCharge,
+  sellerPostOfficeNote,
   sellerProxyNote,
   sellerShipFee,
   shipBoxKey,
@@ -163,6 +165,25 @@ test("出品者への一言: 代理配送＋着払いは運営へ着払い、ラ
   assert.equal(sellerProxyNote("letterpack_light", true, "seller"), SELLER_PROXY_LIGHT_SELF_NOTE);
   assert.equal(sellerProxyNote("letterpack_light", false, null), null);
   assert.match(SELLER_PROXY_COD_NOTE, /着払い/);
+});
+
+test("出品者への一言: 前に選べたレターパックプラスの注文は、ライトと書かずにプラスで送るよう案内する", () => {
+  const plus = sellerProxyNote("letterpack_plus", true, null);
+  assert.equal(plus, "レターパックプラスで、運営の送り先へ送ってください（送料は売上に入っています）。");
+  assert.doesNotMatch(plus ?? "", /ライト/);
+  assert.equal(sellerProxyNote("unknown", true, null), null);
+  // 郵便局留めの一言も、保存してある配送方法で書く
+  assert.equal(sellerPostOfficeNote("letterpack_light"), "日本郵便（購入者が選んだレターパックライト）で発送してください。");
+  assert.equal(sellerPostOfficeNote("letterpack_plus"), "日本郵便（購入者が選んだレターパックプラス）で発送してください。");
+  assert.doesNotMatch(sellerPostOfficeNote(null), /ライト/);
+});
+
+test("購入の画面の出品者の負担の一言: 運営からお届け先への送料を出品者が負担すると書くのはライトのときだけ", () => {
+  assert.match(sellerBurdenText("letterpack_light"), /代理配送料と、運営からお届け先への送料）は出品者の負担/);
+  const cod = sellerBurdenText("yupack_cod");
+  assert.match(cod, /^代理配送料は出品者の負担です。着払いの送料/);
+  assert.doesNotMatch(cod, /送料）は出品者の負担/);
+  assert.match(sellerBurdenText(""), /レターパックライトのときは、運営からお届け先への送料も出品者の負担/);
 });
 
 test("郵便局留めの自動の取引完了は発送から14日（設定の日数のほうが長ければ設定の日数）", () => {

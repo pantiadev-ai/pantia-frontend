@@ -33,7 +33,7 @@ import {
   postOfficeLabel,
   PROXY_FEE_NAME,
   PROXY_NAME,
-  SELLER_POST_OFFICE_NOTE,
+  sellerPostOfficeNote,
   sellerProxyNote,
   shipMethodOf,
 } from "@/lib/shipping";
@@ -325,7 +325,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                       {isBuyer && order.anonymous && <p className="hint">{PROXY_NAME}です。出品者にこの住所は伝わりません。</p>}
                       {postOffice && isSeller && (
                         <p className="notice" role="note">
-                          郵便局留めの注文です。{SELLER_POST_OFFICE_NOTE}
+                          郵便局留めの注文です。{sellerPostOfficeNote(order.ship_method)}
                           宛先は、下の郵便局の住所・「{postOfficeLabel(address.post_office)}」・購入者の氏名です（購入者の自宅の住所はお知らせしません）。
                         </p>
                       )}

@@ -9,6 +9,8 @@
 --   ・「代理配送は、出品者が希望するときは出品するときにそれを選択して出品し、負担は出品者側、出品側がつけていない場合は購入者が負担」
 --     → 出品者の負担: 購入者は直接配送と同じ額。入金から代理配送料と2枚目のライトを引く（¥4,000・個人 15%・代理＋ライト → 入金 2,800）
 --   ・手数料の率は出品者ごと（店舗 10%・個人 15%。0034 の seller_fee_rate）
+-- Codex の点検（2026-12-22）: 入金額 0 円の注文の完了と戻し（Z）・画面に出した箱の区分とお支払い合計の照らし合わせ（C）・
+--   直接配送の注文に出品者の負担を付けられない（T03b）
 -- s1 は店舗（10%）、s2 は個人（15%）
 create function pg_temp.co2(p_buyer uuid, p_items jsonb, p_addr jsonb default null, p_method text default 'mock') returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format('select public.create_checkout(%L, %L::jsonb, %L, %L::jsonb)::text',
@@ -23,6 +25,10 @@ $f$;
 -- 購入者が代理配送を選んで買う物1つ
 create function pg_temp.an(p_listing uuid, p_ship text, p_fee integer default null) returns jsonb language sql as $f$
   select pg_temp.it(p_listing, p_ship, p_fee, '{"anonymous":true}'::jsonb);
+$f$;
+-- 画面に出した箱の区分（"none"・"buyer"・"seller"）とお支払い合計を足す（0035。足さなければ前の画面）
+create function pg_temp.px(p_item jsonb, p_proxy text, p_total integer) returns jsonb language sql as $f$
+  select p_item || jsonb_build_object('proxy', p_proxy, 'shown_total', p_total);
 $f$;
 create function pg_temp.po() returns jsonb language sql as $f$
   select jsonb_build_object('delivery', 'post_office', 'post_office', '試験郵便局', 'name', '試験 花子',
@@ -74,6 +80,7 @@ declare
   lc uuid; lca uuid; lonly uuid; lold uuid;
   d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid; d7 uuid; d8 uuid; d9 uuid; d10 uuid; d11 uuid; dlow uuid;
   r text; g uuid; oa uuid; ob uuid; v_sum integer; v_before integer; v_after integer; v_got text; m text;
+  x1 uuid; x2 uuid; x3 uuid; x4 uuid; x5 uuid; x6 uuid; x7 uuid; x8 uuid; x9 uuid; z1 uuid; z2 uuid; zb uuid; zb2 uuid; zs integer;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -353,6 +360,44 @@ begin
   perform pg_temp.chk('M13d 監査ログに、運営がかぶった額を残す',
     exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
               and (a.detail ->> 'seller_charge')::integer = 855 and (a.detail ->> 'waived')::integer = 175), '');
+  -- 入金額が 0 円の注文も完了まで進む（台帳は amount <> 0。Codex の点検 P1）。D の 0036 が受け取りの決まりを替えても
+  -- 揺れないよう、受け取りの操作と自動の完了が呼ぶ finish_order を直に呼ぶ
+  zb := ob;
+  update public.orders set status = 'shipped', shipped_at = now() where id = zb;
+  select sales_count into zs from public.profiles where id = s2;
+  begin
+    perform public.finish_order(zb, false);
+    m := 'ok';
+  exception when others then m := sqlerrm;
+  end;
+  perform pg_temp.chk('Z01 入金額 0 円の注文の受け取り: 台帳に行を入れずに完了する',
+    m = 'ok' and (select o.status = 'completed' and o.seller_net = 0 from public.orders o where o.id = zb)
+      and not exists (select 1 from public.ledger_entries e where e.order_id = zb)
+      and (select p.sales_count = zs + 1 from public.profiles p where p.id = s2), m || ' ' || coalesce(pg_temp.money(zb), ''));
+  perform pg_temp.chk('Z01b 出品者への知らせは「入金額は ¥0」',
+    exists (select 1 from public.notifications n where n.user_id = s2 and n.title = '取引が完了しました' and n.body like '%入金額は ¥0 です%'), '');
+  r := pg_temp.val(null, 'service_role', format('select public.admin_revert_test_order(%L, %L)::text', adm, zb));
+  perform pg_temp.chk('Z02 入金額 0 円の完了した注文も、テスト取引として戻せる（戻しの台帳の行も入れない）',
+    r not like 'ERR %' and (r::jsonb ->> 'ledger')::integer = 0
+      and not exists (select 1 from public.ledger_entries e where e.order_id = zb)
+      and (select t.ledger_amount = 0 from public.order_test_reverts t where t.order_id = zb), r);
+  z1 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  z2 := pg_temp.listing(s2, 'published', 'price = 500');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(z1, 'letterpack_light', 430), pg_temp.an(z2, 'letterpack_light', 430)));
+  g := pg_temp.gid(r);
+  perform pg_temp.chk('Z03 下ごしらえ（入金額 0 円の注文をもう1つ）', pg_temp.pay(g) = 'paid', r);
+  perform pg_temp.ok('Z03b 出品者が料金の付いた注文を取り消す', s2, 'authenticated',
+    format('select public.seller_cancel_order(%L, %L)', pg_temp.oid(r, 0), '在庫の都合'));
+  zb2 := pg_temp.oid(r, 1);
+  update public.orders set status = 'shipped', shipped_at = now() - interval '30 days' where id = zb2;
+  begin
+    perform public.finish_order(zb2, true);
+    m := 'ok';
+  exception when others then m := sqlerrm;
+  end;
+  perform pg_temp.chk('Z04 自動の完了（finish_order の auto）も、入金額 0 円の注文で止まらない',
+    m = 'ok' and (select o.status = 'completed' and o.auto_completed and o.seller_net = 0 from public.orders o where o.id = zb2)
+      and not exists (select 1 from public.ledger_entries e where e.order_id = zb2), m || ' ' || coalesce(pg_temp.money(zb2), ''));
   -- 遅れた入金（出品者の負担の箱）
   r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(d11, 'yupack_cod', 0), pg_temp.it(d6, 'yupack_cod', 0)));
   g := pg_temp.gid(r); oa := pg_temp.oid(r, 1); ob := pg_temp.oid(r, 0);
@@ -404,6 +449,63 @@ begin
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('L02c 購入全体の額（入金の額）は変わらない', (select sum(total) from public.orders where group_id = g) = v_sum, '');
 
+  -- 画面に出した箱の区分とお支払い合計（Codex の点検 P1。出品者が「代理配送で送る」を替えたあと、確定の時に代理配送が外れて
+  -- 住所が出品者に見える・箱が分かれて画面より高い注文ができる、を止める）-------------------------------------------------------
+  x1 := pg_temp.listing(s2, 'published', 'price = 4000');
+  x2 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  x3 := pg_temp.listing(s2, 'published', 'price = 4000');
+  x4 := pg_temp.listing(s2, 'published', 'price = 4000');
+  x5 := pg_temp.listing(s1, 'published', 'price = 4000');
+  x6 := pg_temp.listing(s1, 'published', 'price = 4000');
+  x7 := pg_temp.listing(s1, 'published', 'price = 4000');
+  x8 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  x9 := pg_temp.listing(s1, 'published', 'price = 4000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x5, 'letterpack_light', 430), 'none', 4430)));
+  perform pg_temp.chk('C01 区分と合計が合えば通る（直接配送 4,430）',
+    r not like 'ERR %' and pg_temp.is_money(pg_temp.oid(r, 0), 0, 430, 0, 4430, 400, 4030), r);
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.an(x6, 'letterpack_light', 860), 'buyer', 5460)));
+  perform pg_temp.chk('C01b 購入者の負担の代理配送＋ライト 5,460',
+    r not like 'ERR %' and pg_temp.is_money(pg_temp.oid(r, 0), 600, 860, 430, 5460, 400, 4030), r);
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x8, 'letterpack_light', 430), 'seller', 4430)));
+  perform pg_temp.chk('C01c 出品者の負担の代理配送＋ライト 4,430', r not like 'ERR %' and pg_temp.is_self(pg_temp.oid(r, 0), 430, 1030, 4430, 600, 2800), r);
+  -- 画面を出したあとに、出品者が「代理配送で送る」を付けた（直接配送 → 出品者の負担）
+  update public.listings set anonymous_only = true where id = x1;
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x1, 'letterpack_light', 430), 'none', 4430)));
+  perform pg_temp.chk('C02 直接配送で見せた物が出品者の負担の代理配送に変わったら pantia:ship_changed で止める（注文は作らない）',
+    r like 'ERR pantia:ship_changed%' and not exists (select 1 from public.orders o where o.listing_id = x1), r);
+  -- 出品者が「代理配送で送る」を外した（出品者の負担 → 直接配送。そのまま通すと購入者の住所が出品者に見える）
+  update public.listings set anonymous_only = false where id = x2;
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x2, 'letterpack_light', 430), 'seller', 4430)));
+  perform pg_temp.chk('C03 出品者の負担の代理配送で見せた物が直接配送に変わったら pantia:ship_changed で止める（注文は作らない）',
+    r like 'ERR pantia:ship_changed%' and not exists (select 1 from public.orders o where o.listing_id = x2), r);
+  -- 同じ出品者の直接配送2点（ライト1箱 430・合計 8,430）を見せたあと、片方が「代理配送で送る」に変わった → DB では2箱で送料 860
+  update public.listings set anonymous_only = true where id = x4;
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x3, 'letterpack_light', 430), 'none', 8430),
+                                                   pg_temp.px(pg_temp.it(x4, 'letterpack_light', 430), 'none', 8430)));
+  perform pg_temp.chk('C04 箱が分かれる道: 前の区分のままなら pantia:ship_changed', r like 'ERR pantia:ship_changed%', r);
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x3, 'letterpack_light', 430), 'none', 8430),
+                                                   pg_temp.px(pg_temp.it(x4, 'letterpack_light', 430), 'seller', 8430)));
+  perform pg_temp.chk('C04b 箱ごとの送料が合っても、合計（8,860）が画面（8,430）と違えば pantia:total_changed（注文は作らない）',
+    r like 'ERR pantia:total_changed%' and not exists (select 1 from public.orders o where o.listing_id in (x3, x4)), r);
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x7, 'letterpack_light', 430), 'none', 4431)));
+  perform pg_temp.chk('C05 合計が1円でも違えば pantia:total_changed', r like 'ERR pantia:total_changed%', r);
+  perform pg_temp.chk('C06 区分・合計の形の誤りは pantia:bad_ship（知らない区分・数でない区分・文字や負の数や小数の合計）',
+    pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x7, 'letterpack_light', 430), 'anonymous', 4430))) like 'ERR pantia:bad_ship%'
+      and pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(x7, 'letterpack_light', 430) || '{"proxy": 1}'::jsonb)) like 'ERR pantia:bad_ship%'
+      and pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(x7, 'letterpack_light', 430) || '{"shown_total": "4430"}'::jsonb)) like 'ERR pantia:bad_ship%'
+      and pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(x7, 'letterpack_light', 430) || '{"shown_total": -1}'::jsonb)) like 'ERR pantia:bad_ship%'
+      and pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(x7, 'letterpack_light', 430) || '{"shown_total": 4430.5}'::jsonb)) like 'ERR pantia:bad_ship%', '');
+  perform pg_temp.chk('C06b 同じ箱で区分が違う・物ごとに合計が違う・合計を付けない物が混ざる、は pantia:bad_ship',
+    pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x7, 'letterpack_light', 430), 'none', 8430),
+                                                pg_temp.px(pg_temp.it(x9, 'letterpack_light', 430), 'buyer', 8430))) like 'ERR pantia:bad_ship%'
+      and pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x7, 'letterpack_light', 430), 'none', 8430),
+                                                      pg_temp.px(pg_temp.it(x9, 'letterpack_light', 430), 'none', 8431))) like 'ERR pantia:bad_ship%'
+      and pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x7, 'letterpack_light', 430), 'none', 8430),
+                                                      pg_temp.it(x9, 'letterpack_light', 430))) like 'ERR pantia:bad_ship%', '');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.px(pg_temp.it(x7, 'letterpack_light', 430), 'none', 8430),
+                                                   pg_temp.px(pg_temp.it(x9, 'letterpack_light', 430), 'none', 8430)));
+  perform pg_temp.chk('C07 同じ箱の2点（送料 430 は1回・合計 8,430）は通る', r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 8430, r);
+
   -- キャラの出品（管理画面）も「代理配送で送る」を写す ----------------------------------------------------------------------
   perform pg_temp.chk('K01 キャラの出品の関数は anonymous_only を写し、クール便は false で書く',
     (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_listing(uuid,uuid,jsonb,boolean)')) like '%anonymous_only%', '');
@@ -427,6 +529,12 @@ begin
   exception when check_violation then m := 'check';
   end;
   perform pg_temp.chk('T03 出品者の負担は、出品者の負担の代理配送の注文にしか付けられない', m = 'check', m);
+  begin
+    update public.orders set seller_charge = 100, seller_net = seller_net - 100 where listing_id = l1;
+    m := 'ok';
+  exception when check_violation then m := 'check';
+  end;
+  perform pg_temp.chk('T03b 直接配送の注文（負担の印が null）にも出品者の負担は付けられない（null を通さない）', m = 'check', m);
   begin
     update public.orders set anonymous_by = 'seller' where listing_id = l1;
     m := 'ok';
