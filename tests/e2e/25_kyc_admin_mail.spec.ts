@@ -13,6 +13,8 @@ let savedTo: string | null = null;
 test.beforeEach(async () => {
   savedTo = (await sql<{ admin_mail_to: string }>(`select admin_mail_to from public.site_settings where id`))[0]?.admin_mail_to ?? null;
   await sql(`update public.site_settings set admin_mail_to = ${lit(TO)} where id`);
+  // ほかの試験が積んだ分（宛先が空のあいだの申請）と「同じ種類は1時間に1通まで」の待ちを片付けて、この試験の申請だけにする
+  await sql(`update public.admin_mail_queue set mailed_at = now() - interval '2 hours' where mailed_at is null or mailed_at > now() - interval '2 hours'`);
 });
 
 test.afterEach(async () => {
@@ -55,6 +57,7 @@ test.describe("運営あての知らせのメール", () => {
     expect(m.mode).toBe("mock");
     expect(m.user_id).toBeNull();
     expect(m.subject).toBe("【パンティア】年齢確認の申請が届きました");
+    expect(m.body).toMatch(/申請番号: #\d+/);
     expect(m.body).toContain(`ニックネーム: ${seller.nickname}`);
     expect(m.body).toMatch(/申請の日時: \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}/);
     expect(m.body).toContain(`/admin/kyc/${app.id}`);

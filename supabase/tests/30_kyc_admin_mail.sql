@@ -4,8 +4,10 @@
 --     （積むのは enqueue_admin_mail の1か所。kyc_applications の trigger が呼ぶ）
 --   ・同じ申請では1通だけ（審査を始めた・同じ申請で積み直そうとした、では増えない）。出し直しは新しい申請なので、その分を1通
 --   ・18歳未満で DB がその場で却下した申請は、運営が見る物が無いので積まない
---   ・本文に書くのは、ニックネーム・申請の日時・管理画面の申請のページだけ。生年月日・書類の置き場・メールアドレスは書かない
+--   ・本文に書くのは、申請番号・ニックネーム・申請の日時・管理画面の申請のページだけ。生年月日・書類の置き場・メールアドレスは書かない
+--     ニックネームの「. : / @」は全角にする（URL やアドレスの形でリンクにさせない。点検の指摘 P2-1）
 --   ・宛先は site_settings.admin_mail_to（管理画面のサイト設定で変える）。空のあいだは拾わずに待たせる。3日より前の分は送らない
+--   ・同じ種類は1時間に1回分しか拾わない（そのあいだの分は次にまとめて拾う。種類ごと。点検の指摘 P2-2）。30日より前の行は消す（P2-5）
 --   ・積むのに失敗しても、申請は止めない
 --   ・一般の会員は、積む・拾う・宛先を変える関数を呼べず、表と宛先の列も読めない
 create function pg_temp.doc(p_user uuid) returns text language sql as $f$
@@ -29,11 +31,15 @@ create function pg_temp.claim_to(p_app uuid) returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format(
     'select coalesce(string_agg(to_address, %L), %L) from public.claim_admin_mail_batch(100) where link = %L', ',', '', '/admin/kyc/' || p_app::text));
 $f$;
+-- 1時間たったことにする（送った印を2時間前へずらす）
+create function pg_temp.cool() returns void language sql as $f$
+  update public.admin_mail_queue set mailed_at = mailed_at - interval '2 hours' where mailed_at is not null;
+$f$;
 
 do $t$
 declare
-  adm uuid; k1 uuid; k2 uuid; k3 uuid; k4 uuid; k5 uuid;
-  app uuid; app2 uuid; app3 uuid; app4 uuid; app5 uuid;
+  adm uuid; k1 uuid; k2 uuid; k3 uuid; k4 uuid; k5 uuid; k6 uuid; k7 uuid;
+  app uuid; app2 uuid; app3 uuid; app4 uuid; app5 uuid; app6 uuid; app7 uuid;
   r text; q public.admin_mail_queue;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -43,6 +49,9 @@ begin
   k3 := pg_temp.mkuser('まちびと', 'buyer', 'unsubmitted');
   k4 := pg_temp.mkuser('しっぱい', 'buyer', 'unsubmitted');
   k5 := pg_temp.mkuser('ふるい', 'buyer', 'unsubmitted');
+  k6 := pg_temp.mkuser('わな', 'buyer', 'unsubmitted');
+  update public.profiles set nickname = 'https://x.co/a@b' where id = k6;
+  k7 := pg_temp.mkuser('べつ', 'buyer', 'unsubmitted');
   -- このテストの中だけ宛先を入れる（最後に全部取り消す）
   update public.site_settings set admin_mail_to = 'ops@example.com';
 
@@ -62,6 +71,17 @@ begin
     position(k1::text in q.body) = 0 and position('.webp' in q.body) = 0 and position('kyc-documents' in q.body) = 0
       and position('@' in q.body) = 0 and position(k1::text in q.subject) = 0, q.body);
   perform pg_temp.chk('A09 まだ送っていない', q.mailed_at is null, coalesce(q.mailed_at::text, 'null'));
+  perform pg_temp.chk('A09b 本文に申請番号がある',
+    position('申請番号: #' || (select a.app_no::text from public.kyc_applications a where a.id = app) in q.body) > 0, q.body);
+
+  -- ニックネームが URL・アドレスの形でもリンクにさせない（P2-1） ----------------------
+  r := pg_temp.submit(k6);
+  app6 := (r::jsonb ->> 'app_id')::uuid;
+  select * into q from public.admin_mail_queue where kind = 'kyc' and dedupe_key = app6::text;
+  perform pg_temp.chk('A09c URL の形のニックネームは「. : / @」を全角にして載せる',
+    position('ニックネーム: https：／／x．co／a＠b' in q.body) > 0, q.body);
+  perform pg_temp.chk('A09d 本文に :// ・ x.co ・ @ が残らない',
+    position('://' in q.body) = 0 and position('x.co' in q.body) = 0 and position('@' in q.body) = 0, q.body);
 
   -- 同じ申請で何度も積まない ----------------------------------------------------
   perform pg_temp.ok('A10 審査を始める', null, 'service_role', format('select public.admin_kyc_start_review(%L, %L)', adm, app));
@@ -98,23 +118,52 @@ begin
   perform pg_temp.chk('A25 拾った行には送った印が付く',
     (select mailed_at is not null from public.admin_mail_queue where kind = 'kyc' and dedupe_key = app::text), '');
   perform pg_temp.eq('A26 拾った行は二度と拾わない', null, 'postgres', format('select pg_temp.claim_to(%L)', app), '');
+  perform pg_temp.eq('A26b 待っていた同じ種類の分（URL の形の人の申請も）は、同じ1回でまとめて拾う', null, 'postgres',
+    format('select count(*)::text from _claimed where kind = %L and link = %L', 'kyc', '/admin/kyc/' || app6::text), '1');
 
   -- 宛先が空のあいだは待たせる ---------------------------------------------------
   update public.site_settings set admin_mail_to = '';
   r := pg_temp.submit(k3);
   app3 := (r::jsonb ->> 'app_id')::uuid;
   perform pg_temp.eq('A27 宛先が空でも積む', null, 'postgres', format('select pg_temp.queued(%L)', app3), '1');
+  perform pg_temp.cool();
   perform pg_temp.eq('A28 宛先が空のあいだは拾わない', null, 'service_role', 'select count(*)::text from public.claim_admin_mail_batch(100)', '0');
   perform pg_temp.chk('A29 待たせた行には送った印が付かない',
     (select mailed_at is null from public.admin_mail_queue where kind = 'kyc' and dedupe_key = app3::text), '');
   update public.site_settings set admin_mail_to = 'ops2@example.com';
   perform pg_temp.eq('A30 宛先を入れると、待たせた分を新しい宛先へ拾う', null, 'postgres', format('select pg_temp.claim_to(%L)', app3), 'ops2@example.com');
 
+  -- 同じ種類は1時間に1回分だけ拾う（P2-2） ---------------------------------------
+  r := pg_temp.submit(k7);
+  app7 := (r::jsonb ->> 'app_id')::uuid;
+  perform pg_temp.eq('A30b 前に拾ってから1時間たつまで、同じ種類は拾わない', null, 'postgres', format('select pg_temp.claim_to(%L)', app7), '');
+  perform pg_temp.chk('A30c 待たせた行には送った印が付かない',
+    (select mailed_at is null from public.admin_mail_queue where kind = 'kyc' and dedupe_key = app7::text), '');
+  perform public.enqueue_admin_mail('shop', '店舗の申込みが届きました', '本文', '/admin', 'shop-1');
+  perform pg_temp.eq('A30e 年齢確認が待っていても、店舗の申込みは拾う', null, 'service_role',
+    format('select coalesce(string_agg(distinct kind, %L), %L) from public.claim_admin_mail_batch(100)', ',', ''), 'shop');
+  perform pg_temp.cool();
+  perform pg_temp.eq('A30f 1時間たつと、待っていた分を拾う', null, 'postgres', format('select pg_temp.claim_to(%L)', app7), 'ops2@example.com');
+
   -- 3日より前の分は送らない ------------------------------------------------------
   r := pg_temp.submit(k5);
   app5 := (r::jsonb ->> 'app_id')::uuid;
   update public.admin_mail_queue set created_at = now() - interval '4 days' where kind = 'kyc' and dedupe_key = app5::text;
+  perform pg_temp.cool();
   perform pg_temp.eq('A31 3日より前の分は拾わない', null, 'postgres', format('select pg_temp.claim_to(%L)', app5), '');
+
+  -- 30日より前の行は、拾うときに消す（P2-5） -------------------------------------
+  perform public.enqueue_admin_mail('oldtest', '古い知らせ', '本文', null, 'd31');
+  perform public.enqueue_admin_mail('oldtest', '古い知らせ', '本文', null, 'd29');
+  update public.admin_mail_queue set created_at = now() - interval '31 days', mailed_at = now() - interval '31 days'
+  where kind = 'oldtest' and dedupe_key = 'd31';
+  update public.admin_mail_queue set created_at = now() - interval '29 days', mailed_at = now() - interval '29 days'
+  where kind = 'oldtest' and dedupe_key = 'd29';
+  perform pg_temp.ok('A31b 送り出しが拾う', null, 'service_role', 'select count(*) from public.claim_admin_mail_batch(100)');
+  perform pg_temp.eq('A31c 作って31日の行は消える', null, 'postgres',
+    'select count(*)::text from public.admin_mail_queue where kind = ''oldtest'' and dedupe_key = ''d31''', '0');
+  perform pg_temp.eq('A31d 作って29日の行は残る', null, 'postgres',
+    'select count(*)::text from public.admin_mail_queue where kind = ''oldtest'' and dedupe_key = ''d29''', '1');
 
   -- 積むのに失敗しても、申請は止めない -------------------------------------------
   alter table public.admin_mail_queue add constraint _t_always_fail check (false) not valid;

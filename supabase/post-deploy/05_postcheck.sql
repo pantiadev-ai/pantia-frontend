@@ -469,7 +469,7 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通。表は RLS つきで利用者は触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
+select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通（ニックネームは「. : / @」を全角に）。拾うのは同じ種類を1時間に1回分。表は RLS つきで利用者も service_role も直には触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
   case when to_regclass('public.admin_mail_queue') is null
          or to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)') is null
          or to_regprocedure('public.claim_admin_mail_batch(integer)') is null
@@ -480,10 +480,19 @@ select 47, '年齢確認の申請で運営あての知らせを積む（0039）�
        when (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%enqueue_admin_mail(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%exception when others%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%birth_date%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%document_paths%' then 'NG'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%document_paths%'
+         -- ニックネームの「. : / @」を全角にしてから載せる（リンクにさせない）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%translate(%' then 'NG'
+       -- 同じ種類は1時間に1回分だけ拾う（運営あての通数の上限）。30日より前の行は消す
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.claim_admin_mail_batch(integer)')) not like '%interval ''1 hour''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_admin_mail_batch(integer)')) not like '%interval ''30 days''%' then 'NG'
        when not coalesce((select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.admin_mail_queue')), false) then 'NG'
        when has_table_privilege('anon', 'public.admin_mail_queue', 'SELECT') or has_table_privilege('authenticated', 'public.admin_mail_queue', 'SELECT')
          or has_table_privilege('authenticated', 'public.admin_mail_queue', 'INSERT')
+         -- service_role も直には触れない（関数だけ。SECURITY.md）
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'SELECT')
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'INSERT')
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'UPDATE')
          or has_column_privilege('anon', 'public.site_settings', 'admin_mail_to', 'SELECT')
          or has_column_privilege('authenticated', 'public.site_settings', 'admin_mail_to', 'SELECT') then 'NG'
        when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)'),

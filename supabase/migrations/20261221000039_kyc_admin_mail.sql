@@ -16,8 +16,9 @@
 --   ・kyc_applications に申請が入ったら（書類を出した・却下のあとに出し直した）、trigger が1通積む
 --   ・同じ申請では1通だけ（dedupe_key に申請の id。審査を始めた・判定した、では積まない）。出し直しは新しい申請なので、その分を1通
 --   ・18歳未満で submit_kyc がその場で却下した申請（status = 'rejected' で入る）は、運営が見る物が無いので積まない
---   ・本文に書くのは、ニックネーム・申請の日時（日本時間）・管理画面の申請のページだけ。
+--   ・本文に書くのは、申請番号・ニックネーム（「. : / @」は全角にする）・申請の日時（日本時間）・管理画面の申請のページだけ。
 --     生年月日・書類の種類・書類の置き場・メールアドレス・利用者の id は書かない
+--   ・同じ種類の知らせは1時間に1通まで。そのあいだに届いた分は、次の1通にまとめる（4 の claim_admin_mail_batch）
 --   ・積むのに失敗しても、申請は止めない（trigger の中で例外を受け止めて、警告だけ残す）
 --   ・submit_kyc の中身は変えない（0006 のまま）
 
@@ -90,10 +91,14 @@ grant execute on function public.enqueue_admin_mail(text, text, text, text, text
 
 -- -----------------------------------------------------------------------------
 -- 4. 拾う（service_role。lib/mail-dispatch.ts の flushMail）
---    拾った行には mailed_at を付ける（同時に2つ走っても skip locked で二重に送らない）。送れたかどうかは mail_outbox に残る
+--    拾った行には mailed_at を付ける。送れたかどうかは mail_outbox に残る（送れなかった分は送り直さない。お知らせのメールと同じ）
 --    宛先が空のあいだは拾わない（3日以内の分は、宛先を入れると次に送られる）。3日より前の分は拾わない。30日より前の行は消す
+--    通数の上限: 同じ種類は1時間に1通まで。前に拾ってから1時間たつまで、その種類は拾わずに待たせ、たったら待っていた分を
+--      まとめて拾う（アプリが種類ごとに1通にまとめて送る）。登録と申請を繰り返されても、運営あては1種類につき1日24通まで
+--      （Resend の1日の上限を使い切って、利用者へのお知らせが止まらないように。点検の指摘 P2-2）
+--    同時に2つ走ったときは advisory lock で順に並べる（あとの方は先の mailed_at を見て1時間の決まりを守る）
 -- -----------------------------------------------------------------------------
-create or replace function public.claim_admin_mail_batch(p_limit integer default 20)
+create or replace function public.claim_admin_mail_batch(p_limit integer default 50)
 returns table (id bigint, to_address text, kind text, subject text, body text, link text)
 language plpgsql
 security definer
@@ -102,6 +107,7 @@ as $$
 declare
   v_to text;
 begin
+  perform pg_advisory_xact_lock(hashtext('pantia.claim_admin_mail_batch'));
   delete from public.admin_mail_queue q where q.created_at < now() - interval '30 days';
   select btrim(coalesce(st.admin_mail_to, '')) into v_to from public.site_settings st where st.id;
   if coalesce(v_to, '') = '' then
@@ -113,8 +119,10 @@ begin
     from public.admin_mail_queue q
     where q.mailed_at is null
       and q.created_at > now() - interval '3 days'
+      and not exists (select 1 from public.admin_mail_queue r
+                      where r.kind = q.kind and r.mailed_at > now() - interval '1 hour')
     order by q.created_at, q.id
-    limit least(greatest(coalesce(p_limit, 20), 1), 100)
+    limit least(greatest(coalesce(p_limit, 50), 1), 200)
     for update skip locked
   )
   update public.admin_mail_queue q
@@ -167,10 +175,14 @@ declare
 begin
   begin
     select p.nickname into v_nick from public.profiles p where p.id = new.user_id;
+    -- ニックネームは利用者が決める（20字・制御文字なし）。URL やアドレスの形のままだとメールのソフトがリンクにするので、
+    -- 「. : / @」を全角にしてから載せる（運営をねらった罠のリンクにさせない。点検の指摘 P2-1）
+    v_nick := translate(coalesce(v_nick, ''), '.:/@', '．：／＠');
     perform public.enqueue_admin_mail(
       'kyc',
       '年齢確認の申請が届きました',
-      '年齢確認（本人確認）の申請が届きました。管理画面で書類を確かめて、承認か却下をしてください。' || E'\n\n'
+      '年齢確認（本人確認）の申請が届きました。管理画面で書類を確かめて、承認か却下をしてください。' || E'\n'
+        || '申請番号: #' || new.app_no::text || E'\n'
         || 'ニックネーム: ' || coalesce(nullif(v_nick, ''), '（不明）') || E'\n'
         || '申請の日時: ' || to_char(new.created_at at time zone 'Asia/Tokyo', 'YYYY/MM/DD HH24:MI'),
       '/admin/kyc/' || new.id::text,
