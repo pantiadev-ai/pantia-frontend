@@ -4,8 +4,8 @@
    窓の並びはカバー・アイコン・プロフィール写真で、アイコンの位置から開く（前と次の写真で、ほかの写真も送れる）。
    アイコンが無い人（頭文字の代わりの絵）は、今までどおり押せない丸のまま。
    ・押して開くのをやめるとき: app/sellers/[id]/page.tsx で、この部品を元の <div className="profile-avatar"> に戻す */
-import { useRef, useState, type ReactNode } from "react";
-import PhotoViewer, { type ViewerPhoto } from "./PhotoViewer";
+import type { ReactNode } from "react";
+import PhotoViewer, { usePhotoViewer, type ViewerPhoto } from "./PhotoViewer";
 
 type Props = {
   /** 窓で送る写真の並び（カバー・アイコン・プロフィール写真） */
@@ -18,29 +18,24 @@ type Props = {
 };
 
 export default function AvatarPhoto({ photos, at, name, fallback }: Props) {
-  const [index, setIndex] = useState<number | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  // 閉じたら押したアイコンへフォーカスを戻す（iPhone の Safari でも。usePhotoViewer）
+  const viewer = usePhotoViewer();
   const icon = photos[at];
 
   if (!icon) return <div className="profile-avatar">{fallback}</div>;
 
-  // 閉じたら押したアイコンへフォーカスを戻す。Safari（WebKit）はボタンを押してもフォーカスを移さないので、
-  // 窓（dialog）が覚えている「開く前のフォーカス」が無く、自分で戻さないと iPhone で戻らなかった（Chrome は窓が戻す）
-  const close = () => {
-    setIndex(null);
-    button.current?.focus();
-  };
-
   return (
     <>
-      <button ref={button} type="button" className="profile-avatar avatar-photo" aria-label={`${name}のアイコンを大きく見る`} onClick={() => setIndex(at)}>
+      <button type="button" className="profile-avatar avatar-photo" aria-label={`${name}のアイコンを大きく見る`} onClick={(e) => viewer.open(at, e.currentTarget)}>
         <img src={icon.src} alt="" />
         {/* 押せる印（頭の写真の「🔍 大きく見る」と同じ考え方）。丸が小さいので虫眼鏡だけを、オンラインの印と反対の左下に出す */}
         <span className="avatar-photo-hint" aria-hidden="true">
           🔍
         </span>
       </button>
-      {index !== null ? <PhotoViewer photos={photos} index={index} label={`${name}の写真`} onIndex={setIndex} onClose={close} /> : null}
+      {viewer.index !== null ? (
+        <PhotoViewer photos={photos} index={viewer.index} label={`${name}の写真`} onIndex={viewer.setIndex} onClose={viewer.close} />
+      ) : null}
     </>
   );
 }

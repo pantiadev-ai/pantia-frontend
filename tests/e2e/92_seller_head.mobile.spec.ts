@@ -36,6 +36,32 @@ test("スマホで頭の写真を押すと全画面で開き、写真が画面�
   await expect(viewer).toBeHidden();
 });
 
+// Safari（WebKit）はボタンを押してもフォーカスを移さないので、窓に任せると閉じたあと押した所へ戻らなかった（2026-12-21）
+test("スマホ（Safari も）で頭の写真の窓を指で開いて閉じると、頭の写真にフォーカスが戻る", async ({ page }) => {
+  const { seller } = await sellerWithPhotos("mob-focus-head", { cover: true });
+  await page.goto(`/sellers/${seller.id}`);
+  const head = page.getByRole("button", { name: /の写真を大きく見る$/ });
+  await head.tap();
+  const headViewer = page.getByRole("dialog", { name: /の写真$/ });
+  await expect(headViewer).toBeVisible();
+  await headViewer.getByRole("button", { name: "閉じる" }).tap();
+  await expect(headViewer).toBeHidden();
+  await expect(head, "頭の写真の窓を閉じたら頭の写真に戻る").toBeFocused();
+});
+
+test("スマホ（Safari も）でプロフィール写真の窓を指で開いて閉じると、押した写真にフォーカスが戻る", async ({ page }) => {
+  const { seller } = await sellerWithPhotos("mob-focus-pp", { photos: 2 });
+  await page.goto(`/sellers/${seller.id}`);
+  const second = page.getByRole("button", { name: "写真 2 を大きく見る" });
+  await second.scrollIntoViewIfNeeded();
+  await second.tap();
+  const photoViewer = page.getByRole("dialog", { name: "プロフィール写真" });
+  await expect(photoViewer).toBeVisible();
+  await photoViewer.getByRole("button", { name: "閉じる" }).tap();
+  await expect(photoViewer).toBeHidden();
+  await expect(second, "プロフィール写真の窓を閉じたら押した写真に戻る").toBeFocused();
+});
+
 // 2026-12-21 社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」
 test("スマホでも頭の写真の下のアイコンの丸を指で押すと、窓がアイコンの写真で大きく開き、閉じるとアイコンにフォーカスが戻る（押せる所は 44px 以上）", async ({
   page,

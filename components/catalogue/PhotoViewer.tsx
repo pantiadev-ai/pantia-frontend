@@ -1,11 +1,28 @@
 "use client";
-/* 写真を画面いっぱいの窓（dialog）で大きく見る。プロフィール写真（ProfilePhotos）と、出品者のページの頭の写真（HeadPhoto）で使う。
+/* 写真を画面いっぱいの窓（dialog）で大きく見る。プロフィール写真（ProfilePhotos）と、出品者のページの頭の写真（HeadPhoto）・アイコンの丸（AvatarPhoto）で使う。
    2枚以上なら「前の写真」「次の写真」と左右の矢印キーで送れる。Esc・「閉じる」・写真の外の暗い所を押すと閉じる。
-   開いている間だけ描く（親が index を持つ）。窓は body の直下へ portal で出す（板の backdrop-filter の中に閉じ込めない。MobileMenu と同じ） */
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
+   開いている間だけ描く（親が usePhotoViewer で index を持つ）。窓は body の直下へ portal で出す（板の backdrop-filter の中に閉じ込めない。MobileMenu と同じ） */
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 
 export type ViewerPhoto = { src: string; alt: string };
+
+/** 窓の開け閉め（開いている写真の番号）。閉じたら押したボタンへフォーカスを戻す。
+    Safari（WebKit）はボタンを押してもフォーカスを移さないので、窓（dialog）が覚えている「開く前のフォーカス」が無く、
+    窓任せでは iPhone で戻らなかった（Chrome は窓が戻す。2026-12-21）。開くときに押した物を覚えておき、窓が閉じた知らせで戻す */
+export function usePhotoViewer() {
+  const [index, setIndex] = useState<number | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const open = (i: number, from: HTMLElement) => {
+    opener.current = from;
+    setIndex(i);
+  };
+  const close = () => {
+    setIndex(null);
+    opener.current?.focus();
+  };
+  return { index, setIndex, open, close };
+}
 
 type Props = {
   photos: ViewerPhoto[];
