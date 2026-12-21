@@ -464,4 +464,57 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 44, '代理配送の到着と再発送（0036）。記録の表 proxy_reships は RLS で購入者本人だけ（照合のメモ・登録した管理者の列は許さない・出品者は読めない・service_role も直に書けない）。管理の4つの関数は service_role だけで search_path を固定。自動の取引完了と受け取りは再発送のあと（移行前の注文は今までどおり）',
+  case when to_regclass('public.proxy_reships') is null then 'NG'
+       when not (select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.proxy_reships')) then 'NG'
+       -- 方針は購入者本人だけ（出品者の条件を足していない）
+       when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'proxy_reships') <> 1
+         or not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'proxy_reships' and cmd = 'SELECT'
+                          and qual like '%buyer_id = %auth.uid()%' and qual not like '%seller_id%') then 'NG'
+       when has_table_privilege('anon', 'public.proxy_reships', 'SELECT')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'INSERT')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'UPDATE')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'DELETE')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'check_note', 'SELECT')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'arrived_by', 'SELECT')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'reshipped_by', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.proxy_reships', 'tracking_no', 'SELECT') then 'NG'
+       when has_table_privilege('service_role', 'public.proxy_reships', 'INSERT')
+         or has_table_privilege('service_role', 'public.proxy_reships', 'UPDATE')
+         or has_table_privilege('service_role', 'public.proxy_reships', 'DELETE')
+         or not has_table_privilege('service_role', 'public.proxy_reships', 'SELECT') then 'NG'
+       -- 注文の表（出品者が行ごと読める）に再発送の列を足していない
+       when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                      and (column_name like '%reship%' or column_name like '%arrived%' or column_name like '%check_note%')) then 'NG'
+       when to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)') is null
+         or to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)') is null
+         or to_regprocedure('public.admin_proxy_address(uuid,uuid)') is null
+         or to_regprocedure('public.admin_proxy_orders(uuid,text,integer)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)'),
+                      to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)'), to_regprocedure('public.admin_proxy_address(uuid,uuid)'),
+                      to_regprocedure('public.admin_proxy_orders(uuid,text,integer)'))
+                    and (not p.prosecdef or p.prosrc not like '%assert_admin(p_admin)%'
+                         or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when exists (select 1 from unnest(array['public.admin_proxy_arrived(uuid,uuid,text)', 'public.admin_proxy_reship(uuid,uuid,text,text)',
+                                               'public.admin_proxy_address(uuid,uuid)', 'public.admin_proxy_orders(uuid,text,integer)']) f
+                    where has_function_privilege('anon', f, 'EXECUTE') or has_function_privilege('authenticated', f, 'EXECUTE')
+                       or not has_function_privilege('service_role', f, 'EXECUTE')) then 'NG'
+       -- 再発送のお知らせは購入者だけ。チャット（出品者も見る）に書かない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%運営から商品を発送しました%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) like '%post_system_message%' then 'NG'
+       -- 自動の取引完了（0031 の郵便局留めの日数を残したまま）と受け取りは、代理配送なら再発送のあと
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%proxy_reships%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%reshipped_at%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%post_office_auto_complete_days()%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.complete_order(uuid)')) not like '%pantia:not_reshipped%' then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.auto_complete_orders()'), to_regprocedure('public.complete_order(uuid)'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('authenticated', 'public.auto_complete_orders()', 'EXECUTE')
+         or has_function_privilege('anon', 'public.complete_order(uuid)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.complete_order(uuid)', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 移行前に発送済みだった代理配送の注文（今までどおり発送から数える）の件数。0 でもよい（行の中身は読まない）
+  '移行前の印: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s where legacy',
+    coalesce(to_regclass('public.proxy_reships')::text, '(select false as legacy where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
 order by no;

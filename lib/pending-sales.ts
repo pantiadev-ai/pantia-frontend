@@ -9,7 +9,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const RUN_MINUTE_UTC = 15 * 60 + 20;
 const JST = 9 * 60 * 60 * 1000;
 
-export type PendingSaleRow = { seller_net: number; shipped_at: string | null; delivery?: string | null };
+// 代理配送（anonymous）の注文は運営からの再発送から数える（0036）。出品者には再発送の時刻を見せないので、目安には入れない
+export type PendingSaleRow = { seller_net: number; shipped_at: string | null; delivery?: string | null; anonymous?: boolean | null };
 
 /** t より後（t ちょうどは含まない）の最初の 15:20 UTC */
 function nextRunAfter(t: number): number {
@@ -29,7 +30,7 @@ export function pendingSales(
   let first: number | null = null;
   for (const r of rows) {
     amount += r.seller_net;
-    if (!r.shipped_at) continue;
+    if (!r.shipped_at || r.anonymous) continue;
     const t = Date.parse(r.shipped_at);
     if (Number.isNaN(t)) continue;
     const due = t + autoCompleteDaysFor(r.delivery, days) * DAY;
@@ -43,10 +44,11 @@ export function pendingSales(
 }
 
 /** 受け取り待ちの注記。目安があれば日本の日付で末尾に付ける */
-export function pendingSalesNote(days: number, earliest: Date | null, postOffice = false): string {
+export function pendingSalesNote(days: number, earliest: Date | null, postOffice = false, proxy = false): string {
   const po = postOffice ? `（郵便局留めは${autoCompleteDaysFor("post_office", days)}日）` : "";
   const base = `購入者が受け取りを連絡するとすぐ、連絡がなくても発送から${days}日${po}で申請できる額に入ります`;
-  if (!earliest) return base;
+  const px = proxy ? "。代理配送の注文は、運営からお届け先へ発送した日から数えます" : "";
+  if (!earliest) return `${base}${px}`;
   const j = new Date(earliest.getTime() + JST);
-  return `${base}（最も早いもの：${j.getUTCMonth() + 1}/${j.getUTCDate()}ごろ）`;
+  return `${base}（最も早いもの：${j.getUTCMonth() + 1}/${j.getUTCDate()}ごろ）${px}`;
 }
