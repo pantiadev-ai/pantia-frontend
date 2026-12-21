@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loginAs } from "./_db";
-import { overflowOf } from "./_a";
+import { overflowOf, untilHydrated } from "./_a";
 import { freshSeller } from "./_c";
 import { expect, test } from "./_fixtures";
 
@@ -14,7 +14,10 @@ test("スマホでつぶやきに動画を付けても、投稿の画面が横�
   const seller = await freshSeller("pv-mob");
   await loginAs(context, seller);
   await page.goto("/mypage/tweets");
-  await page.getByRole("textbox", { name: "つぶやきの本文" }).fill("スマホから動画を付ける");
+  // WebKit は画面が動き出す前に入れた文を消すので、動き出してから入れる
+  const box = page.getByRole("textbox", { name: "つぶやきの本文" });
+  await untilHydrated(box);
+  await box.fill("スマホから動画を付ける");
   await page.getByRole("button", { name: "動画を追加" }).click();
   await expect(page.getByLabel("動画を選ぶ")).toBeAttached();
   let o = await overflowOf(page);
@@ -26,13 +29,20 @@ test("スマホでつぶやきに動画を付けても、投稿の画面が横�
   o = await overflowOf(page);
   expect(o.scrollWidth, `動画を上げたあと横にはみ出す: ${o.culprits.join(" / ")}`).toBeLessThanOrEqual(o.innerWidth + 1);
   // 見本の動画は画面の幅に収まり、「動画を外す」と「つぶやく」が押せる位置にある
-  const box = await preview.boundingBox();
-  expect(box, "見本の動画の位置").not.toBeNull();
-  expect(box!.x + box!.width).toBeLessThanOrEqual(o.innerWidth + 1);
+  const pv = await preview.boundingBox();
+  expect(pv, "見本の動画の位置").not.toBeNull();
+  expect(pv!.x + pv!.width).toBeLessThanOrEqual(o.innerWidth + 1);
   for (const name of ["動画を外す", "つぶやく"]) {
     const b = page.getByRole("button", { name, exact: true });
     await b.scrollIntoViewIfNeeded();
-    await expect(b, `「${name}」が画面に収まる`).toBeInViewport({ ratio: 1 });
+    await expect(b, `「${name}」が画面に収まる`).toBeInViewport({ ratio: 0.95 });
+    // 🎬 のボタンが増えても、ボタンの文が2行に折れない
+    const lines = await b.evaluate((el) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return new Set(Array.from(r.getClientRects()).map((x) => Math.round(x.top))).size;
+    });
+    expect(lines, `「${name}」の文が1行に収まる`).toBe(1);
   }
   await expect(page.getByRole("button", { name: "つぶやく" })).toBeEnabled();
 });

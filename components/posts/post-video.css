@@ -16,3 +16,14 @@
 .pp-vpick-note { font-size: 11.5px; line-height: 1.6; color: var(--text-muted, #888); margin: 0; overflow-wrap: anywhere; }
 .pp-vpick-busy { font-size: 12.5px; font-weight: 700; color: var(--primary, #e8679a); }
 .pp-vpick-error { font-size: 12.5px; font-weight: 700; color: #c0392b; margin: 0; }
+
+/* 投稿欄の下の段: 🎬 のボタンが増えても、狭い画面で「つぶやく」が2行に折れないように */
+:is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-footer { gap: 8px; }
+:is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-right { flex: none; }
+:is(.pg-tweets, .pg-timeline, .pg-mypage) .btn-post { white-space: nowrap; }
+@media (max-width: 400px) {
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-tools { gap: 0; min-width: 0; }
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-tool { width: 32px; height: 32px; }
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-right { gap: 6px; }
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .btn-post { padding: 9px 16px; }
+}

@@ -71,8 +71,10 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  -- 形の違うパスは check（posts_video_path_ok）が断る。ここでは形の合うパスだけ、置き場にあるかを見る
   if new.video_path is not null
      and (tg_op = 'INSERT' or new.video_path is distinct from old.video_path)
+     and new.video_path ~ ('^' || new.author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|mov|webm)$')
      and not public.post_video_stored(new.video_path) then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
