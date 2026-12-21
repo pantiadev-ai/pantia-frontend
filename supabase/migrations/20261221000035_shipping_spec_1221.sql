@@ -60,6 +60,7 @@
 --   ・代理配送 × レターパックライトを送る → pantia:bad_ship（同上）
 --   ・直接のライト・ゆうパック着払い → 今までどおり通る（額も同じ。手数料の率は出品者ごとになる）
 --   ・listings.anonymous_only を送らない出品の保存 → 既定の false（今までどおり）
+--   ・seller_cancel_order(uuid, text)（確認で見せた額を渡さない）→ 今までどおり取り消す（照らさない）
 -- 古い注文の行は書き換えない（足した列は既定の 0・null。古い代理配送の注文の anonymous_by は null = 購入者の負担）
 
 -- -----------------------------------------------------------------------------
@@ -393,8 +394,14 @@ begin
       v_chg := v_chg + v_add;
       v_left := v_left - v_add;
     end loop;
-    -- 3. まだ残れば、同じ箱の完了した注文へ移し、台帳から差し引く（振込の申請と同じ鍵で、残高の読み書きを1本ずつにする）
+    -- 3. まだ残れば、同じ箱の完了した注文へ移し、台帳から差し引く（振込の申請と同じ鍵で、残高の読み書きを1本ずつにする）。
+    --    押さえる順は admin_revert_test_order と同じ「注文の行が先、振込の鍵があと」（逆にすると、同じ注文で互いに待って片方が落ちる。
+    --    4回目の再点検 P2）
     if v_left > 0 then
+      perform 1 from public.orders o
+      where o.shipment_id = p_from.shipment_id and o.id <> p_from.id and o.status = 'completed' and o.seller_net > 0
+      order by o.id
+      for update;
       perform pg_advisory_xact_lock(hashtext('pantia.payout:' || p_from.seller_id::text));
       for v_o in
         select * from public.orders o
@@ -450,6 +457,8 @@ begin
     -- 移す先が無くても、出品者の負担は box_fee_give が台帳から差し引く（同じ箱のほかの注文が先に完了したとき）
     if v_to.id is not null or old.seller_charge > 0 then
       v_mv := public.box_fee_give((select auth.uid()), old, v_to, 'cancel');
+      -- 動かした額を、このトランザクションの間だけ残す（seller_cancel_order_shown が確認で見せた額と照らす。14）
+      perform set_config('pantia.cancel_move', v_mv::text, true);
       -- 取り消す注文: 移した料金を除いた額を返金する。出品者の負担は、移した分も台帳から引いた分もかぶった分も外す
       new.shipping_fee := old.shipping_fee - (v_mv ->> 'shipping')::integer;
       new.shipping_fee_operator := old.shipping_fee_operator - (v_mv ->> 'operator')::integer;
@@ -1310,3 +1319,95 @@ as $$
 $$;
 revoke all on function public.seller_order_money(uuid[]) from public, anon;
 grant execute on function public.seller_order_money(uuid[]) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 14. 出品者の取り消しで、確認で見せた額と実際に動く額を照らす（4回目の再点検 P1）
+--   同じ箱の注文を別のタブで開き、片方を取り消すと、もう片方に出品者の負担が移る。古いタブの確認（何も引かない）のまま続けて
+--   取り消すと、確認に出ていない額が同じ箱の完了した注文の売上から引かれた。
+--   ・画面は確認で見せた額 {shipping, anonymous, seller_charge, clawed, waived, refund}（lib/shipping.ts の CancelShown）を渡す。
+--     shipping・anonymous は同じ箱の注文へ移す送料・代理配送料、seller_charge は取引中の注文へ移す出品者の負担、clawed は完了した
+--     注文の売上から引く額、waived は運営がかぶる額、refund は返金の額（取り消したあとの total）
+--   ・ここは取り消してから（trigger が box_fee_give で動かした額を pantia.cancel_move に残す）実際の額と照らし、1つでも違えば
+--     pantia:cancel_changed で止める（例外なので、取り消しも移しも台帳もすべて戻る）。今の額は detail で返す（画面が見せて、もう一度押してもらう）
+--   ・前の seller_cancel_order(uuid, text) は、見せた額なし（照らさない）でここを呼ぶ。前のアプリはそれを呼ぶので今までどおり
+--   ・中身は 0033 の seller_cancel_order のまま（照らす所を足しただけ）
+-- -----------------------------------------------------------------------------
+create or replace function public.seller_cancel_order_shown(p_order uuid, p_reason text, p_shown jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_was public.orders;
+  v_o   public.orders;
+  v_mv  jsonb;
+  v_now jsonb;
+begin
+  if char_length(btrim(coalesce(p_reason, ''))) not between 1 and 200 then
+    raise exception 'pantia:bad_reason' using errcode = '22023';
+  end if;
+  if p_shown is not null and jsonb_typeof(p_shown) <> 'object' then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 取り消す前の行（料金が同じ箱の注文へ移ったかを、取り消したあとの行と比べて文にする）
+  select * into v_was from public.orders
+  where id = p_order and seller_id = (select auth.uid()) and status in ('paid', 'preparing')
+  for update;
+  -- 見つからない（入金前など）ときは、ここで止める。鍵を取らずに先へ進むと、すき間で入金された行を
+  -- 次の update が取り消し、v_was が空のまま「移りました」の一言が抜ける（#41 の点検 P2）
+  if not found then
+    raise exception 'pantia:bad_state';
+  end if;
+  perform set_config('pantia.cancel_move', '', true);
+  update public.orders
+  set status = 'cancelled', cancelled_at = now(), cancel_reason = btrim(p_reason), needs_refund = true
+  where id = p_order and seller_id = (select auth.uid()) and status in ('paid', 'preparing')
+  returning * into v_o;
+  if not found then
+    raise exception 'pantia:bad_state';
+  end if;
+  if p_shown is not null then
+    v_mv := coalesce(nullif(current_setting('pantia.cancel_move', true), '')::jsonb, '{}'::jsonb);
+    v_now := jsonb_build_object(
+      'shipping', coalesce((v_mv ->> 'shipping')::integer, 0),
+      'anonymous', coalesce((v_mv ->> 'anonymous')::integer, 0),
+      'seller_charge', coalesce((v_mv ->> 'seller_charge')::integer, 0),
+      'clawed', coalesce((v_mv ->> 'clawed')::integer, 0),
+      'waived', coalesce((v_mv ->> 'waived')::integer, 0),
+      'refund', v_o.total);
+    if exists (select 1 from jsonb_each_text(v_now) n where (p_shown ->> n.key) is distinct from n.value) then
+      raise exception 'pantia:cancel_changed' using errcode = '22023', detail = v_now::text;
+    end if;
+  end if;
+  update public.listings set sales_count = greatest(sales_count - 1, 0),
+         status = case when status = 'sold'
+                        and not exists (select 1 from public.listing_manual_sold m where m.listing_id = v_o.listing_id)
+                       then 'private' else status end
+  where id = v_o.listing_id;
+  update public.profiles set purchase_count = greatest(purchase_count - 1, 0) where id = v_o.buyer_id;
+  perform public.notify(v_o.buyer_id, 'order', '注文がキャンセルされました',
+    '注文 #' || v_o.order_no || ' は出品者の都合でキャンセルされました。' || public.refund_notice(v_was, v_o) || '。',
+    '/orders/' || v_o.id::text);
+  perform public.post_system_message(v_o.seller_id, v_o.buyer_id, 'system',
+    '注文 #' || v_o.order_no || ' は出品者の都合でキャンセルされました（' || public.refund_notice(v_was, v_o) || '）', v_o.id, v_o.listing_id);
+  perform public.audit(v_o.seller_id, 'order.seller_cancel', 'order', v_o.id::text,
+    jsonb_build_object('order_no', v_o.order_no, 'reason', left(btrim(p_reason), 200)));
+end;
+$$;
+revoke all on function public.seller_cancel_order_shown(uuid, text, jsonb) from public, anon;
+grant execute on function public.seller_cancel_order_shown(uuid, text, jsonb) to authenticated;
+
+-- 前の呼び方（見せた額なし）。照らさずに取り消す（前のアプリと、確認の額を持たない呼び出しのため）
+create or replace function public.seller_cancel_order(p_order uuid, p_reason text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.seller_cancel_order_shown(p_order, p_reason, null);
+end;
+$$;
+revoke all on function public.seller_cancel_order(uuid, text) from public, anon;
+grant execute on function public.seller_cancel_order(uuid, text) to authenticated;

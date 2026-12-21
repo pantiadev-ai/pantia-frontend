@@ -40,19 +40,20 @@ import {
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { withSellerMoney } from "@/lib/seller-money";
+import { sellerMoneyFor, withSellerMoney } from "@/lib/seller-money";
 
 export const metadata: Metadata = { title: "注文の詳細", robots: { index: false } };
 
-async function readOrder(id: string) {
+async function readOrder(id: string, viewerId: string) {
   const supabase = await createClient();
   const { data, error } = await supabase.from("orders").select(ORDER_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  // 出品者の手数料の率・手数料・入金額は表から読まない。出品者のときだけ入る（購入者として見る注文は 0。0035 の 13）
-  const rows = await withSellerMoney(supabase, [data]);
-  if (!rows) throw new Error("seller money");
-  return rows[0]!;
+  // 出品者の手数料の率・手数料・入金額は表から読まない（0035 の 13）。呼ぶのは見ている人が出品者のときだけ。購入者は 0 で埋め、
+  // この関数が落ちても購入者の画面（支払いの再開・受け取り）は開ける（4回目の再点検 P2）
+  const row = await sellerMoneyFor(supabase, data, viewerId);
+  if (!row) throw new Error("seller money");
+  return row;
 }
 
 export default async function OrderDetailPage({ params }: PageProps<"/orders/[id]">) {
@@ -60,7 +61,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   if (!isUuid(id)) notFound();
   const viewer = await requireViewer(`/orders/${id}`);
 
-  let order = await readOrder(id);
+  let order = await readOrder(id, viewer.id);
   if (!order) notFound();
   const isBuyer = order.buyer_id === viewer.id;
   const isSeller = order.seller_id === viewer.id;
@@ -72,7 +73,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   let resume: string | null = null;
   if (isBuyer && order.status === "pending") {
     await refreshGroupForBuyer(order.group_id, viewer.id);
-    order = (await readOrder(id)) ?? order;
+    order = (await readOrder(id, viewer.id)) ?? order;
     if (order.status === "pending") resume = await resumeUrlForBuyer(order.group_id, viewer.id);
   }
 
@@ -93,7 +94,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     // 同じ箱で届く注文（同じ購入・同じ出品者・同じ代理配送か。0030）。RLS で当事者の分だけ
     supabase
       .from("orders")
-      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator")
+      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator, shipping_fee_to")
       .eq("shipment_id", order.shipment_id)
       .neq("id", id)
       .order("order_no"),
@@ -257,6 +258,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 boxOthers={boxOthers}
                 cancelNote={cancelPlan.note}
                 cancelBlocked={cancelPlan.blocked}
+                cancelShown={cancelPlan.shown}
               />
             )}
             {box.length > 0 && (

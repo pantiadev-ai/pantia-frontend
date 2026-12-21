@@ -2,7 +2,7 @@
    誤りの文は、最初に違う欄を名指しする。全角の数字・ハイフンで入れても通る。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePlaceInput } from "../../lib/checkout-input.ts";
+import { cartProxyChoice, parsePlaceInput } from "../../lib/checkout-input.ts";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
@@ -215,4 +215,10 @@ test("自宅などに届けるときは、電話番号が要る（今までど�
 
 test("自宅などに届けるときに郵便局名が混ざっていたら、お届け先の文を返す", () => {
   assert.equal(messageOf(parsePlaceInput(input({ postOffice: "試験郵便局" }))), "お届け先を確かめてください。");
+});
+
+test("カートの配送の選び直しは、真偽の値だけを受ける（文字の \"false\"・null・無しは断る。4回目の再点検 P2）", () => {
+  assert.equal(cartProxyChoice(true), true);
+  assert.equal(cartProxyChoice(false), false);
+  for (const bad of ["false", "true", null, undefined, 0, 1, {}]) assert.equal(cartProxyChoice(bad), null, String(bad));
 });

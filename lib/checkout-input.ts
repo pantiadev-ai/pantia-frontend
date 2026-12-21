@@ -160,3 +160,10 @@ export function parsePlaceInput(input: unknown): { ok: true; data: PlaceOrderDat
   }
   return { ok: true, data: parsed.data };
 }
+
+/** カートの配送の選び直し（rechooseCartProxy）の値。真偽の値だけを受け、ほかは null（4回目の再点検 P2。
+    文字の "false" を代理配送に、null や無しを直接配送にして、選び直しの求めを黙って外さない） */
+export function cartProxyChoice(v: unknown): boolean | null {
+  const r = z.boolean().safeParse(v);
+  return r.success ? r.data : null;
+}

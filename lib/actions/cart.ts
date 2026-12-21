@@ -4,6 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
+import { cartProxyChoice } from "@/lib/checkout-input";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { PAID_OPTION_ID, PAID_OPTION_MAX } from "@/lib/paid-options";
@@ -91,6 +92,9 @@ export async function updateCartOptions(listingId: string, options: CartOptions)
     ほかのオプションはそのままにして、代理配送の印と見せた区分だけを替える */
 export async function rechooseCartProxy(listingId: string, proxy: boolean): Promise<ActionResult> {
   return runAction(async () => {
+    // 画面からの値は確かめる（文字の "false"・null・無しで、カートを変えない。4回目の再点検 P2）
+    const choice = cartProxyChoice(proxy);
+    if (choice === null) throw new ActionError("配送の選び方が正しくありません。カートを読み直してから選んでください。");
     const v = await actionViewer();
     if (v.role !== "buyer") throw new ActionError("購入は購入者のアカウントで行えます。");
     await limitCart(v.id);
@@ -106,7 +110,7 @@ export async function rechooseCartProxy(listingId: string, proxy: boolean): Prom
     if (!row) throw new ActionError("カートの中身が変わりました。カートを確かめてください。");
     const base = row.options && typeof row.options === "object" && !Array.isArray(row.options) ? { ...row.options } : {};
     delete (base as Record<string, unknown>).anonymous;
-    const { options: opts, shown } = await checkedOptions(listingId, proxy ? { ...base, anonymous: true } : base);
+    const { options: opts, shown } = await checkedOptions(listingId, choice ? { ...base, anonymous: true } : base);
     const { error } = await supabase
       .from("cart_items")
       .update({ options: opts, shown_proxy: shown })

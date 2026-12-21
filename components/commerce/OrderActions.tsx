@@ -7,6 +7,7 @@ import { FormMessage, useAction } from "@/components/useAction";
 import { startThread } from "@/lib/actions/chat";
 import { completeOrder, postReview, prepareOrder, sellerCancelOrder, shipOrder } from "@/lib/actions/orders";
 import { CARRIERS } from "@/lib/labels";
+import { CANCEL_MONEY_UNREAD, cancelShownText, type CancelShown } from "@/lib/shipping";
 
 /** defaultCarrier: 購入者が選んだ配送方法の配送会社（郵便局留めなら日本郵便）。最初から選んでおく */
 export function SellerActions({
@@ -16,6 +17,7 @@ export function SellerActions({
   boxOthers = 0,
   cancelNote = null,
   cancelBlocked = null,
+  cancelShown = null,
 }: {
   orderId: string;
   status: string;
@@ -26,6 +28,8 @@ export function SellerActions({
   cancelNote?: string | null;
   /** 取り消しの確認に要る額（同じ箱の注文の入金額）を読めなかったときの一言。あれば取り消しを止める（誤った額を見せない） */
   cancelBlocked?: string | null;
+  /** 確認で見せた額（取り消しの関数に渡し、DB が実際に動く額と照らす。4回目の再点検 P1）。止めたときは null */
+  cancelShown?: CancelShown | null;
 }) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
@@ -34,6 +38,10 @@ export function SellerActions({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [wholeBox, setWholeBox] = useState(true);
+  // DB が「動く額が変わった」と返した今の額。あれば確認の文はこの額で出し、次に押したときはこの額で照らす
+  const [changed, setChanged] = useState<CancelShown | null>(null);
+  const note = changed ? cancelShownText(changed) : cancelNote;
+  const shown = changed ?? cancelShown;
   const together = boxOthers > 0 && wholeBox;
   const refresh = () => router.refresh();
 
@@ -47,11 +55,18 @@ export function SellerActions({
 
   function cancel(e: FormEvent) {
     e.preventDefault();
-    if (cancelBlocked) return setError(cancelBlocked);
+    if (cancelBlocked || !shown) return setError(cancelBlocked ?? CANCEL_MONEY_UNREAD);
     if (!reason.trim()) return setError("取り消す理由を書いてください。");
-    const refund = cancelNote ? `この注文を取り消します。${cancelNote}。` : "この注文を取り消して、購入者に全額を返金します。";
+    const refund = note ? `この注文を取り消します。${note}。` : "この注文を取り消して、購入者に全額を返金します。";
     if (!window.confirm(`${refund}元に戻せません。よろしいですか？`)) return;
-    run(() => sellerCancelOrder(orderId, reason.trim()), refresh);
+    run(async () => {
+      const r = await sellerCancelOrder(orderId, reason.trim(), shown);
+      if (!r.ok && "changed" in r) {
+        setChanged(r.changed);
+        refresh();
+      }
+      return r;
+    }, refresh);
   }
 
   return (
@@ -154,7 +169,9 @@ export function SellerActions({
                 )}
                 <p className="hint">
                   購入者に見えます（200文字まで）。
-                  {cancelNote ? `取り消すと、${cancelNote}。商品は非公開に戻ります。` : "取り消すと全額を返金し、商品は非公開に戻ります。"}
+                  <span data-testid="cancel-note">
+                    {note ? `取り消すと、${note}。商品は非公開に戻ります。` : "取り消すと全額を返金し、商品は非公開に戻ります。"}
+                  </span>
                 </p>
               </div>
               <div className="row wrap">

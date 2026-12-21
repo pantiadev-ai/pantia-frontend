@@ -467,6 +467,73 @@ test.describe("郵便局留めと配送方法", () => {
     expect(chat?.body).toContain("（¥3,000 を返金します。送料・代理配送料は、同じ箱で届くほかの注文に移りました）");
   });
 
+  test("同じ箱の注文を別のタブで取り消したあと、古いタブから続けて取り消すと、動く額が変わったと止めて今の額を見せ、確かめ直してから取り消す", async ({
+    page,
+    context,
+  }) => {
+    const { seller, buyer } = await freshPair();
+    const a = await seedListing(seller, { price: 4000, set: "anonymous_only = true" });
+    const b = await seedListing(seller, { price: 500 });
+    const c = await seedListing(seller, { price: 500 });
+    // 1つの箱（出品者の「代理配送で送る」・着払い）。¥4,000 に出品者の負担が付き、¥500 の1つ（b）だけ取引完了
+    const items = JSON.stringify([
+      { listing_id: a, options: {}, ship: "yupack_cod", ship_fee: 0 },
+      { listing_id: b, options: { anonymous: true }, ship: "yupack_cod", ship_fee: 0 },
+      { listing_id: c, options: { anonymous: true }, ship: "yupack_cod", ship_fee: 0 },
+    ]);
+    const home = JSON.stringify({ delivery: "home", ...ADDRESS });
+    const [co] = await sql<{ group_id: string; total: number; ids: string[] }>(`
+      with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(home)}::jsonb) as r)
+      select r ->> 'group_id' as group_id, (r ->> 'total')::int as total, array(select jsonb_array_elements_text(r -> 'order_ids')) as ids from c`);
+    const [m] = await sql<{ r: string }>(`select public.mark_group_paid(${lit(co.group_id)}, 'e2e', ${Number(co.total)}) as r`);
+    expect(m.r).toBe("paid");
+    const [oa, ob, oc] = co.ids;
+    await sql(`update public.orders set status = 'shipped', shipped_at = now() where id = ${lit(ob)}`);
+    await sql(`select public.finish_order(${lit(ob)}, false)`);
+    const ledger = async () =>
+      Number((await sql<{ s: number }>(`select coalesce(sum(amount), 0)::int as s from public.ledger_entries where order_id = ${lit(ob)}`))[0]?.s);
+    const status = async (id: string) => (await sql<{ status: string }>(`select status from public.orders where id = ${lit(id)}`))[0]?.status;
+
+    // 古いタブ: ¥500（c）を開いたときは何も移らない（全額の返金）
+    await loginAs(context, seller);
+    page.on("dialog", (d) => void d.accept());
+    await page.goto(`/orders/${oc}`);
+    await page.getByRole("button", { name: /この注文を取り消す/ }).click();
+    await expect(page.getByText("取り消すと全額を返金し、商品は非公開に戻ります。")).toBeVisible();
+
+    // 別のタブで ¥4,000 を取り消す: 出品者の負担が c へ移り、残りは完了した b の売上から引く
+    const tab = await context.newPage();
+    tab.on("dialog", (d) => void d.accept());
+    await tab.goto(`/orders/${oa}`);
+    await tab.getByRole("button", { name: /この注文を取り消す/ }).click();
+    await tab.getByLabel("取り消す理由").fill("在庫の都合（試験）");
+    await tab.getByRole("button", { name: "取り消して返金する" }).click();
+    await expect.poll(() => status(oa)).toBe("cancelled");
+    await tab.close();
+    const [now] = await sql<{ chg: number }>(`select seller_charge as chg from public.orders where id = ${lit(oc)}`);
+    const before = await ledger();
+    const clawed = Math.min(Number(now.chg), before);
+    expect(Number(now.chg)).toBeGreaterThan(0);
+    expect(clawed).toBeGreaterThan(0);
+
+    // 古いタブから続けて取り消す: 確認に出ていない額（完了した b の売上から引く）は動かさず、今の額を見せて止める
+    await page.getByLabel("取り消す理由").fill("在庫の都合（試験）");
+    await page.getByRole("button", { name: "取り消して返金する" }).click();
+    await expect(formAlert(page)).toContainText("取り消しで動く額が、確かめたときから変わりました");
+    const shownNow = `出品者の負担 ${yen(clawed)} は、同じ箱の完了した注文の売上から差し引きます`;
+    await expect(page.getByTestId("cancel-note")).toContainText(shownNow);
+    if (Number(now.chg) > clawed) await expect(page.getByTestId("cancel-note")).toContainText(`出品者の負担のうち ${yen(Number(now.chg) - clawed)} は運営が負担します`);
+    expect(await status(oc)).toBe("paid");
+    expect(await ledger()).toBe(before);
+
+    // 今の額で確かめ直すと取り消せる（確認の窓にも今の額が出る）
+    const dialog = new Promise<string>((resolve) => page.once("dialog", (d) => resolve(d.message())));
+    await page.getByRole("button", { name: "取り消して返金する" }).click();
+    expect(await dialog).toContain(shownNow);
+    await expect.poll(() => status(oc)).toBe("cancelled");
+    expect(await ledger()).toBe(before - clawed);
+  });
+
   // 配送仕様書 2026-12-21: クール便はやめた（欄が無い）。名前は「代理配送」で、出品者は2択から選ぶ（はじめは「購入者の希望に合わせる」）
   test("出品の画面の価格設定に送料の行き先の一言が出て、クール便の欄は無く、代理配送は2択", async ({ page, context }) => {
     const seller = await freshUser("b-sel", { role: "seller" });

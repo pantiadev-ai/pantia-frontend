@@ -10,7 +10,7 @@ import { LEDGER_KINDS } from "@/lib/labels";
 import { salesBreakdown } from "@/lib/order-money";
 import { pendingSales, pendingSalesNote } from "@/lib/pending-sales";
 import { getSettings } from "@/lib/settings";
-import { withSellerMoney } from "@/lib/seller-money";
+import { sellerMoneyMap, SELLER_MONEY_UNREAD, withSellerMoney } from "@/lib/seller-money";
 import { createClient } from "@/lib/supabase/server";
 import MypageShell from "@/components/mypage/MypageShell";
 import OrderRow from "@/components/mypage/OrderRow";
@@ -62,13 +62,19 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
   if (ledgerRes.error) console.error("[mypage] ledger", ledgerRes.error.message);
   if (shippedRes.error) console.error("[mypage] shipped orders", shippedRes.error.message);
   // 手数料の率・手数料・入金額は表から読まず、出品者の分だけ足す（lib/seller-money.ts。0035 の 13）
-  const [shipped, ordersMoney] = await Promise.all([
+  const [shipped, money] = await Promise.all([
     shippedRes.error ? null : withSellerMoney(supabase, shippedRes.data ?? []),
-    withSellerMoney(supabase, ordersRes.data ?? []),
+    sellerMoneyMap(supabase, ordersRes.data ?? []),
   ]);
-  // 読めなかったときは ¥0 と出さず、行ごと出さない
+  // 受け取り待ちは、読めなかったときは ¥0 と出さず、行ごと出さない
   const pending = shipped ? pendingSales(shipped, settings.autoCompleteDays, new Date()) : null;
-  const orders = ordersMoney ?? [];
+  // 受けた注文は、額を読めなくても一覧を残す（消すと「まだ注文はありません」と出て発送が漏れる）。内訳の代わりに一言を出す
+  const orders = ordersRes.data ?? [];
+  const detailOf = (o: (typeof orders)[number]) => {
+    if (o.status === "cancelled") return undefined;
+    const m = money?.get(o.id);
+    return m ? salesBreakdown({ ...o, ...m }) : SELLER_MONEY_UNREAD;
+  };
   const ledger = ledgerRes.data ?? [];
   const buyers = await publicNames(orders.map((o) => o.buyer_id));
 
@@ -138,6 +144,11 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
             </Link>
           ))}
         </nav>
+        {!money && orders.length > 0 && (
+          <p className="mp-hint" role="alert" data-testid="sales-money-unread">
+            {SELLER_MONEY_UNREAD}。注文の一覧はそのまま出しています。
+          </p>
+        )}
         {orders.length === 0 ? (
           <div className="mp-empty">{tab === "all" ? "まだ注文はありません。" : "この状態の注文はありません。"}</div>
         ) : (
@@ -152,7 +163,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
                 status={o.status}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}
-                detail={o.status === "cancelled" ? undefined : salesBreakdown(o)}
+                detail={detailOf(o)}
               />
             ))}
           </div>

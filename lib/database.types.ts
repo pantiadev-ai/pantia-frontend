@@ -2714,6 +2714,10 @@ export type Database = {
         Args: { p_order: string; p_reason: string }
         Returns: undefined
       }
+      seller_cancel_order_shown: {
+        Args: { p_order: string; p_reason: string; p_shown: Json }
+        Returns: undefined
+      }
       seller_fee_rate: { Args: { p_seller: string }; Returns: number }
       seller_is_public: { Args: { p_uid: string }; Returns: boolean }
       seller_listing_option_flags: {

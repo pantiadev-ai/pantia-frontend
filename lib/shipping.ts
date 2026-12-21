@@ -298,6 +298,8 @@ export type BoxOrder = {
   /** 出品者の負担（orders.seller_charge）と入金額（orders.seller_net）。読まない画面では 0 */
   sellerCharge?: number;
   sellerNet?: number;
+  /** 送料の行き先（orders.shipping_fee_to）。'operator'（前の設定）なら、移した送料は入金額に入らない */
+  shippingFeeTo?: string;
 };
 /** 出品者の負担の行き先（移す額と、移したあとのその注文の入金額） */
 export type ChargeMove = { to: BoxOrder; amount: number; netAfter: number };
@@ -326,6 +328,7 @@ export function boxOrderOf(o: {
   shipping_fee_operator?: number | null;
   seller_charge?: number | null;
   seller_net?: number | null;
+  shipping_fee_to?: string | null;
 }): BoxOrder {
   return {
     id: o.id,
@@ -337,6 +340,7 @@ export function boxOrderOf(o: {
     shippingFeeOperator: o.shipping_fee_operator ?? 0,
     sellerCharge: o.seller_charge ?? 0,
     sellerNet: o.seller_net ?? 0,
+    shippingFeeTo: o.shipping_fee_to ?? "seller",
   };
 }
 
@@ -367,9 +371,11 @@ export function boxFeeMove(from: BoxOrder, others: readonly BoxOrder[]): BoxFeeM
   const charges: ChargeMove[] = [];
   let left = want;
   if (to && left > 0) {
-    const room = Math.max(net(to) + (shipping - operator), 0);
+    // 移した送料のうち出品者の分は、移す先の入金額に入る（送料が運営の受け取りの注文では入らない。DB の order_money と同じ）
+    const added = to.shippingFeeTo === "operator" ? 0 : shipping - operator;
+    const room = Math.max(net(to) + added, 0);
     const amount = Math.min(left, room);
-    if (amount > 0) charges.push({ to, amount, netAfter: net(to) + (shipping - operator) - amount });
+    if (amount > 0) charges.push({ to, amount, netAfter: net(to) + added - amount });
     left -= amount;
   }
   for (const o of active.filter((x) => x.id !== to?.id && net(x) > 0).sort((a, b) => net(b) - net(a) || a.orderNo - b.orderNo)) {
@@ -380,7 +386,8 @@ export function boxFeeMove(from: BoxOrder, others: readonly BoxOrder[]): BoxFeeM
   }
   const earned = others.filter((o) => o.id !== from.id && o.status === "completed").reduce((sum, o) => sum + Math.max(net(o), 0), 0);
   const clawed = Math.min(left, earned);
-  if (!to && clawed <= 0 && charges.length === 0) return null;
+  // 移す先も完了した注文も無くても、出品者の負担は運営がかぶる（DB の box_fee_give。確認の文と照らす額に出す）
+  if (!to && clawed <= 0 && charges.length === 0 && left - clawed <= 0) return null;
   return { to, shipping, operator, anonymous, charges, clawed, waived: left - clawed };
 }
 
@@ -389,10 +396,62 @@ export const CANCEL_MONEY_UNREAD = "同じ箱の注文の金額を読めませ�
 
 /** 出品者の取り消しの確認（取引の画面）。others は同じ箱のほかの注文（入金額つき）。読めなかったとき（null）は、入金額 0 として
     「運営が負担します」と誤って出さないよう、確認の文を出さずに取り消しを止める（3回目の再点検 P2）。total は取り消す注文の合計 */
-export function sellerCancelPlan(from: BoxOrder, others: readonly BoxOrder[] | null, total: number): { note: string | null; blocked: string | null } {
-  if (others === null) return { note: null, blocked: CANCEL_MONEY_UNREAD };
+export function sellerCancelPlan(
+  from: BoxOrder,
+  others: readonly BoxOrder[] | null,
+  total: number,
+): { note: string | null; blocked: string | null; shown: CancelShown | null } {
+  if (others === null) return { note: null, blocked: CANCEL_MONEY_UNREAD, shown: null };
   const move = boxFeeMove(from, others);
-  return { note: move ? boxFeeMoveText(move, total - move.shipping - move.anonymous) : null, blocked: null };
+  return { note: move ? boxFeeMoveText(move, total - move.shipping - move.anonymous) : null, blocked: null, shown: cancelShownOf(move, total) };
+}
+
+/** 取り消しの確認で見せた額（4回目の再点検 P1）。取り消しの関数（seller_cancel_order_shown）に渡し、DB は実際に動く額と照らして、
+    違えば pantia:cancel_changed で止め、今の額を detail で返す。別のタブで同じ箱の注文を取り消したあとの古い確認のまま、
+    見せていない額を完了した注文の売上から引かないため。
+    shipping・anonymous は同じ箱の注文へ移す送料・代理配送料、seller_charge は取引中の注文へ移す出品者の負担、clawed は完了した
+    注文の売上から引く額、waived は運営がかぶる額、refund は返金の額（DB の box_fee_give の戻り値と、取り消したあとの total） */
+export type CancelShown = { shipping: number; anonymous: number; seller_charge: number; clawed: number; waived: number; refund: number };
+const CANCEL_SHOWN_KEYS = ["shipping", "anonymous", "seller_charge", "clawed", "waived", "refund"] as const;
+
+export function cancelShownOf(move: BoxFeeMove | null, total: number): CancelShown {
+  if (!move) return { shipping: 0, anonymous: 0, seller_charge: 0, clawed: 0, waived: 0, refund: total };
+  return {
+    shipping: move.shipping,
+    anonymous: move.anonymous,
+    seller_charge: move.charges.reduce((sum, c) => sum + c.amount, 0),
+    clawed: move.clawed,
+    waived: move.waived,
+    refund: total - move.shipping - move.anonymous,
+  };
+}
+
+/** 画面から来た物・DB の detail を CancelShown として読む（0 以上の整数が6つ。違えば null） */
+export function parseCancelShown(v: unknown): CancelShown | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const out = { shipping: 0, anonymous: 0, seller_charge: 0, clawed: 0, waived: 0, refund: 0 };
+  for (const k of CANCEL_SHOWN_KEYS) {
+    const n = o[k];
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 100_000_000) return null;
+    out[k] = n;
+  }
+  return out;
+}
+
+/** 取り消しで動く額が変わったときの一言（DB が返した今の額から。移す先の注文の番号は出さない） */
+export function cancelShownText(s: CancelShown): string {
+  const what = [s.shipping > 0 ? `送料 ${yen(s.shipping)}` : "", s.anonymous > 0 ? `${PROXY_FEE_NAME} ${yen(s.anonymous)}` : ""]
+    .filter(Boolean)
+    .join("・");
+  return [
+    what ? `${what} は同じ箱の注文へ移し、返金は ${yen(s.refund)} です` : `返金は ${yen(s.refund)} です`,
+    s.seller_charge > 0 ? `出品者の負担（${PROXY_NAME}の費用）${yen(s.seller_charge)} は同じ箱の取引中の注文に移ります` : "",
+    s.clawed > 0 ? `出品者の負担 ${yen(s.clawed)} は、同じ箱の完了した注文の売上から差し引きます` : "",
+    s.waived > 0 ? `出品者の負担のうち ${yen(s.waived)} は運営が負担します` : "",
+  ]
+    .filter(Boolean)
+    .join("。");
 }
 
 /** 取り消しの確認の一言（移る料金と、実際の返金の額。出品者の負担の移り先・台帳から引く額も）。refund は移したあとの返金の額 */

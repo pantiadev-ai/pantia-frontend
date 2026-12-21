@@ -83,6 +83,7 @@ declare
   x1 uuid; x2 uuid; x3 uuid; x4 uuid; x5 uuid; x6 uuid; x7 uuid; x8 uuid; x9 uuid; z1 uuid; z2 uuid; zb uuid; zb2 uuid; zs integer;
   y1 uuid; y2 uuid; y3 uuid; y4 uuid; y5 uuid; y6 uuid; y7 uuid; y8 uuid; y9 uuid; y10 uuid; oc uuid; v_bal integer;
   y11 uuid; y12 uuid; y13 uuid; v_nb integer; v_na integer;
+  y14 uuid; y15 uuid; y16 uuid; y17 uuid; v_det text;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -499,6 +500,77 @@ begin
                     and (a.detail ->> 'seller_charge')::integer = 0 and (a.detail ->> 'clawed')::integer = 250
                     and (a.detail ->> 'waived')::integer = 175),
     pg_temp.money(ob));
+
+  -- 確認で見せた額（移す額・引く額・運営の負担・返金）を取り消しの関数に渡し、今の額と違えば止める（4回目の再点検 P1）。
+  -- 同じ箱の注文を別のタブで開いて片方を取り消したあと、古いタブの確認（何も引かない）のまま完了した注文の売上から引かない
+  y14 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y15 := pg_temp.listing(s2, 'published', 'price = 500');
+  y16 := pg_temp.listing(s2, 'published', 'price = 500');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y14, 'yupack_cod', 0), pg_temp.an(y15, 'yupack_cod', 0), pg_temp.an(y16, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
+  perform pg_temp.chk('C01 下ごしらえ（Y05 と同じ箱: 4,000 の「代理配送で送る」・500・500・着払い・入金・2つ目だけ完了）',
+    pg_temp.pay(g) = 'paid' and pg_temp.is_self(oa, 0, 600, 4000, 600, 2800), r);
+  update public.orders set status = 'shipped', shipped_at = now() where id = ob;
+  perform public.finish_order(ob, false);
+  perform pg_temp.ng('C02 見せた額が今の額と違えば pantia:cancel_changed で止める（移す額を 0 と見せていた）', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":4000}'), 'pantia:cancel_changed');
+  perform pg_temp.chk('C02b 止めたときは何も動かない（取り消さず、負担も移らず、台帳も同じ）',
+    (select o.status from public.orders o where o.id = oa) = 'paid'
+      and (select o.seller_charge from public.orders o where o.id = oc) = 0
+      and not exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment'), pg_temp.money(oa));
+  perform pg_temp.ok('C03 見せた額（取引中の注文へ 425・完了した注文から 175）が今の額と同じなら取り消せる', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           '{"shipping":0,"anonymous":0,"seller_charge":425,"clawed":175,"waived":0,"refund":4000}'));
+  perform pg_temp.chk('C03b 取り消して、負担は取引中の注文へ 425、完了した注文から 175',
+    (select o.status from public.orders o where o.id = oa) = 'cancelled' and (select o.seller_charge from public.orders o where o.id = oc) = 425
+      and exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment' and e.amount = -175), pg_temp.money(oc));
+  -- 古いタブ（oc を開いたときは負担 0・全額 ¥500 の返金と見せていた）から続けて取り消す。今は完了した注文から 250 を引くので止め、
+  -- 今の額を detail で返す（画面はこの額を見せて、もう一度押してもらう）
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', s2, 'role', 'authenticated')::text, true);
+    execute 'set local role authenticated';
+    perform public.seller_cancel_order_shown(oc, '在庫の都合', '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":500}'::jsonb);
+    execute 'reset role';
+    v_got := 'no error|';
+  exception when others then
+    get stacked diagnostics m = message_text, v_det = pg_exception_detail;
+    v_got := m || '|' || coalesce(v_det, '');
+  end;
+  perform pg_temp.chk('C04 古いタブの確認のままでは、2回目の取り消しで完了した注文の売上から 250 を引かない。今の額を返す',
+    split_part(v_got, '|', 1) = 'pantia:cancel_changed'
+      and case when split_part(v_got, '|', 2) like '{%}'
+               then split_part(v_got, '|', 2)::jsonb = '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":250,"waived":175,"refund":500}'::jsonb
+               else false end
+      and (select o.status from public.orders o where o.id = oc) = 'paid'
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 250, v_got);
+  perform pg_temp.ok('C05 返ってきた今の額で確かめ直すと取り消せる', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oc, '在庫の都合',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":250,"waived":175,"refund":500}'));
+  perform pg_temp.chk('C05b 250 を引き（完了した注文の台帳は 0）、175 は運営の負担',
+    (select o.status from public.orders o where o.id = oc) = 'cancelled'
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 0
+      and exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oc::text
+                    and (a.detail ->> 'clawed')::integer = 250 and (a.detail ->> 'waived')::integer = 175), pg_temp.money(ob));
+  -- 料金の移らない注文（全額の返金）も、返金の額で照らす
+  y17 := pg_temp.listing(s2, 'published', 'price = 3000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y17, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0);
+  perform pg_temp.chk('C06 下ごしらえ（¥3,000・直接配送・着払い・入金）', pg_temp.pay(g) = 'paid', r);
+  perform pg_temp.ng('C06b 返金の額が違えば止める', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":2999}'), 'pantia:cancel_changed');
+  perform pg_temp.ng('C07 見せた額の形が違えば断る（配列）', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合', '[]'), 'pantia:bad_request');
+  perform pg_temp.ok('C07b 同じ額なら取り消せる', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":3000}'));
+  perform pg_temp.chk('C08 新しい関数はログインした人だけが呼べ、search_path を固定している',
+    to_regprocedure('public.seller_cancel_order_shown(uuid, text, jsonb)') is not null
+      and not has_function_privilege('anon', 'public.seller_cancel_order_shown(uuid, text, jsonb)', 'EXECUTE')
+      and has_function_privilege('authenticated', 'public.seller_cancel_order_shown(uuid, text, jsonb)', 'EXECUTE')
+      and (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p
+           where p.oid = to_regprocedure('public.seller_cancel_order_shown(uuid, text, jsonb)')), '');
 
   -- 移す先は、引いても入金額が 0 を下回りにくい注文（入金額の大きい方）から（Codex の再点検 P2。前は注文の順で、¥500 に移った）
   y5 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');

@@ -23,6 +23,9 @@ import {
   cartProxyChanged,
   sellerCancelPlan,
   CANCEL_MONEY_UNREAD,
+  cancelShownOf,
+  cancelShownText,
+  parseCancelShown,
   boxFeeMove,
   boxFeeMoveText,
   boxProxyBy,
@@ -389,10 +392,60 @@ test("カートに入れたときに出品者の負担と見せた物は、今�
 test("出品者の取り消し: 同じ箱の注文の入金額を読めなければ、確認の文を出さずに取り消しを止める（3回目の再点検 P2）", () => {
   const from = order({ id: "a", orderNo: 10, sellerCharge: 600, sellerNet: 2800 });
   const blocked = sellerCancelPlan(from, null, 4000);
-  assert.deepEqual(blocked, { note: null, blocked: CANCEL_MONEY_UNREAD });
+  assert.deepEqual(blocked, { note: null, blocked: CANCEL_MONEY_UNREAD, shown: null });
   const ok = sellerCancelPlan(from, [order({ id: "b", orderNo: 11, sellerNet: 2550 })], 4000);
   assert.equal(ok.blocked, null);
   assert.match(ok.note ?? "", /出品者の負担（代理配送の費用）¥600 は注文 #11 に移り、その注文の入金額は ¥1,950 になります/);
   // 料金の移らない注文は、確認の文なし（全額を返金）
-  assert.deepEqual(sellerCancelPlan(order({ id: "c", orderNo: 12 }), [], 4000), { note: null, blocked: null });
+  assert.deepEqual(sellerCancelPlan(order({ id: "c", orderNo: 12 }), [], 4000), { note: null, blocked: null, shown: cancelShownOf(null, 4000) });
+});
+
+test("出品者の取り消し: 確認で見せた額（移る額・引く額・運営の負担・返金）をまとめ、DB で今の額と照らす（4回目の再点検 P1）", () => {
+  // 料金の移らない注文は、全部 0 と全額の返金
+  assert.deepEqual(cancelShownOf(null, 500), { shipping: 0, anonymous: 0, seller_charge: 0, clawed: 0, waived: 0, refund: 500 });
+  const from = order({ id: "a", orderNo: 10, anonymousFee: 600, shippingFee: 860, shippingFeeOperator: 430 });
+  const move = boxFeeMove(from, [order({ id: "b", orderNo: 11 })]);
+  assert.deepEqual(cancelShownOf(move, 3000 + 600 + 860), { shipping: 860, anonymous: 600, seller_charge: 0, clawed: 0, waived: 0, refund: 3000 });
+  // 負担を受ける注文が取引中と完了の両方なら、移す額と引く額を分ける（DB 26 の Y05 の1回目）
+  const y05 = boxFeeMove(order({ id: "a", orderNo: 10, sellerCharge: 600, sellerNet: 2800 }), [
+    order({ id: "c", orderNo: 12, sellerNet: 425 }),
+    order({ id: "b", orderNo: 11, status: "completed", sellerNet: 425 }),
+  ]);
+  assert.deepEqual(cancelShownOf(y05, 4000), { shipping: 0, anonymous: 0, seller_charge: 425, clawed: 175, waived: 0, refund: 4000 });
+  // 確認の文（DB が返した今の額から作る。再確認のとき）
+  assert.equal(
+    cancelShownText({ shipping: 0, anonymous: 0, seller_charge: 0, clawed: 250, waived: 175, refund: 500 }),
+    "返金は ¥500 です。出品者の負担 ¥250 は、同じ箱の完了した注文の売上から差し引きます。出品者の負担のうち ¥175 は運営が負担します",
+  );
+  assert.equal(
+    cancelShownText({ shipping: 860, anonymous: 600, seller_charge: 425, clawed: 0, waived: 0, refund: 3000 }),
+    "送料 ¥860・代理配送料 ¥600 は同じ箱の注文へ移し、返金は ¥3,000 です。出品者の負担（代理配送の費用）¥425 は同じ箱の取引中の注文に移ります",
+  );
+  // 受け取る形を確かめる（画面から来た物・DB の detail）。足りない・負・小数・文字は断る
+  assert.deepEqual(parseCancelShown({ shipping: 0, anonymous: 0, seller_charge: 0, clawed: 250, waived: 175, refund: 500 }), {
+    shipping: 0, anonymous: 0, seller_charge: 0, clawed: 250, waived: 175, refund: 500,
+  });
+  for (const bad of [null, "x", [], { shipping: 0 }, { shipping: -1, anonymous: 0, seller_charge: 0, clawed: 0, waived: 0, refund: 0 },
+    { shipping: "0", anonymous: 0, seller_charge: 0, clawed: 0, waived: 0, refund: 0 },
+    { shipping: 0.5, anonymous: 0, seller_charge: 0, clawed: 0, waived: 0, refund: 0 }]) {
+    assert.equal(parseCancelShown(bad), null, JSON.stringify(bad));
+  }
+  // sellerCancelPlan も見せた額を返す（止めたときは null）
+  assert.deepEqual(sellerCancelPlan(order({ id: "c", orderNo: 12 }), [], 500).shown, cancelShownOf(null, 500));
+  assert.equal(sellerCancelPlan(order({ id: "c", orderNo: 12 }), null, 500).shown, null);
+});
+
+test("出品者の取り消し: 移す先も完了した注文も無い出品者の負担は、運営が負担すると見せる（DB の box_fee_give と同じ）", () => {
+  const move = boxFeeMove(order({ id: "a", orderNo: 10, sellerCharge: 600, sellerNet: 2800 }), []);
+  assert.deepEqual(cancelShownOf(move, 4000), { shipping: 0, anonymous: 0, seller_charge: 0, clawed: 0, waived: 600, refund: 4000 });
+  assert.equal(boxFeeMoveText(move!, 4000), "返金は ¥4,000 です。出品者の負担のうち ¥600 は運営が負担します");
+});
+
+test("出品者の取り消し: 送料が運営の受け取りの注文（前の設定）では、移した送料を入金額に足さない（DB の order_money と同じ）", () => {
+  const from = order({ id: "a", orderNo: 10, shippingFee: 430, sellerCharge: 600, sellerNet: 2800 });
+  const seller = boxFeeMove(from, [order({ id: "b", orderNo: 11, sellerNet: 300 })]);
+  assert.deepEqual(seller?.charges.map((c) => [c.amount, c.netAfter]), [[600, 130]]);
+  const operator = boxFeeMove(from, [order({ id: "b", orderNo: 11, sellerNet: 300, shippingFeeTo: "operator" })]);
+  assert.deepEqual(operator?.charges.map((c) => [c.amount, c.netAfter]), [[300, 0]]);
+  assert.equal(operator?.waived, 300);
 });
