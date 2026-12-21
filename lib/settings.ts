@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/server";
 
 export type PublicSettings = {
   feeRate: number;
+  /** 店舗の出品者の販売手数料の率（0034）。出品者ごとの率は lib/fee-rate.ts の feeRateFor */
+  shopFeeRate: number;
   anonymousFee: number;
   minPayout: number;
   payoutFee: number;
@@ -21,6 +23,7 @@ export type PublicSettings = {
 
 const FALLBACK: PublicSettings = {
   feeRate: 0.15,
+  shopFeeRate: 0.1,
   anonymousFee: 300,
   minPayout: 3000,
   payoutFee: 0,
@@ -39,7 +42,7 @@ export const getSettings = cache(async (): Promise<PublicSettings> => {
   const { data, error } = await supabase
     .from("site_settings")
     .select(
-      "fee_rate, anonymous_fee, min_payout, payout_fee, auto_complete_days, video_fee, extend_fee_per_day, registration_open, maintenance, notice, show_presence",
+      "fee_rate, shop_fee_rate, anonymous_fee, min_payout, payout_fee, auto_complete_days, video_fee, extend_fee_per_day, registration_open, maintenance, notice, show_presence",
     )
     .maybeSingle();
   if (error || !data) {
@@ -49,6 +52,7 @@ export const getSettings = cache(async (): Promise<PublicSettings> => {
   }
   return {
     feeRate: Number(data.fee_rate),
+    shopFeeRate: Number(data.shop_fee_rate),
     anonymousFee: data.anonymous_fee,
     minPayout: data.min_payout,
     payoutFee: data.payout_fee,
