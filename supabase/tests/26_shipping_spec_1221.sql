@@ -84,6 +84,7 @@ declare
   y1 uuid; y2 uuid; y3 uuid; y4 uuid; y5 uuid; y6 uuid; y7 uuid; y8 uuid; y9 uuid; y10 uuid; oc uuid; v_bal integer;
   y11 uuid; y12 uuid; y13 uuid; v_nb integer; v_na integer;
   y14 uuid; y15 uuid; y16 uuid; y17 uuid; v_det text;
+  y18 uuid; y19 uuid; y20 uuid; y21 uuid; y22 uuid; y23 uuid; y24 uuid; od uuid; v_no integer;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -95,7 +96,8 @@ begin
   b2 := pg_temp.mkuser('じろう', 'buyer');
   b6 := pg_temp.mkuser('ろくろう', 'buyer');
   -- s1 を店舗にする（0034。率 10%）
-  perform pg_temp.ok('R00 下ごしらえ（s1 を店舗に）', null, 'service_role', format('select public.admin_set_shop(%L, %L, true)', adm, s1));
+  perform pg_temp.ok('R00 下ごしらえ（s1 を店舗に）', null, 'service_role', format('select public.admin_set_shop(%L, %L, true, %L, %L)', adm, s1,
+      (select s.fee_rate from public.site_settings s where s.id), (select s.shop_fee_rate from public.site_settings s where s.id)));
   l1 := pg_temp.listing(s1, 'published', 'price = 4000'); l2 := pg_temp.listing(s1, 'published', 'price = 4000');
   l3 := pg_temp.listing(s1, 'published', 'price = 4000'); l4 := pg_temp.listing(s1, 'published', 'price = 4000');
   l5 := pg_temp.listing(s2, 'published', 'price = 4000'); l6 := pg_temp.listing(s2, 'published', 'price = 4000');
@@ -519,9 +521,14 @@ begin
     (select o.status from public.orders o where o.id = oa) = 'paid'
       and (select o.seller_charge from public.orders o where o.id = oc) = 0
       and not exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment'), pg_temp.money(oa));
+  perform pg_temp.ng('C02c 合計が同じでも、注文ごとの行き先を見せていなければ止める（5回目の再点検 P2）', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           '{"shipping":0,"anonymous":0,"seller_charge":425,"clawed":175,"waived":0,"refund":4000}'), 'pantia:cancel_changed');
   perform pg_temp.ok('C03 見せた額（取引中の注文へ 425・完了した注文から 175）が今の額と同じなら取り消せる', s2, 'authenticated',
     format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
-           '{"shipping":0,"anonymous":0,"seller_charge":425,"clawed":175,"waived":0,"refund":4000}'));
+           jsonb_build_object('shipping', 0, 'anonymous', 0, 'seller_charge', 425, 'clawed', 175, 'waived', 0, 'refund', 4000, 'to', null,
+             'charges', jsonb_build_array(jsonb_build_object('id', oc, 'order_no', 1, 'amount', 425)),
+             'claws', jsonb_build_array(jsonb_build_object('id', ob, 'order_no', 1, 'amount', 175)))));
   perform pg_temp.chk('C03b 取り消して、負担は取引中の注文へ 425、完了した注文から 175',
     (select o.status from public.orders o where o.id = oa) = 'cancelled' and (select o.seller_charge from public.orders o where o.id = oc) = 425
       and exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment' and e.amount = -175), pg_temp.money(oc));
@@ -540,13 +547,15 @@ begin
   perform pg_temp.chk('C04 古いタブの確認のままでは、2回目の取り消しで完了した注文の売上から 250 を引かない。今の額を返す',
     split_part(v_got, '|', 1) = 'pantia:cancel_changed'
       and case when split_part(v_got, '|', 2) like '{%}'
-               then split_part(v_got, '|', 2)::jsonb = '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":250,"waived":175,"refund":500}'::jsonb
+               then split_part(v_got, '|', 2)::jsonb - 'claws'
+                      = '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":250,"waived":175,"refund":500,"to":null,"charges":[]}'::jsonb
+                    and split_part(v_got, '|', 2)::jsonb -> 'claws'
+                      = jsonb_build_array(jsonb_build_object('id', ob, 'order_no', (select o.order_no from public.orders o where o.id = ob), 'amount', 250))
                else false end
       and (select o.status from public.orders o where o.id = oc) = 'paid'
       and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 250, v_got);
   perform pg_temp.ok('C05 返ってきた今の額で確かめ直すと取り消せる', s2, 'authenticated',
-    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oc, '在庫の都合',
-           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":250,"waived":175,"refund":500}'));
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oc, '在庫の都合', split_part(v_got, '|', 2)));
   perform pg_temp.chk('C05b 250 を引き（完了した注文の台帳は 0）、175 は運営の負担',
     (select o.status from public.orders o where o.id = oc) = 'cancelled'
       and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 0
@@ -571,6 +580,83 @@ begin
       and has_function_privilege('authenticated', 'public.seller_cancel_order_shown(uuid, text, jsonb)', 'EXECUTE')
       and (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p
            where p.oid = to_regprocedure('public.seller_cancel_order_shown(uuid, text, jsonb)')), '');
+
+  -- 3件の箱で、別のタブから負担の移す先（入金額の大きい b）を先に取り消すと、合計（600）は同じまま移す先が c に変わる。
+  -- 合計だけを照らすと古い確認（b へ移す）のまま通ってしまう（5回目の再点検 P2）
+  y18 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y19 := pg_temp.listing(s2, 'published', 'price = 3000');
+  y20 := pg_temp.listing(s2, 'published', 'price = 2000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y18, 'yupack_cod', 0), pg_temp.an(y19, 'yupack_cod', 0), pg_temp.an(y20, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
+  perform pg_temp.chk('C09 下ごしらえ（4,000 の「代理配送で送る」・3,000・2,000・着払い・入金）',
+    pg_temp.pay(g) = 'paid' and pg_temp.is_self(oa, 0, 600, 4000, 600, 2800) and pg_temp.is_self(ob, 0, 0, 3000, 450, 2550), r);
+  perform pg_temp.ok('C09b 別のタブで b（3,000）を先に取り消す（料金も負担も無いので何も動かない）', s2, 'authenticated',
+    format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'));
+  perform pg_temp.ng('C09c 古い確認（負担 600 を b へ移す）のままでは、合計が同じでも止める', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           jsonb_build_object('shipping', 0, 'anonymous', 0, 'seller_charge', 600, 'clawed', 0, 'waived', 0, 'refund', 4000, 'to', null,
+             'charges', jsonb_build_array(jsonb_build_object('id', ob, 'order_no', 1, 'amount', 600)), 'claws', '[]'::jsonb)), 'pantia:cancel_changed');
+  perform pg_temp.chk('C09d 止めたときは何も動かない', (select o.status from public.orders o where o.id = oa) = 'paid'
+    and (select o.seller_charge from public.orders o where o.id = oc) = 0, pg_temp.money(oc));
+  perform pg_temp.ok('C09e 今の移す先（c）を見せれば取り消せる', s2, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', oa, '在庫の都合',
+           jsonb_build_object('shipping', 0, 'anonymous', 0, 'seller_charge', 600, 'clawed', 0, 'waived', 0, 'refund', 4000, 'to', null,
+             'charges', jsonb_build_array(jsonb_build_object('id', oc, 'order_no', 1, 'amount', 600)), 'claws', '[]'::jsonb)));
+  perform pg_temp.chk('C09f 負担 600 は c へ（入金 1,700 → 1,100）', pg_temp.is_self(oc, 0, 600, 2000, 300, 1100), pg_temp.money(oc));
+
+  -- 管理の取り消しも、確認で見せた額を DB で照らす（5回目の再点検 P1。前は照らさず、読めなかった箱を空として「運営の負担」と見せた）
+  y21 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y22 := pg_temp.listing(s2, 'published', 'price = 500');
+  y23 := pg_temp.listing(s2, 'published', 'price = 500');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y21, 'yupack_cod', 0), pg_temp.an(y22, 'yupack_cod', 0), pg_temp.an(y23, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
+  perform pg_temp.chk('A01 下ごしらえ（C01 と同じ箱・2つ目だけ完了）', pg_temp.pay(g) = 'paid' and pg_temp.is_self(oa, 0, 600, 4000, 600, 2800), r);
+  update public.orders set status = 'shipped', shipped_at = now() where id = ob;
+  perform public.finish_order(ob, false);
+  perform pg_temp.ng('A02 運営の取り消しも、見せた額（何も動かない）が今の額と違えば止める', null, 'service_role',
+    format('select public.admin_cancel_order_shown(%L, %L, %L, %L::jsonb)', adm, oa, '試験の取り消し',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":4000}'), 'pantia:cancel_changed');
+  perform pg_temp.chk('A02b 止めたときは何も動かない（取り消さず、負担も移らず、台帳も同じ）',
+    (select o.status from public.orders o where o.id = oa) = 'paid' and (select o.seller_charge from public.orders o where o.id = oc) = 0
+      and not exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment'), pg_temp.money(oa));
+  perform pg_temp.eq('A03 見せた額（c へ 425・完了した b から 175）が今の額と同じなら取り消せる（返金する額を返す）', null, 'service_role',
+    format('select public.admin_cancel_order_shown(%L, %L, %L, %L::jsonb) ->> %L', adm, oa, '試験の取り消し',
+           jsonb_build_object('shipping', 0, 'anonymous', 0, 'seller_charge', 425, 'clawed', 175, 'waived', 0, 'refund', 4000, 'to', null,
+             'charges', jsonb_build_array(jsonb_build_object('id', oc, 'order_no', 1, 'amount', 425)),
+             'claws', jsonb_build_array(jsonb_build_object('id', ob, 'order_no', 1, 'amount', 175))), 'total'), '4000');
+  perform pg_temp.chk('A03b 取り消して、負担は c へ 425、完了した b から 175',
+    (select o.status from public.orders o where o.id = oa) = 'cancelled' and pg_temp.is_self(oc, 0, 425, 500, 75, 0)
+      and exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment' and e.amount = -175), pg_temp.money(oc));
+  perform pg_temp.eq('A04 前の呼び方（admin_cancel_order。見せた額なし）は照らさずに取り消す（前のアプリのため）', null, 'service_role',
+    format('select public.admin_cancel_order(%L, %L, %L) ->> %L', adm, oc, '試験の取り消し', 'needs_refund'), 'true');
+  perform pg_temp.chk('A04b 250 を引き（完了した b の台帳は 0）、175 は運営の負担',
+    (select o.status from public.orders o where o.id = oc) = 'cancelled'
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 0, pg_temp.money(ob));
+  -- 支払い前の注文は何も動かない（返金の額＝合計で照らす）
+  y24 := pg_temp.listing(s2, 'published', 'price = 3000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y24, 'letterpack_light')));
+  od := pg_temp.oid(r, 0);
+  perform pg_temp.ng('A05 支払い前の注文も、返金の額（合計 3,430）が違えば止める', null, 'service_role',
+    format('select public.admin_cancel_order_shown(%L, %L, %L, %L::jsonb)', adm, od, '試験の取り消し',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":3000}'), 'pantia:cancel_changed');
+  perform pg_temp.eq('A05b 同じなら取り消せる（返金なし）', null, 'service_role',
+    format('select public.admin_cancel_order_shown(%L, %L, %L, %L::jsonb) ->> %L', adm, od, '試験の取り消し',
+           '{"shipping":0,"anonymous":0,"seller_charge":0,"clawed":0,"waived":0,"refund":3430}', 'needs_refund'), 'false');
+  perform pg_temp.ng('A06 管理者でない人の id では取り消せない', null, 'service_role',
+    format('select public.admin_cancel_order_shown(%L, %L, %L, null)', s2, od, '試験の取り消し'), 'pantia:not_admin');
+  perform pg_temp.ng('A06b ログインした人（画面）からは呼べない', s2, 'authenticated',
+    format('select public.admin_cancel_order_shown(%L, %L, %L, null)', adm, od, '試験の取り消し'), 'permission denied');
+  perform pg_temp.chk('A07 管理の新しい関数は service_role だけが呼べ、照らす部品は画面から呼べない。どれも search_path を固定している',
+    to_regprocedure('public.admin_cancel_order_shown(uuid, uuid, text, jsonb)') is not null
+      and not has_function_privilege('anon', 'public.admin_cancel_order_shown(uuid, uuid, text, jsonb)', 'EXECUTE')
+      and not has_function_privilege('authenticated', 'public.admin_cancel_order_shown(uuid, uuid, text, jsonb)', 'EXECUTE')
+      and has_function_privilege('service_role', 'public.admin_cancel_order_shown(uuid, uuid, text, jsonb)', 'EXECUTE')
+      and not has_function_privilege('authenticated', 'public.cancel_shown_check(jsonb, integer)', 'EXECUTE')
+      and not has_function_privilege('anon', 'public.cancel_shown_check(jsonb, integer)', 'EXECUTE')
+      and not has_function_privilege('authenticated', 'public.cancel_shown_norm(jsonb)', 'EXECUTE')
+      and (select bool_and('search_path=""' = any (p.proconfig)) from pg_proc p
+           where p.oid in (to_regprocedure('public.admin_cancel_order_shown(uuid, uuid, text, jsonb)'),
+                           to_regprocedure('public.cancel_shown_check(jsonb, integer)'), to_regprocedure('public.cancel_shown_norm(jsonb)'))), '');
 
   -- 移す先は、引いても入金額が 0 を下回りにくい注文（入金額の大きい方）から（Codex の再点検 P2。前は注文の順で、¥500 に移った）
   y5 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');

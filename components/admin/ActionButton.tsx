@@ -24,7 +24,7 @@ import {
   warnUser,
   withdrawUser,
 } from "@/lib/actions/admin";
-import type { ActionResult } from "@/lib/action-result";
+import type { ActionResult, RetryResult } from "@/lib/action-result";
 import { toneOf, useFlash } from "./Flash";
 import { Modal } from "./Modal";
 
@@ -57,7 +57,7 @@ export type AdminOp =
   | "kyc.resubmit"
   | "thread.open";
 
-function call(op: AdminOp, id: string, sub: string, reason: string): Promise<ActionResult> {
+function call(op: AdminOp, id: string, sub: string, reason: string): Promise<ActionResult | RetryResult> {
   switch (op) {
     case "user.warn":
       return warnUser(id, reason);
@@ -86,7 +86,7 @@ function call(op: AdminOp, id: string, sub: string, reason: string): Promise<Act
     case "listing.unsold":
       return unmarkListingSold(id);
     case "order.cancel":
-      return cancelOrder(id, reason);
+      return cancelOrder(id, reason, sub);
     case "order.refund":
       return retryRefund(id);
     case "order.refund_manual":
@@ -132,7 +132,7 @@ export default function ActionButton({
 }: {
   op: AdminOp;
   id: string;
-  /** モデレーションの種類（message・post・comment・review） */
+  /** モデレーションの種類（message・post・comment・review）。注文のキャンセルでは、確認で見せた額（CancelShown の JSON） */
   sub?: string;
   label: string;
   /** action-btn に足す色（approve・reject・warn） */
@@ -148,6 +148,10 @@ export default function ActionButton({
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // 確認の窓の中身が古かったとき、サーバーが返した今の文と送る物（一度替えたら、それを使い続ける。送るたびに DB が照らす）
+  const [retry, setRetry] = useState<RetryResult["retry"] | null>(null);
+  const subNow = retry?.sub ?? sub;
+  const bodyNow = retry?.body ?? body;
   const [pending, start] = useTransition();
   const flash = useFlash();
 
@@ -165,13 +169,14 @@ export default function ActionButton({
     }
     start(async () => {
       try {
-        const r = await call(op, id, sub, reason === "none" ? "" : why);
+        const r = await call(op, id, subNow, reason === "none" ? "" : why);
         if (r.ok) {
           setOpen(false);
           setText("");
           const msg = r.message ?? "済みました。";
           flash(msg, toneOf(msg));
         } else {
+          if ("retry" in r && r.retry) setRetry(r.retry);
           setError(r.error);
         }
       } catch (e) {
@@ -188,7 +193,11 @@ export default function ActionButton({
       </button>
       {open && (
         <Modal title={title} onClose={close} busy={pending}>
-          {body && <p className="adm-pre">{body}</p>}
+          {bodyNow && (
+            <p className="adm-pre" data-testid="action-body">
+              {bodyNow}
+            </p>
+          )}
           {reason !== "none" && (
             <div>
               <label className="adm-label" htmlFor={`r-${op}-${id}`}>

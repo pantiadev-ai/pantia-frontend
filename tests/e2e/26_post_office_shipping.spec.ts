@@ -520,7 +520,8 @@ test.describe("郵便局留めと配送方法", () => {
     await page.getByLabel("取り消す理由").fill("在庫の都合（試験）");
     await page.getByRole("button", { name: "取り消して返金する" }).click();
     await expect(formAlert(page)).toContainText("取り消しで動く額が、確かめたときから変わりました");
-    const shownNow = `出品者の負担 ${yen(clawed)} は、同じ箱の完了した注文の売上から差し引きます`;
+    const [nb] = await sql<{ no: number }>(`select order_no as no from public.orders where id = ${lit(ob)}`);
+    const shownNow = `出品者の負担 ${yen(clawed)} は、同じ箱の完了した注文 #${nb.no} の売上から差し引きます`;
     await expect(page.getByTestId("cancel-note")).toContainText(shownNow);
     if (Number(now.chg) > clawed) await expect(page.getByTestId("cancel-note")).toContainText(`出品者の負担のうち ${yen(Number(now.chg) - clawed)} は運営が負担します`);
     expect(await status(oc)).toBe("paid");
@@ -530,6 +531,71 @@ test.describe("郵便局留めと配送方法", () => {
     const dialog = new Promise<string>((resolve) => page.once("dialog", (d) => resolve(d.message())));
     await page.getByRole("button", { name: "取り消して返金する" }).click();
     expect(await dialog).toContain(shownNow);
+    await expect.poll(() => status(oc)).toBe("cancelled");
+    expect(await ledger()).toBe(before - clawed);
+  });
+
+  test("管理の画面を開いたあとに同じ箱の注文が取り消されると、運営の取り消しも動く額が変わったと止めて今の額を見せ、確かめ直してから取り消す（5回目の再点検 P1）", async ({
+    page,
+    context,
+  }) => {
+    const { seller, buyer } = await freshPair();
+    const a = await seedListing(seller, { price: 4000, set: "anonymous_only = true" });
+    const b = await seedListing(seller, { price: 500 });
+    const c = await seedListing(seller, { price: 500 });
+    // 前の試験と同じ箱（出品者の「代理配送で送る」・着払い）。¥4,000 に出品者の負担が付き、¥500 の1つ（b）だけ取引完了
+    const items = JSON.stringify([
+      { listing_id: a, options: {}, ship: "yupack_cod", ship_fee: 0 },
+      { listing_id: b, options: { anonymous: true }, ship: "yupack_cod", ship_fee: 0 },
+      { listing_id: c, options: { anonymous: true }, ship: "yupack_cod", ship_fee: 0 },
+    ]);
+    const home = JSON.stringify({ delivery: "home", ...ADDRESS });
+    const [co] = await sql<{ group_id: string; total: number; ids: string[] }>(`
+      with c as (select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'mock', ${lit(home)}::jsonb) as r)
+      select r ->> 'group_id' as group_id, (r ->> 'total')::int as total, array(select jsonb_array_elements_text(r -> 'order_ids')) as ids from c`);
+    const [m] = await sql<{ r: string }>(`select public.mark_group_paid(${lit(co.group_id)}, 'e2e', ${Number(co.total)}) as r`);
+    expect(m.r).toBe("paid");
+    const [oa, ob, oc] = co.ids;
+    await sql(`update public.orders set status = 'shipped', shipped_at = now() where id = ${lit(ob)}`);
+    await sql(`select public.finish_order(${lit(ob)}, false)`);
+    const ledger = async () =>
+      Number((await sql<{ s: number }>(`select coalesce(sum(amount), 0)::int as s from public.ledger_entries where order_id = ${lit(ob)}`))[0]?.s);
+    const status = async (id: string) => (await sql<{ status: string }>(`select status from public.orders where id = ${lit(id)}`))[0]?.status;
+    const [cRow] = await sql<{ total: number }>(`select total from public.orders where id = ${lit(oc)}`);
+
+    // 管理の画面で ¥500（c）を開いたときは何も移らない（全額の返金）
+    await asAdmin(context);
+    await page.goto(`/admin/orders/${oc}`);
+    await page.getByRole("button", { name: "注文をキャンセル" }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByTestId("action-body")).toContainText(`支払い済みの ${yen(Number(cRow.total))} を購入者に返金し`);
+    await modal.getByLabel(/キャンセルの理由/).fill("運営の判断（試験）");
+
+    // その間に、出品者が前の呼び方（見せた額なし）で ¥4,000 を取り消す: 出品者の負担が c へ移り、残りは完了した b の売上から引く
+    const claims = JSON.stringify({ sub: seller.id, role: "authenticated" });
+    await sql(`begin;
+      select set_config('request.jwt.claims', ${lit(claims)}, true);
+      set local role authenticated;
+      select public.seller_cancel_order(${lit(oa)}, '在庫の都合（試験）');
+      commit;`);
+    expect(await status(oa)).toBe("cancelled");
+    const [now] = await sql<{ chg: number }>(`select seller_charge as chg from public.orders where id = ${lit(oc)}`);
+    const before = await ledger();
+    const clawed = Math.min(Number(now.chg), before);
+    expect(clawed).toBeGreaterThan(0);
+
+    // 古い確認のまま押す: 確認に出ていない額（完了した b の売上から引く）は動かさず、今の額を見せて止める
+    await modal.getByRole("button", { name: "キャンセルする" }).click();
+    await expect(modal.getByRole("alert")).toContainText("取り消しで動く額が、確かめたときから変わりました");
+    const [nb] = await sql<{ no: number }>(`select order_no as no from public.orders where id = ${lit(ob)}`);
+    const shownNow = `出品者の負担 ${yen(clawed)} は、同じ箱の完了した注文 #${nb.no} の売上から差し引きます`;
+    await expect(modal.getByTestId("action-body")).toContainText(shownNow);
+    if (Number(now.chg) > clawed) await expect(modal.getByTestId("action-body")).toContainText(`出品者の負担のうち ${yen(Number(now.chg) - clawed)} は運営が負担します`);
+    expect(await status(oc)).toBe("paid");
+    expect(await ledger()).toBe(before);
+
+    // 今の額で確かめ直すと取り消せる
+    await modal.getByRole("button", { name: "キャンセルする" }).click();
     await expect.poll(() => status(oc)).toBe("cancelled");
     expect(await ledger()).toBe(before - clawed);
   });

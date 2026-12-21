@@ -457,7 +457,8 @@ test.describe("注文の見え方と権限", () => {
     });
     await transferOn();
     try {
-      const items = JSON.stringify([{ listing_id: id, options: { anonymous: true, extras: ["e2ephoto"] } }]);
+      // 配送方法は代理配送＋着払い（送料 0。合計は商品代金と代理配送料だけ）
+      const items = JSON.stringify([{ listing_id: id, options: { anonymous: true, extras: ["e2ephoto"] }, ship: "yupack_cod" }]);
       const [c] = await sql<{ id: string }>(
         `select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'transfer', ${lit(JSON.stringify(ADDRESS))}::jsonb) -> 'order_ids' ->> 0 as id`,
       );
@@ -485,6 +486,9 @@ test.describe("注文の見え方と権限", () => {
       await expect(kv("商品代金（小計）")).toHaveText("¥4,800");
       await expect(kv(`販売手数料（${Math.round(o.fee_rate * 1000) / 10}%）`)).toHaveText(`−¥${o.fee.toLocaleString("ja-JP")}`);
       await expect(kv("入金額")).toHaveText(`¥${o.seller_net.toLocaleString("ja-JP")}`);
+      // 入金待ちでも配送方法の名前を出す（「お届け先」の欄は入金のあと。5回目の再点検 P2）
+      await expect(kv("配送方法")).toHaveText("代理配送＋日本郵便 送料着払いゆうパック");
+      await expect(kv("送料（入金額に足す分）")).toHaveText("¥0（着払い）");
       await expect(page.locator("dt").filter({ hasText: /^代理配送料$/ })).toHaveCount(0);
       await expect(
         page.getByText(

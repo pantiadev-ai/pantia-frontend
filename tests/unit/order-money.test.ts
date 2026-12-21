@@ -102,14 +102,17 @@ test("購入者の画面: 着払いは受取時の送料の一言。料金が同
 });
 
 test("出品者の画面: 手数料（率）・足す送料・代理配送の負担・入金額。運営の分は入れない", () => {
+  // 配送方法の名前も出す（入金待ちの出品者には「お届け先」の欄が出ないので、ここが唯一の場所。5回目の再点検 P2）
   assert.deepEqual(sellerMoneyLines(sellerPays, noBox), [
     { label: "販売手数料（15%）", value: "−¥600" },
+    { label: "配送方法", value: "代理配送＋日本郵便 レターパックライト（厚さ3cm以内・4kg以内）" },
     { label: "送料（入金額に足す分）", value: "+¥430" },
     { label: "代理配送の負担", value: "−¥1,030（代理配送料と、運営からお届け先への送料）" },
     { label: "入金額", value: "¥2,800", strong: true },
   ]);
   assert.deepEqual(sellerMoneyLines(buyerPays, noBox), [
     { label: "販売手数料（15%）", value: "−¥600" },
+    { label: "配送方法", value: "代理配送＋日本郵便 レターパックライト（厚さ3cm以内・4kg以内）" },
     { label: "送料（入金額に足す分）", value: "+¥430" },
     { label: "入金額", value: "¥3,830", strong: true },
   ]);
@@ -136,15 +139,21 @@ test("出品者の画面: 店舗 10%・出品者の負担の代理配送＋着�
   };
   assert.deepEqual(sellerMoneyLines(cod, noBox), [
     { label: "販売手数料（10%）", value: "−¥400" },
+    { label: "配送方法", value: "代理配送＋日本郵便 送料着払いゆうパック" },
     { label: "送料（入金額に足す分）", value: "¥0（着払い）" },
     { label: "代理配送の負担", value: "−¥600（代理配送料）" },
     { label: "入金額", value: "¥3,000", strong: true },
   ]);
   assert.equal(splitOrderMoney(cod).operator.total, 1000);
   // 箱の料金が付いていない注文（同じ箱のほかの注文に負担が入っている）
-  assert.deepEqual(sellerMoneyLines({ ...cod, seller_charge: 0, seller_net: 3600 }, { boxed: true, proxyPaidInBox: false }).slice(2, 3), [
+  assert.deepEqual(sellerMoneyLines({ ...cod, seller_charge: 0, seller_net: 3600 }, { boxed: true, proxyPaidInBox: false }).slice(3, 4), [
     { label: "代理配送の負担", value: "¥0（同じ箱の注文に入っています）" },
   ]);
+});
+
+test("出品者の画面: 直接配送の注文は、配送方法の名前だけ（代理配送＋を付けない）", () => {
+  const direct: OrderMoneyRow = { ...buyerPays, anonymous: false, anonymous_by: null, anonymous_fee: 0, shipping_fee: 430, shipping_fee_operator: 0 };
+  assert.deepEqual(sellerMoneyLines(direct, noBox)[1], { label: "配送方法", value: "日本郵便 レターパックライト（厚さ3cm以内・4kg以内）" });
 });
 
 test("売上の画面の1件の内訳は1行（商品代金・販売手数料・足す送料・代理配送の負担・入金額）", () => {

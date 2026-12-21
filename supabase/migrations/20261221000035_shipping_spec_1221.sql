@@ -60,7 +60,8 @@
 --   ・代理配送 × レターパックライトを送る → pantia:bad_ship（同上）
 --   ・直接のライト・ゆうパック着払い → 今までどおり通る（額も同じ。手数料の率は出品者ごとになる）
 --   ・listings.anonymous_only を送らない出品の保存 → 既定の false（今までどおり）
---   ・seller_cancel_order(uuid, text)（確認で見せた額を渡さない）→ 今までどおり取り消す（照らさない）
+--   ・seller_cancel_order(uuid, text)・admin_cancel_order(uuid, uuid, text)（確認で見せた額を渡さない）→ 今までどおり取り消す
+--     （照らさない。同じ箱の注文を id の順に先に押さえるのだけ新しい）
 -- 古い注文の行は書き換えない（足した列は既定の 0・null。古い代理配送の注文の anonymous_by は null = 購入者の負担）
 
 -- -----------------------------------------------------------------------------
@@ -341,6 +342,9 @@ declare
   v_claw  integer := 0;
   v_o     public.orders;
   v_money jsonb;
+  -- 出品者の負担を受けた取引中の注文と、売上から引いた完了した注文（注文ごとの額。取り消しの確認で見せた額と照らす。14）
+  v_moves jsonb := '[]'::jsonb;
+  v_claws jsonb := '[]'::jsonb;
 begin
   if p_to.id is null then
     -- 移す先が無い: 出品者の負担だけを、台帳から差し引く（3・4）。送料と代理配送料は移さない（今までどおり返金する）
@@ -348,7 +352,8 @@ begin
     v_op := 0;
     v_anon := 0;
   elsif p_to.shipment_id is distinct from p_from.shipment_id or p_to.id = p_from.id then
-    return jsonb_build_object('shipping', 0, 'operator', 0, 'anonymous', 0, 'seller_charge', 0, 'clawed', 0, 'waived', 0);
+    return jsonb_build_object('shipping', 0, 'operator', 0, 'anonymous', 0, 'seller_charge', 0, 'clawed', 0, 'waived', 0,
+                              'to', null, 'charges', '[]'::jsonb, 'claws', '[]'::jsonb);
   end if;
   if p_to.id is not null and (v_ship > 0 or v_anon > 0 or v_want > 0) then
     -- 手数料と売上は、出品者の分の送料で出す
@@ -365,6 +370,9 @@ begin
         anonymous_by = case when v_want > 0 then 'seller' else anonymous_by end,
         fee = (v_money ->> 'fee')::integer, seller_net = (v_money ->> 'seller_net')::integer - (p_to.seller_charge + v_chg)
     where id = p_to.id;
+    if v_chg > 0 then
+      v_moves := v_moves || jsonb_build_array(jsonb_build_object('id', p_to.id, 'order_no', p_to.order_no, 'amount', v_chg));
+    end if;
     if v_ship > 0 then
       perform public.audit(p_actor, 'order.shipping_moved', 'order', p_from.id::text,
         jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
@@ -391,6 +399,7 @@ begin
       update public.orders
       set seller_charge = seller_charge + v_add, seller_net = seller_net - v_add, anonymous_by = 'seller'
       where id = v_o.id;
+      v_moves := v_moves || jsonb_build_array(jsonb_build_object('id', v_o.id, 'order_no', v_o.order_no, 'amount', v_add));
       v_chg := v_chg + v_add;
       v_left := v_left - v_add;
     end loop;
@@ -420,6 +429,7 @@ begin
         insert into public.ledger_entries (user_id, kind, amount, order_id, note)
         values (p_from.seller_id, 'adjustment', -v_add, v_o.id,
                 left('注文 #' || p_from.order_no || ' の取り消し: 同じ箱の代理配送の費用', 100));
+        v_claws := v_claws || jsonb_build_array(jsonb_build_object('id', v_o.id, 'order_no', v_o.order_no, 'amount', v_add));
         v_claw := v_claw + v_add;
         v_left := v_left - v_add;
       end loop;
@@ -433,8 +443,11 @@ begin
       jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
                          'seller_charge', v_chg, 'clawed', v_claw, 'waived', v_want - v_chg - v_claw, 'via', p_via));
   end if;
+  -- to は送料・代理配送料の移す先（移したときだけ）、charges・claws は注文ごとの出品者の負担（取り消しの確認と照らす。14）
   return jsonb_build_object('shipping', v_ship, 'operator', case when v_ship > 0 then v_op else 0 end, 'anonymous', v_anon,
-                            'seller_charge', v_chg, 'clawed', v_claw, 'waived', v_want - v_chg - v_claw);
+                            'seller_charge', v_chg, 'clawed', v_claw, 'waived', v_want - v_chg - v_claw,
+                            'to', case when v_ship > 0 or v_anon > 0 then jsonb_build_object('id', p_to.id, 'order_no', p_to.order_no) end,
+                            'charges', v_moves, 'claws', v_claws);
 end;
 $$;
 revoke all on function public.box_fee_give(uuid, public.orders, public.orders, text) from public, anon, authenticated;
@@ -803,7 +816,8 @@ declare
   v_anon   integer;
   v_chg    integer;
 begin
-  perform 1 from public.orders where group_id = p_group for update;
+  -- 押さえる順は id の順（取り消しが同じ箱の注文を id の順に押さえるのとそろえる。14）
+  perform 1 from public.orders where group_id = p_group order by id for update;
   if not found then
     return 'not_found';
   end if;
@@ -1321,17 +1335,72 @@ revoke all on function public.seller_order_money(uuid[]) from public, anon;
 grant execute on function public.seller_order_money(uuid[]) to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 14. 出品者の取り消しで、確認で見せた額と実際に動く額を照らす（4回目の再点検 P1）
+-- 14. 取り消しで、確認で見せた額と実際に動く額を照らす（4回目の再点検 P1・5回目の再点検 P1・P2）
 --   同じ箱の注文を別のタブで開き、片方を取り消すと、もう片方に出品者の負担が移る。古いタブの確認（何も引かない）のまま続けて
---   取り消すと、確認に出ていない額が同じ箱の完了した注文の売上から引かれた。
---   ・画面は確認で見せた額 {shipping, anonymous, seller_charge, clawed, waived, refund}（lib/shipping.ts の CancelShown）を渡す。
---     shipping・anonymous は同じ箱の注文へ移す送料・代理配送料、seller_charge は取引中の注文へ移す出品者の負担、clawed は完了した
---     注文の売上から引く額、waived は運営がかぶる額、refund は返金の額（取り消したあとの total）
---   ・ここは取り消してから（trigger が box_fee_give で動かした額を pantia.cancel_move に残す）実際の額と照らし、1つでも違えば
---     pantia:cancel_changed で止める（例外なので、取り消しも移しも台帳もすべて戻る）。今の額は detail で返す（画面が見せて、もう一度押してもらう）
---   ・前の seller_cancel_order(uuid, text) は、見せた額なし（照らさない）でここを呼ぶ。前のアプリはそれを呼ぶので今までどおり
---   ・中身は 0033 の seller_cancel_order のまま（照らす所を足しただけ）
+--   取り消すと、確認に出ていない額が同じ箱の完了した注文の売上から引かれた。管理の取り消しも同じ。
+--   ・画面は確認で見せた額（lib/shipping.ts の CancelShown）を渡す:
+--       shipping・anonymous: 同じ箱の注文へ移す送料・代理配送料。to: その移す先の注文
+--       seller_charge・charges: 取引中の注文へ移す出品者の負担（合計と、注文ごとの id と額）
+--       clawed・claws: 完了した注文の売上から引く額（合計と、注文ごとの id と額）
+--       waived: 運営がかぶる額。refund: 返金の額（取り消したあとの total）
+--   ・取り消してから（trigger が box_fee_give で動かした額を pantia.cancel_move に残す）実際の額と照らし、1つでも違えば
+--     pantia:cancel_changed で止める（例外なので、取り消しも移しも台帳もすべて戻る）。合計だけでなく、移す先と注文ごとの額も照らす
+--     （3件の箱で別のタブから2件目を取り消すと、合計は同じまま移す先が変わる）。今の額は detail で返す（画面が見せて、もう一度押してもらう）
+--   ・取り消す注文を押さえる前に、同じ箱の注文を id の順に押さえる（箱ごとに一列。負担を分けた2件を同時に取り消すと、それぞれが自分を
+--     押さえてから相手を待って片方が落ちた）。mark_group_paid も id の順にした（7）
+--   ・前の seller_cancel_order(uuid, text)・admin_cancel_order(uuid, uuid, text) は、見せた額なし（照らさない）でここを呼ぶ。
+--     前のアプリはそれを呼ぶので今までどおり（箱を押さえる順だけ新しくなる）
+--   ・中身は 0033 の seller_cancel_order・admin_cancel_order のまま（押さえる所と照らす所を足しただけ）
 -- -----------------------------------------------------------------------------
+-- 見せた額を比べる形にそろえる（額は文字で比べる。注文ごとの物は id の順に並べ、番号などの見せるだけの物は落とす）
+create or replace function public.cancel_shown_norm(p jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'shipping', p ->> 'shipping', 'anonymous', p ->> 'anonymous', 'seller_charge', p ->> 'seller_charge',
+    'clawed', p ->> 'clawed', 'waived', p ->> 'waived', 'refund', p ->> 'refund',
+    'to', case when jsonb_typeof(p -> 'to') = 'object' then p -> 'to' ->> 'id' end,
+    'charges', (select coalesce(jsonb_agg(jsonb_build_object('id', e ->> 'id', 'amount', e ->> 'amount') order by e ->> 'id', e ->> 'amount'), '[]'::jsonb)
+                from jsonb_array_elements(case when jsonb_typeof(p -> 'charges') = 'array' then p -> 'charges' else '[]'::jsonb end) e),
+    'claws', (select coalesce(jsonb_agg(jsonb_build_object('id', e ->> 'id', 'amount', e ->> 'amount') order by e ->> 'id', e ->> 'amount'), '[]'::jsonb)
+              from jsonb_array_elements(case when jsonb_typeof(p -> 'claws') = 'array' then p -> 'claws' else '[]'::jsonb end) e));
+$$;
+revoke all on function public.cancel_shown_norm(jsonb) from public, anon, authenticated;
+
+-- 取り消しの update のあとに呼ぶ。p_shown が null（前の呼び方）なら照らさない
+create or replace function public.cancel_shown_check(p_shown jsonb, p_refund integer)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_mv  jsonb;
+  v_now jsonb;
+begin
+  if p_shown is null then
+    return;
+  end if;
+  v_mv := coalesce(nullif(current_setting('pantia.cancel_move', true), '')::jsonb, '{}'::jsonb);
+  v_now := jsonb_build_object(
+    'shipping', coalesce((v_mv ->> 'shipping')::integer, 0),
+    'anonymous', coalesce((v_mv ->> 'anonymous')::integer, 0),
+    'seller_charge', coalesce((v_mv ->> 'seller_charge')::integer, 0),
+    'clawed', coalesce((v_mv ->> 'clawed')::integer, 0),
+    'waived', coalesce((v_mv ->> 'waived')::integer, 0),
+    'refund', p_refund,
+    'to', case when jsonb_typeof(v_mv -> 'to') = 'object' then v_mv -> 'to' end,
+    'charges', coalesce(v_mv -> 'charges', '[]'::jsonb),
+    'claws', coalesce(v_mv -> 'claws', '[]'::jsonb));
+  if public.cancel_shown_norm(p_shown) is distinct from public.cancel_shown_norm(v_now) then
+    raise exception 'pantia:cancel_changed' using errcode = '22023', detail = v_now::text;
+  end if;
+end;
+$$;
+revoke all on function public.cancel_shown_check(jsonb, integer) from public, anon, authenticated;
+
 create or replace function public.seller_cancel_order_shown(p_order uuid, p_reason text, p_shown jsonb)
 returns void
 language plpgsql
@@ -1341,8 +1410,6 @@ as $$
 declare
   v_was public.orders;
   v_o   public.orders;
-  v_mv  jsonb;
-  v_now jsonb;
 begin
   if char_length(btrim(coalesce(p_reason, ''))) not between 1 and 200 then
     raise exception 'pantia:bad_reason' using errcode = '22023';
@@ -1350,6 +1417,12 @@ begin
   if p_shown is not null and jsonb_typeof(p_shown) <> 'object' then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
+  -- 同じ箱の注文を id の順に先に押さえる（箱ごとに一列にする。5回目の再点検 P2）。自分が出品者の箱だけ
+  perform 1 from public.orders o
+  where o.shipment_id = (select o2.shipment_id from public.orders o2 where o2.id = p_order)
+    and o.seller_id = (select auth.uid())
+  order by o.id
+  for update;
   -- 取り消す前の行（料金が同じ箱の注文へ移ったかを、取り消したあとの行と比べて文にする）
   select * into v_was from public.orders
   where id = p_order and seller_id = (select auth.uid()) and status in ('paid', 'preparing')
@@ -1367,19 +1440,8 @@ begin
   if not found then
     raise exception 'pantia:bad_state';
   end if;
-  if p_shown is not null then
-    v_mv := coalesce(nullif(current_setting('pantia.cancel_move', true), '')::jsonb, '{}'::jsonb);
-    v_now := jsonb_build_object(
-      'shipping', coalesce((v_mv ->> 'shipping')::integer, 0),
-      'anonymous', coalesce((v_mv ->> 'anonymous')::integer, 0),
-      'seller_charge', coalesce((v_mv ->> 'seller_charge')::integer, 0),
-      'clawed', coalesce((v_mv ->> 'clawed')::integer, 0),
-      'waived', coalesce((v_mv ->> 'waived')::integer, 0),
-      'refund', v_o.total);
-    if exists (select 1 from jsonb_each_text(v_now) n where (p_shown ->> n.key) is distinct from n.value) then
-      raise exception 'pantia:cancel_changed' using errcode = '22023', detail = v_now::text;
-    end if;
-  end if;
+  -- 確認で見せた額と、実際に動いた額を照らす（違えば止めて今の額を返す）
+  perform public.cancel_shown_check(p_shown, v_o.total);
   update public.listings set sales_count = greatest(sales_count - 1, 0),
          status = case when status = 'sold'
                         and not exists (select 1 from public.listing_manual_sold m where m.listing_id = v_o.listing_id)
@@ -1411,3 +1473,78 @@ end;
 $$;
 revoke all on function public.seller_cancel_order(uuid, text) from public, anon;
 grant execute on function public.seller_cancel_order(uuid, text) to authenticated;
+
+-- 管理画面の取り消し（0033 の admin_cancel_order のまま。箱を押さえる所と、見せた額を照らす所を足した）
+create or replace function public.admin_cancel_order_shown(p_admin uuid, p_order uuid, p_reason text, p_shown jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_o    public.orders;
+  v_now  public.orders;
+  v_paid boolean;
+begin
+  perform public.assert_admin(p_admin);
+  if char_length(btrim(coalesce(p_reason, ''))) not between 1 and 200 then
+    raise exception 'pantia:bad_reason' using errcode = '22023';
+  end if;
+  if p_shown is not null and jsonb_typeof(p_shown) <> 'object' then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 同じ箱の注文を id の順に先に押さえる（箱ごとに一列にする。取り消す注文を先に押さえると、負担を分けた2件を同時に取り消したとき、
+  -- それぞれが相手を待って片方が落ちる。5回目の再点検 P2）
+  perform 1 from public.orders o
+  where o.shipment_id = (select o2.shipment_id from public.orders o2 where o2.id = p_order)
+  order by o.id
+  for update;
+  select * into v_o from public.orders where id = p_order for update;
+  if not found or v_o.status not in ('pending', 'paid', 'preparing', 'shipped') then
+    raise exception 'pantia:bad_state';
+  end if;
+  v_paid := v_o.status <> 'pending';
+  -- 取り消したあとの行（trigger が箱の料金を移したあとの額。返金するのはこの total）
+  perform set_config('pantia.cancel_move', '', true);
+  update public.orders
+  set status = 'cancelled', cancelled_at = now(), cancel_reason = btrim(p_reason), needs_refund = v_paid
+  where id = p_order
+  returning * into v_now;
+  -- 確認で見せた額と、実際に動いた額を照らす（違えば止めて今の額を返す）
+  perform public.cancel_shown_check(p_shown, v_now.total);
+  if v_paid then
+    update public.listings set sales_count = greatest(sales_count - 1, 0),
+           status = case when status = 'sold'
+                          and not exists (select 1 from public.listing_manual_sold m where m.listing_id = v_o.listing_id)
+                         then 'private' else status end
+    where id = v_o.listing_id;
+    update public.profiles set purchase_count = greatest(purchase_count - 1, 0) where id = v_o.buyer_id;
+    perform public.notify(v_o.seller_id, 'order', '注文が運営によりキャンセルされました', '注文 #' || v_o.order_no || '　' || btrim(p_reason),
+      '/orders/' || v_o.id::text);
+    perform public.post_system_message(v_o.seller_id, v_o.buyer_id, 'system',
+      '注文 #' || v_o.order_no || ' は運営によりキャンセルされました（' || public.refund_notice(v_o, v_now) || '）', v_o.id, v_o.listing_id);
+  end if;
+  perform public.notify(v_o.buyer_id, 'order', '注文がキャンセルされました',
+    '注文 #' || v_o.order_no || case when v_paid then '。' || public.refund_notice(v_o, v_now) || '。' else '' end, '/orders/' || v_o.id::text);
+  perform public.audit(p_admin, 'order.cancel', 'order', p_order::text,
+    jsonb_build_object('order_no', v_o.order_no, 'reason', left(btrim(p_reason), 200), 'refund', v_paid));
+  return jsonb_build_object('order_no', v_o.order_no, 'needs_refund', v_paid, 'payment_method', v_o.payment_method,
+                            'payment_ref', v_o.payment_ref, 'total', v_now.total);
+end;
+$$;
+revoke all on function public.admin_cancel_order_shown(uuid, uuid, text, jsonb) from public, anon, authenticated;
+grant execute on function public.admin_cancel_order_shown(uuid, uuid, text, jsonb) to service_role;
+
+-- 前の呼び方（見せた額なし）。照らさずに取り消す
+create or replace function public.admin_cancel_order(p_admin uuid, p_order uuid, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  return public.admin_cancel_order_shown(p_admin, p_order, p_reason, null);
+end;
+$$;
+revoke all on function public.admin_cancel_order(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.admin_cancel_order(uuid, uuid, text) to service_role;

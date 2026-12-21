@@ -14,16 +14,18 @@ import { z } from "zod";
 import type { SettingsValues } from "@/components/admin/SettingsForm";
 import { SETTINGS_COLUMNS, settingsValuesOf } from "@/components/admin/settings-input";
 import { refundOrder } from "@/lib/adapters/payment";
+import type { RetryResult } from "@/lib/action-result";
 import { actionAdmin, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/admin";
 import { BANNED_WORD_MAX, BANNED_WORDS_MAX, bannedWordsError } from "@/lib/banned-words";
 import { parseBankView, type BankView } from "@/lib/character-bank";
-import { dbCode } from "@/lib/db-errors";
+import { dbCode, dbMessage } from "@/lib/db-errors";
 import { ImageError, processImage, type ImageKind } from "@/lib/images";
 import { INCOMPLETE, ListingSchema, isComplete, listingRow, listingRowError, type ParsedListing } from "@/lib/listing-input";
 import { mailTemplateInput } from "@/lib/mail-templates";
 import { jstLocalToIso, publishedAtError } from "@/lib/published-at";
 import { isUuid } from "@/lib/search";
+import { adminCancelBody, cancelShownText, parseCancelShown, type CancelShown } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 import { publicImageUrl } from "@/lib/storage";
 import { putImage, removeImages, signedUrls, type Bucket } from "@/lib/storage-server";
@@ -642,15 +644,42 @@ export async function unpinRanking(kind: unknown, position: unknown): Promise<Ac
 /* ───────────── 注文・返金 ───────────── */
 
 /** 運営による注文のキャンセル。支払い済みなら、続けて返金を試す */
-export async function cancelOrder(orderId: string, reason: string): Promise<ActionResult> {
-  return runAction(async () => {
+/** JSON の文字（画面の確認で見せた額・DB の detail）を CancelShown として読む。読めなければ null */
+function shownOf(json: unknown): CancelShown | null {
+  if (typeof json !== "string" || json.length > 20_000) return null;
+  try {
+    return parseCancelShown(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+/** 運営の取り消し（→ 返金）。shownJson は確認で見せた額（lib/shipping.ts の CancelShown の JSON）。DB は実際に動く額と照らし、
+    違えば止めて今の額を返す。そのときは確認の文と送る額を今の物に替えて返し、もう一度押してもらう（5回目の再点検 P1・P2） */
+export async function cancelOrder(orderId: string, reason: string, shownJson: string): Promise<ActionResult | RetryResult> {
+  return runAction<undefined>(async () => {
     const v = await begin();
     const input = parse(z.object({ orderId: Id, reason: need(200, "キャンセルの理由") }), { orderId, reason });
-    const { data, error } = await createServiceClient().rpc("admin_cancel_order", {
+    const seen = shownOf(shownJson);
+    if (!seen) throw new ActionError("取り消しの額を確かめられませんでした。ページを読み直してから取り消してください。");
+    const { data, error } = await createServiceClient().rpc("admin_cancel_order_shown", {
       p_admin: v.id,
       p_order: input.orderId,
       p_reason: input.reason,
+      p_shown: seen,
     });
+    if (dbCode(error) === "cancel_changed") {
+      const now = shownOf(error?.details);
+      refresh();
+      // 今の額を読めなければ、ページを読み直してもらう（読み直したときの額で確かめ直す）
+      if (!now) throw new ActionError(dbMessage(error));
+      const retry: RetryResult = {
+        ok: false,
+        error: "取り消しで動く額が、確かめたときから変わりました（同じ箱の注文が変わりました）。上の今の額を確かめて、よければもう一度「キャンセルする」を押してください。",
+        retry: { sub: JSON.stringify(now), body: adminCancelBody(cancelShownText(now), now.refund) },
+      };
+      return retry;
+    }
     adminThrowDb(error);
     const out = record(data);
     const no = typeof out.order_no === "number" ? `#${out.order_no}` : "";

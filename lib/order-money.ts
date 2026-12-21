@@ -12,7 +12,7 @@
 import { feePercentLabel } from "./fee-rate.ts";
 import { yen } from "./format.ts";
 import { operatorShipping, sellerShipping, type ShippingFeeTo } from "./price-estimate.ts";
-import { COD_NOTE, PROXY_FEE_NAME, PROXY_NAME, shipMethodOf, type ProxyBy } from "./shipping.ts";
+import { COD_NOTE, PROXY_FEE_NAME, PROXY_NAME, shipChoiceLabel, shipMethodOf, type ProxyBy } from "./shipping.ts";
 
 /** 注文の行のうち、お金に要る列（DB の列の名前のまま） */
 export type OrderMoneyRow = {
@@ -122,6 +122,8 @@ export function sellerMoneyLines(o: OrderMoneyRow, box: BoxContext): MoneyLine[]
   out.push({ label: `販売手数料（${feePercentLabel(o.fee_rate)}）`, value: `−${yen(o.fee)}` });
   const m = shipMethodOf(o.ship_method);
   if (m) {
+    // 配送方法の名前（入金待ちの出品者には「お届け先」の欄が出ないので、ここにも出す。5回目の再点検 P2）
+    out.push({ label: "配送方法", value: shipChoiceLabel(m, o.anonymous) });
     const value = m.cod
       ? `${yen(0)}（着払い）`
       : o.shipping_fee === 0 && box.boxed

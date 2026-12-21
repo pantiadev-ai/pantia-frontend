@@ -2181,6 +2181,10 @@ export type Database = {
         Args: { p_admin: string; p_order: string; p_reason: string }
         Returns: Json
       }
+      admin_cancel_order_shown: {
+        Args: { p_admin: string; p_order: string; p_reason: string; p_shown: Json }
+        Returns: Json
+      }
       admin_character_bank: {
         Args: { p_admin: string; p_user: string }
         Returns: Json

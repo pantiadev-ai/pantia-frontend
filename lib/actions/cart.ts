@@ -4,6 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
+import { rewriteCartRow } from "@/lib/cart-rewrite";
 import { cartProxyChoice } from "@/lib/checkout-input";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
@@ -89,7 +90,8 @@ export async function updateCartOptions(listingId: string, options: CartOptions)
 }
 
 /** カートで配送を選び直す（出品者が「代理配送で送る」を外した物。proxy = 代理配送にする＝購入者の負担）。
-    ほかのオプションはそのままにして、代理配送の印と見せた区分だけを替える */
+    ほかのオプションはそのままにして、代理配送の印と見せた区分だけを替える。書き戻すのは、読んだときのオプションのままの行だけ
+    （別のタブで替えた有料のオプションを消さない。行が消えた・替わったときは断る。5回目の再点検 P2） */
 export async function rechooseCartProxy(listingId: string, proxy: boolean): Promise<ActionResult> {
   return runAction(async () => {
     // 画面からの値は確かめる（文字の "false"・null・無しで、カートを変えない。4回目の再点検 P2）
@@ -111,13 +113,10 @@ export async function rechooseCartProxy(listingId: string, proxy: boolean): Prom
     const base = row.options && typeof row.options === "object" && !Array.isArray(row.options) ? { ...row.options } : {};
     delete (base as Record<string, unknown>).anonymous;
     const { options: opts, shown } = await checkedOptions(listingId, choice ? { ...base, anonymous: true } : base);
-    const { error } = await supabase
-      .from("cart_items")
-      .update({ options: opts, shown_proxy: shown })
-      .eq("user_id", v.id)
-      .eq("listing_id", listingId);
+    const { error, changed } = await rewriteCartRow(supabase, v.id, listingId, row.options, { options: opts, shown_proxy: shown });
     throwDb(error);
     revalidatePath("/cart");
+    if (changed) throw new ActionError("カートの中身が変わりました。カートを確かめてから、もう一度選んでください。");
     return { ok: true };
   });
 }
