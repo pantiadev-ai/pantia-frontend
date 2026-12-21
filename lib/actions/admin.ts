@@ -973,7 +973,7 @@ const SettingsSchema = z.object({
     .min(0, "手数料率は0%以上にしてください。")
     .max(49.9, "手数料率は49.9%以下にしてください。")
     .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-6, "手数料率は小数第1位までで入れてください。"),
-  anonymousFee: yen(0, 5000, "匿名配送の手数料"),
+  anonymousFee: yen(0, 5000, "代理配送料"),
   videoFee: yen(0, 10000, "動画オプションの料金"),
   extendFeePerDay: yen(0, 10000, "着用日数の延長料金"),
   minPayout: yen(1, 1_000_000, "最低振込額"),
@@ -987,7 +987,7 @@ const SettingsSchema = z.object({
   mailPayout: z.boolean(),
   modSpamFilter: z.boolean(),
   showPresence: z.boolean(),
-  forwardingAddress: optional(300, "匿名配送の転送先"),
+  forwardingAddress: optional(300, "代理配送の送り先"),
   transferEnabled: z.boolean(),
   transferBank: optional(30, "銀行名"),
   transferBranch: optional(30, "支店名"),

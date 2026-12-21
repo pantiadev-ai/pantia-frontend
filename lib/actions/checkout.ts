@@ -6,7 +6,8 @@
    ・決済会社の準備に失敗したら、作った支払い待ちをその場で取り消す（1点物を押さえたままにしない）。
    ・運営の口座への振込（transfer）は決済会社を通さない。create_checkout が振込名義の番号を決め、案内の画面へ移る。
    ・受け取り方（自宅など・郵便局留め）は p_address、配送方法は p_items の物ごとに渡す。送料は create_checkout が
-     発送のまとまり（同じ出品者・匿名配送か）ごとに1回だけ付ける（0030）。
+     発送のまとまり（同じ出品者・代理配送か）ごとに1回だけ付ける（0030）。画面に出した箱の送料も物ごとに "ship_fee" で渡し、
+     DB の額と違えば DB が止める（0035。代理配送＋ライトは2枚分）。
      郵便局留めの受取先は「次回のために保存」しない（保存先は自宅などの1件だけ）。 */
 import { revalidatePath } from "next/cache";
 import {
@@ -38,7 +39,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     assertKyc(v);
     const parsed = parsePlaceInput(input);
     if (!parsed.ok) throw new ActionError(parsed.message);
-    const { listingIds, method, ships, address, saveAddress } = parsed.data;
+    const { listingIds, method, ships, shipFees, address, saveAddress } = parsed.data;
     if (!(await checkoutMethods()).includes(method)) throw new ActionError("この支払い方法は、いまは使えません。");
     const limit = await takeRateLimit([{ rule: RULES.checkoutUser, kind: "user", id: v.id }], { failClosed: true });
     if (!limit.ok) throw new ActionError(limit.message);
@@ -52,11 +53,12 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
       .in("listing_id", ids);
     throwDb(cartErr);
     if (!cart || cart.length !== ids.length) throw new ActionError("カートの中身が変わりました。カートを確かめてください。");
-    // 配送方法は物ごと（同じ箱の物は同じ値。違えば DB が pantia:bad_ship で止める）
+    // 配送方法と画面に出した送料は物ごと（同じ箱の物は同じ値。違えば DB が pantia:bad_ship で止める）
     const items: Json = ids.map((id) => ({
       listing_id: id,
       options: cart.find((c) => c.listing_id === id)?.options ?? {},
       ship: ships[id] ?? null,
+      ship_fee: shipFees[id] ?? null,
     }));
 
     const service = createServiceClient();

@@ -577,6 +577,7 @@ export type Database = {
       listings: {
         Row: {
           anonymous_ok: boolean
+          anonymous_only: boolean
           category: string | null
           color: string | null
           cool_shipping: boolean
@@ -614,6 +615,7 @@ export type Database = {
         }
         Insert: {
           anonymous_ok?: boolean
+          anonymous_only?: boolean
           category?: string | null
           color?: string | null
           cool_shipping?: boolean
@@ -651,6 +653,7 @@ export type Database = {
         }
         Update: {
           anonymous_ok?: boolean
+          anonymous_only?: boolean
           category?: string | null
           color?: string | null
           cool_shipping?: boolean
@@ -1042,6 +1045,7 @@ export type Database = {
           shipped_at: string | null
           shipping_fee: number
           shipping_fee_to: string
+          shipping_fee_operator: number
           single_stock: boolean
           status: string
           subtotal: number
@@ -1090,6 +1094,7 @@ export type Database = {
           shipped_at?: string | null
           shipping_fee?: number
           shipping_fee_to?: string
+          shipping_fee_operator?: number
           single_stock: boolean
           status?: string
           subtotal: number
@@ -1138,6 +1143,7 @@ export type Database = {
           shipped_at?: string | null
           shipping_fee?: number
           shipping_fee_to?: string
+          shipping_fee_operator?: number
           single_stock?: boolean
           status?: string
           subtotal?: number

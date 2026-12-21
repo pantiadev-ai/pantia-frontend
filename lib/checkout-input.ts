@@ -3,10 +3,12 @@
    ・電話番号は、全角を半角にしてから数字だけを残す（前の決まりで通っていた「090.1234.5678」のような書き方も、そのまま通す）。
    ・誤りの文は、最初に違う欄を画面の欄の名前で名指しする（「お届け先を確かめてください」だけだと、どこを直すか分からない）。
    ・受け取り方は「自宅など（home）」と「郵便局留め（post_office）」。書かなければ home（今までの画面と同じ）。
-     郵便局留めは、受取郵便局名・局の郵便番号と住所・受取人の氏名が必須、電話番号は任意。レターパック（プラス・ライト）だけ選べる。
-     DB の create_checkout も同じ決まりで確かめる（supabase/migrations/20261220000030）。
-   ・配送方法（ships）は買う物ごとに必須。値段は DB が配送方法から決める（画面の額は使わない）。
-     匿名配送の箱は着払いを出さない・クール便は箱にクール便の商品があるときだけ、は DB の create_checkout が確かめる
+     郵便局留めは、受取郵便局名・局の郵便番号と住所・受取人の氏名が必須、電話番号は任意。レターパックライトだけ選べる。
+     DB の create_checkout も同じ決まりで確かめる（supabase/migrations/20261220000030・20261221000035）。
+   ・配送方法（ships）は買う物ごとに必須。レターパックプラスは選べない（0035）。値段は DB が配送方法から決める。
+   ・画面に出した箱の送料（shipFees）も買う物ごとに必須。DB は自分の額と違えば pantia:ship_fee_changed で止める
+     （画面の額と決済の額をずらさない。代理配送＋ライトは2枚分。0035）。
+     クール便は箱にクール便の商品があるときだけ・クール便は代理配送にできない、は DB の create_checkout が確かめる
      （ここでは箱の中身を知らない。画面は lib/shipping.ts の shipMethodsFor で絞った物だけ出す）。
    ・サーバーの部品を読まない形にしてある（tests/unit から直に試すため）。 */
 import { z } from "zod";
@@ -68,7 +70,7 @@ const Address = z.preprocess(
 );
 
 const SHIP_MESSAGE = "配送方法を選んでください。";
-const POST_OFFICE_ONLY = "郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。";
+const POST_OFFICE_ONLY = "郵便局留めで選べるのは、レターパックライトだけです。";
 
 const PlaceInput = z
   .object({
@@ -78,14 +80,18 @@ const PlaceInput = z
     // 画面は箱（同じ出品者・匿名配送か）ごとに1つ選ばせ、箱の物に同じ値を入れて送る。未選択なら "" が来る
     address: Address,
     ships: z.record(z.string().refine(isUuid), z.string().pipe(z.enum(SHIP_VALUES))),
+    // 画面に出した箱の送料（出品 id → 額。同じ箱の物は同じ額）
+    shipFees: z.record(z.string().refine(isUuid), z.number().int().min(0).max(100000)),
     saveAddress: z.boolean().optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
     // 買う物の全部に配送方法がある
-    if (v.listingIds.some((id) => !v.ships[id])) ctx.addIssue({ code: "custom", path: ["ships"], message: SHIP_MESSAGE });
+    if (v.listingIds.some((id) => !v.ships[id] || v.shipFees[id] === undefined)) {
+      ctx.addIssue({ code: "custom", path: ["ships"], message: SHIP_MESSAGE });
+    }
     // 買わない物の配送方法は混ぜない
-    if (Object.keys(v.ships).some((id) => !v.listingIds.includes(id))) {
+    if ([...Object.keys(v.ships), ...Object.keys(v.shipFees)].some((id) => !v.listingIds.includes(id))) {
       ctx.addIssue({ code: "custom", path: ["listingIds"], message: "" });
     }
   });
@@ -115,7 +121,7 @@ const POST_OFFICE_MESSAGES: Record<string, string> = {
 
 function messageOf(path: readonly PropertyKey[] | undefined, postOffice: boolean): string {
   const [top, field] = path ?? [];
-  if (top === "ships") return SHIP_MESSAGE;
+  if (top === "ships" || top === "shipFees") return SHIP_MESSAGE;
   if (top !== "address") return "カートの中身と支払い方法を確かめてください。";
   const messages = postOffice ? POST_OFFICE_MESSAGES : FIELD_MESSAGES;
   return (typeof field === "string" && messages[field]) || "お届け先を確かめてください。";

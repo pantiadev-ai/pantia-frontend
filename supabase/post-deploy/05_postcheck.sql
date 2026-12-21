@@ -352,9 +352,10 @@ select 37, '郵便局留めと配送方法（0030）。送料の値・送料の�
          or public.ship_method_fee('letterpack_light') <> 430 or public.ship_method_fee('yamato_cod') <> 0
          or public.ship_method_fee('yamato_cool_cod') <> 0 then 'NG'
        when not public.ship_method_cod('yupack_cod') or not public.ship_method_cod('yamato_cool_cod') or public.ship_method_cod('letterpack_plus') then 'NG'
-       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ。局留めはレターパックだけ・匿名配送は着払いなし・クール便の箱はクールだけ）
-       when not public.ship_method_allowed('letterpack_plus', true, true, false) or public.ship_method_allowed('yupack_cod', true, false, false)
-         or public.ship_method_allowed('yupack_cod', false, true, false) or not public.ship_method_allowed('yupack_cod', false, false, false)
+       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ。局留めはレターパックだけ・クール便の箱はクールだけ）。
+       -- 0035 からはレターパックプラスを選べず、代理配送の着払いを選べる（43 で見る）
+       when not public.ship_method_allowed('letterpack_light', true, true, false) or public.ship_method_allowed('yupack_cod', true, false, false)
+         or not public.ship_method_allowed('yupack_cod', false, false, false)
          or public.ship_method_allowed('letterpack_plus', false, false, true) or not public.ship_method_allowed('yamato_cool_cod', false, false, true)
          or public.ship_method_allowed('yamato_cool_cod', false, false, false) or public.ship_method_allowed('sagawa', false, false, false) then 'NG'
        -- 画面（lib/price-estimate.ts の SHIPPING_FEE_TO）と同じ行き先か
@@ -463,5 +464,58 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or not has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
          or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
+union all
+select 43, '配送仕様書 1221（0035）。レターパックプラスは選べない。代理配送のライトは2枚分（出品者の分と運営の分）で、代理配送の着払いを選べる。値は画面（lib/shipping.ts）と同じ。送料のうち運営の分の列と売上の決まり。「代理配送のみ」とクール便は一緒に付けられない。部品は search_path を固定して画面から呼べない',
+  case when to_regprocedure('public.ship_method_offered(text)') is null or to_regprocedure('public.ship_box_fee(text,boolean)') is null
+         or to_regprocedure('public.ship_operator_fee(text,boolean)') is null then 'NG'
+       -- 画面（lib/shipping.ts の SHIP_METHODS・boxShipFee・operatorShipFee）と同じ値
+       when public.ship_method_offered('letterpack_plus') or not public.ship_method_offered('letterpack_light')
+         or not public.ship_method_offered('yupack_cod') or not public.ship_method_offered('yamato_cod')
+         or not public.ship_method_offered('yamato_cool_cod') or public.ship_method_offered('sagawa') or public.ship_method_offered(null) then 'NG'
+       when public.ship_box_fee('letterpack_light', false) <> 430 or public.ship_box_fee('letterpack_light', true) <> 860
+         or public.ship_box_fee('yupack_cod', true) <> 0 or public.ship_box_fee('yamato_cod', false) <> 0 or public.ship_box_fee(null, true) <> 0 then 'NG'
+       when public.ship_operator_fee('letterpack_light', false) <> 0 or public.ship_operator_fee('letterpack_light', true) <> 430
+         or public.ship_operator_fee('yupack_cod', true) <> 0 then 'NG'
+       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ）
+       when public.ship_method_allowed('letterpack_plus', false, false, false) or public.ship_method_allowed('letterpack_plus', true, true, false)
+         or not public.ship_method_allowed('yupack_cod', false, true, false) or not public.ship_method_allowed('yamato_cod', false, true, false)
+         or public.ship_method_allowed('yupack_cod', true, true, false) or not public.ship_method_allowed('letterpack_light', true, true, false)
+         or public.ship_method_allowed('yamato_cool_cod', false, true, true) or public.ship_method_allowed(null, false, true, true) then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                          and column_name = 'shipping_fee_operator' and is_nullable = 'NO' and column_default = '0')
+         or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'listings'
+                          and column_name = 'anonymous_only' and is_nullable = 'NO' and column_default = 'false') then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.orders'::regclass
+               and conname in ('orders_shipping_fee_operator_check', 'orders_seller_net_ok')) <> 2
+         or (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'public.orders'::regclass and conname = 'orders_seller_net_ok')
+              not like '%shipping_fee_operator%'
+         or not exists (select 1 from pg_constraint where conrelid = 'public.listings'::regclass and conname = 'listings_anonymous_only_cool') then 'NG'
+       -- 古い注文は運営の分 0（書き換えていない）。運営の分は送料を超えない
+       when exists (select 1 from public.orders where shipping_fee_operator > shipping_fee or shipping_fee_operator < 0) then 'NG'
+       when not has_column_privilege('authenticated', 'public.orders', 'shipping_fee_operator', 'SELECT')
+         or has_column_privilege('authenticated', 'public.orders', 'shipping_fee_operator', 'UPDATE')
+         or not has_column_privilege('authenticated', 'public.listings', 'anonymous_only', 'UPDATE')
+         or not has_column_privilege('authenticated', 'public.listings', 'anonymous_only', 'INSERT') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.ship_method_offered(text)'), to_regprocedure('public.ship_box_fee(text,boolean)'),
+                      to_regprocedure('public.ship_operator_fee(text,boolean)'), to_regprocedure('public.ship_method_allowed(text,boolean,boolean,boolean)'),
+                      to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when has_function_privilege('anon', 'public.ship_box_fee(text,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_box_fee(text,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_operator_fee(text,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_method_offered(text)', 'EXECUTE') then 'NG'
+       -- create_checkout が箱の送料と運営の分を付け、画面に出した送料を確かめる。取り消し・遅れた入金で運営の分も移す
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%ship_box_fee(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%ship_operator_fee(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:ship_fee_changed%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%shipping_fee_operator%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%shipping_fee_operator%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%shipping_fee_operator%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_operator%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%shipping_fee_operator%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%anonymous_only%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) like '%anonymous_ok%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) like '%匿名配送%' then 'NG'
        else 'OK' end, ''
 order by no;

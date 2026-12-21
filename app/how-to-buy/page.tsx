@@ -10,7 +10,19 @@ import { MAX_PER_CHECKOUT } from "@/lib/commerce";
 import { publicEnv } from "@/lib/env";
 import { yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
-import { ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor, SHIP_METHODS, shipFeeText, shippingChargeText } from "@/lib/shipping";
+import {
+  ANONYMOUS_FEE_PER_BOX_SHORT,
+  COD_NOTE,
+  LIGHT_FEE,
+  OFFERED_SHIP_METHODS,
+  PROXY_FEE_NAME,
+  autoCompleteDaysFor,
+  boxShipFee,
+  shipChoiceLabel,
+  shipFeeText,
+  shipMethodsFor,
+  shippingChargeText,
+} from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 import { loadTransferAccount, type TransferAccount } from "@/lib/transfer-account";
 
@@ -20,7 +32,7 @@ export const metadata: Metadata = {
 };
 
 /** このページの最終更新日（文を変えたらここを直す） */
-const UPDATED = "2026年12月7日";
+const UPDATED = "2026年12月21日";
 
 /** 先方の文の問い合わせ窓口（スプレッドシートのまま） */
 const CONTACT_MAIL = "info@pan-tia.com";
@@ -34,6 +46,15 @@ const TOC = [
   { id: "step6", label: "STEP 6. 受け取りの連絡" },
   { id: "faq", label: "よくある質問" },
 ];
+
+/** 送料の例に使う商品の値段（配送仕様書 2026-12-21 の例と同じ 4,000円） */
+const EXAMPLE_PRICE = 4000;
+
+/** 代理配送で選べる配送方法（クール便でない箱・自宅で受け取るとき。決まりは lib/shipping.ts の shipAllowed） */
+const proxyShips = shipMethodsFor("home", { anonymous: true, cool: false });
+
+/** 代理配送＋レターパックライトの箱の送料（2枚分） */
+const proxyLightFee = boxShipFee("letterpack_light", true);
 
 /** 振込先。振込を受け付けているときだけ読む。読めないときは案内の画面とメールに任せる（ページは出す） */
 async function transferAccount(on: boolean): Promise<TransferAccount | null> {
@@ -137,7 +158,7 @@ export default async function HowToBuyPage() {
         <RuleList>
           <Rule kind="ok">着用日数・サイズ・素材・色・商品説明</Rule>
           <Rule kind="ok">価格（税込）。ほかにかかるのは、選んだオプションの料金と、購入の手続きで選ぶ配送方法の送料です（着払いは受け取りのときに払います）</Rule>
-          <Rule kind="ok">発送方法（匿名配送ができるか）と発送目安</Rule>
+          <Rule kind="ok">発送方法（「代理配送のみ」の商品か・クール便か）と発送目安</Rule>
           <Rule kind="note">
             「この商品は購入の前に、出品者へメッセージでの相談が必要です」と書かれた商品は、「出品者に相談する」からメッセージを送り、出品者の返信があってから購入できます
           </Rule>
@@ -149,7 +170,7 @@ export default async function HowToBuyPage() {
           steps={[
             {
               title: "着用日数とオプションを選んで「今すぐ購入する」",
-              desc: `商品ページで着用日数とオプションを選び、「今すぐ購入する」を押します。いくつかまとめて買うときは「カートに入れる」で集め、カートの「購入手続きへ」から進みます（1回に${MAX_PER_CHECKOUT}点まで）。`,
+              desc: `商品ページで着用日数とオプション（代理配送にするかもここで選びます。「代理配送のみ」の商品は代理配送に決まっています）を選び、「今すぐ購入する」を押します。いくつかまとめて買うときは「カートに入れる」で集め、カートの「購入手続きへ」から進みます（1回に${MAX_PER_CHECKOUT}点まで）。`,
             },
             {
               title: "受け取り方とお届け先を入力する",
@@ -157,7 +178,7 @@ export default async function HowToBuyPage() {
             },
             {
               title: "配送方法を選ぶ",
-              desc: "配送方法は、出品者ごとの箱に1つ選びます。選ぶと、送料を足したお支払い合計が出ます。同じ出品者の商品は1つの箱で届き、送料は1回です。郵便局留めと匿名配送の商品はレターパック（プラス・ライト）だけ、クール便の商品はクール ヤマト宅急便だけ選べます（クール便の商品は、匿名配送・郵便局留めでは買えません）。",
+              desc: "配送方法は、出品者ごとの箱に1つ選びます。選ぶと、送料を足したお支払い合計が出ます。同じ出品者の商品は1つの箱で届き、送料は1回です（代理配送の商品は別の箱）。郵便局留めはレターパックライトだけ、クール便の商品はクール ヤマト宅急便だけ選べます（クール便の商品は、代理配送・郵便局留めでは買えません）。",
             },
             {
               title: "お支払い方法を選んで確定する",
@@ -167,7 +188,7 @@ export default async function HowToBuyPage() {
         />
         <Sub title="選べるオプション">
           <div className="prose">
-            <p>出品者が受け付けている商品だけ選べます。料金は、商品の代金と一緒にお支払いいただきます。</p>
+            <p>出品者が受け付けている商品だけ選べます（代理配送は、クール便でないどの商品でも選べます）。料金は、商品の代金と一緒にお支払いいただきます。</p>
           </div>
           <RuleList>
             <Rule kind="ok" icon="📅">
@@ -178,8 +199,8 @@ export default async function HowToBuyPage() {
               {yen(s.videoFee)}
             </Rule>
             <Rule kind="ok" icon="📦">
-              <strong>匿名配送：</strong>
-              {yen(s.anonymousFee)}（{ANONYMOUS_FEE_PER_BOX_SHORT}。出品者に購入者の住所が見えず、届く荷物の差出人は「代行センター」になります）
+              <strong>代理配送：</strong>
+              {PROXY_FEE_NAME} {yen(s.anonymousFee)}（{ANONYMOUS_FEE_PER_BOX_SHORT}。運営の送り先を経由して届けるので、出品者に購入者の名前・住所が見えず、届く荷物の差出人は「代行センター」になります）
             </Rule>
             <Rule kind="ok" icon="📸">
               <strong>着用写真・手紙同封：</strong>無料
@@ -191,15 +212,42 @@ export default async function HowToBuyPage() {
         </Sub>
         <Sub title="配送方法と送料">
           <RuleList>
-            {SHIP_METHODS.map((m) => (
+            {OFFERED_SHIP_METHODS.map((m) => (
               <Rule key={m.value} kind="ok" icon="🚚">
                 <strong>{m.label}：</strong>
                 {shipFeeText(m)}
               </Rule>
             ))}
+            {proxyShips.map((m) => (
+              <Rule key={`proxy-${m.value}`} kind="ok" icon="📦">
+                <strong>{shipChoiceLabel(m, true)}：</strong>
+                {PROXY_FEE_NAME} {yen(s.anonymousFee)} ＋ {shipFeeText(m, true)}
+              </Rule>
+            ))}
           </RuleList>
           <div className="prose" style={{ marginTop: 10 }}>
             <p>{shippingChargeText()}。</p>
+            <p>代理配送＋着払いのときは、出品者は運営の送り先へ着払いで送ります（出品者の負担はありません）。</p>
+            <p>例えば{yen(EXAMPLE_PRICE)}の商品1点なら、お支払いは次のとおりです。</p>
+          </div>
+          <Table
+            head={["配送方法", "商品の代金と一緒に払う額", "受け取りのとき"]}
+            rows={[
+              ["着払い", yen(EXAMPLE_PRICE), COD_NOTE],
+              ["レターパックライト", `${yen(EXAMPLE_PRICE + LIGHT_FEE)}（送料 ${yen(LIGHT_FEE)}）`, "なし"],
+              ["代理配送＋着払い", `${yen(EXAMPLE_PRICE + s.anonymousFee)}（${PROXY_FEE_NAME} ${yen(s.anonymousFee)}）`, COD_NOTE],
+              [
+                "代理配送＋レターパックライト",
+                `${yen(EXAMPLE_PRICE + s.anonymousFee + proxyLightFee)}（${PROXY_FEE_NAME} ${yen(s.anonymousFee)}・送料 ${yen(proxyLightFee)}）`,
+                "なし",
+              ],
+            ]}
+          />
+          <div className="prose" style={{ marginTop: 10 }}>
+            <p>
+              同じ出品者の{yen(EXAMPLE_PRICE)}の商品2点を、代理配送＋レターパックライトでまとめて買うと、
+              {yen(EXAMPLE_PRICE * 2 + s.anonymousFee + proxyLightFee)}です（送料と{PROXY_FEE_NAME}は1つの箱に1回）。
+            </p>
           </div>
         </Sub>
         <Sub title="お支払い方法">
@@ -287,7 +335,7 @@ export default async function HowToBuyPage() {
         />
         <RuleList>
           <Rule kind="note">入金を確かめるまで、商品は発送されません</Rule>
-          <Rule kind="note">匿名配送を選んだときは、代行センターから届きます（荷物の差出人は「代行センター」）</Rule>
+          <Rule kind="note">代理配送を選んだときは、代行センターから届きます（荷物の差出人は「代行センター」）。代理配送＋着払いのときは、受け取りのときに着払いの送料を払います</Rule>
         </RuleList>
       </Section>
 
@@ -321,7 +369,7 @@ export default async function HowToBuyPage() {
               の「注文を取り消す」から、ご自身で取り消せます。お支払いの期限を過ぎた注文も、自動で取り消されます。
             </p>
             <p>
-              お支払いのあとは、商品の性質上、お客さまのご都合によるキャンセル・返品・交換は原則お受けできません（発送の前であれば、出品者の同意のもとで対応を検討しますが、お約束はできません）。商品説明をよくご確認のうえ、ご購入ください。出品者が発送の前に注文を取り消した場合は、その注文の代金を返金します（同じ箱のほかの注文が届くときは、送料・匿名配送の料金はそちらに移ります。
+              お支払いのあとは、商品の性質上、お客さまのご都合によるキャンセル・返品・交換は原則お受けできません（発送の前であれば、出品者の同意のもとで対応を検討しますが、お約束はできません）。商品説明をよくご確認のうえ、ご購入ください。出品者が発送の前に注文を取り消した場合は、その注文の代金を返金します（同じ箱のほかの注文が届くときは、送料・{PROXY_FEE_NAME}はそちらに移ります。
               <Link href="/terms#s9">利用規約 9</Link>）。
             </p>
           </Q>

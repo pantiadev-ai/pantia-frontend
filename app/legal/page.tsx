@@ -5,7 +5,7 @@ import { Hero, Section, StaticShell, Table } from "@/components/static/StaticPar
 import { payLimitText, payMethods } from "@/components/static/facts";
 import { yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
-import { ANONYMOUS_FEE_PER_BOX_SHORT, shippingChargeText } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX_SHORT, PROXY_FEE_NAME, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -34,7 +34,7 @@ export default async function LegalPage() {
       <Hero icon="🏢" title="特定商取引法に基づく表記" updated={`最終更新：${LEGAL_UPDATED}`}>
         {SITE_NAME}は、出品者と購入者をつなぐ個人間取引の場です。
         <br />
-        各商品の販売者は、それぞれの出品者です。運営会社は、取引の場とサービス手数料・匿名配送にかかわる役務を提供します。
+        各商品の販売者は、それぞれの出品者です。運営会社は、取引の場とサービス手数料・代理配送にかかわる役務を提供します。
       </Hero>
 
       <Section id="l1" num={1} icon="🏢" title="運営者の情報">
@@ -59,7 +59,7 @@ export default async function LegalPage() {
             ["販売価格", "各商品ページに表示した金額（出品者が決めます）"],
             [
               "商品代金以外の料金",
-              `オプションを選んだ場合のみ：着用日数の延長 1日${yen(s.extendFeePerDay)}、動画 ${yen(s.videoFee)}、匿名配送 ${yen(s.anonymousFee)}（${ANONYMOUS_FEE_PER_BOX_SHORT}）。${shippingChargeText()}。インターネットの通信料はお客さまのご負担です`,
+              `オプションを選んだ場合のみ：着用日数の延長 1日${yen(s.extendFeePerDay)}、動画 ${yen(s.videoFee)}、代理配送を選んだときの${PROXY_FEE_NAME} ${yen(s.anonymousFee)}（${ANONYMOUS_FEE_PER_BOX_SHORT}）。${shippingChargeText()}。インターネットの通信料はお客さまのご負担です`,
             ],
             ["支払い方法", methods || "ただいま準備中です"],
             ["支払いの時期", payLimit ? `注文のときにお支払いください（期限：${payLimit}）` : "注文のときにお支払いください"],

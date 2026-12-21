@@ -1,5 +1,6 @@
 /* 運営の設定のうち、誰でも読める列（手数料・最低振込額・メンテナンス中・お知らせ）。
-   匿名配送の転送先などの非公開の列は、ここでは読まない（列の権限も無い）。 */
+   代理配送（DB の名前は匿名配送）の送り先（forwarding_address）などの非公開の列は、ここでは読まない（列の権限も無い）。
+   anonymousFee は代理配送料（site_settings.anonymous_fee）。 */
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";

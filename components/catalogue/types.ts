@@ -45,6 +45,8 @@ export type Quote = {
   basePrice: number;
   wornSurcharge: number;
   videoFee: number;
+  /** 代理配送か（「代理配送のみ」の商品は選ばなくても true。0035） */
+  anonymous: boolean;
   anonymousFee: number;
   /** 選んだ有料オプション（名前と料金は DB が出品から写した物） */
   extras: PaidOption[];

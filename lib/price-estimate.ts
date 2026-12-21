@@ -1,11 +1,13 @@
 /* 出品のフォームの「価格設定」の見込み。式は DB の listing_quote と place_order と同じ:
    小計 = 販売価格 ＋ 延長（日数 × 1日の料金）＋ 動画 ＋ 選ばれた有料オプション、手数料 = round(小計 × 率)。
    どのオプションを選ぶかは購入者が決めるので、「何も選ばれない」〜「全部選ばれた」の幅で出す。
-   匿名配送の料金は運営に入るので、出品者の受け取り額には入れない。
+   代理配送料は運営に入るので、出品者の受け取り額には入れない。
    送料（購入の手続きで購入者が選ぶ配送方法の料金）の行き先は SHIPPING_FEE_TO と orderMoney の1か所で分ける。
-   DB の public.shipping_fee_to と public.order_money（supabase/migrations/20261220000030）と同じ値・同じ分かれ道にする。 */
+   DB の public.shipping_fee_to と public.order_money（supabase/migrations/20261220000030）と同じ値・同じ分かれ道にする。
+   代理配送＋ライトの送料（2枚分）のうち運営の分（1枚分）は、出品者の売上に入れない（0035。orders.shipping_fee_operator）。
+   orderMoney に渡す送料は「出品者の分」（送料 − 運営の分）。 */
 import { yen } from "./format.ts";
-import { SHIP_METHODS } from "./shipping.ts";
+import { LIGHT_FEE, PROXY_NAME } from "./shipping.ts";
 
 /** 送料の行き先。"seller"（出品者の売上に入れ、販売手数料はかけない）に決定（2026-12-20 社長）。
     替えるときは DB の public.shipping_fee_to() も同じ値にする（postcheck 37・tests/unit/price-estimate.test.ts・supabase/tests/22 が見張る）
@@ -14,7 +16,8 @@ import { SHIP_METHODS } from "./shipping.ts";
 export type ShippingFeeTo = "seller" | "seller_fee" | "operator";
 export const SHIPPING_FEE_TO: ShippingFeeTo = "seller";
 
-/** 1件の注文の手数料と売上（DB の order_money と同じ式）。小計は送料・匿名配送を含まない */
+/** 1件の注文の手数料と売上（DB の order_money と同じ式）。小計は送料・代理配送料を含まない。
+    shippingFee は送料のうち出品者の分（代理配送の運営の分は引いてから渡す） */
 export function orderMoney(
   input: { subtotal: number; shippingFee: number; feeRate: number },
   to: ShippingFeeTo = SHIPPING_FEE_TO,
@@ -29,18 +32,24 @@ export function orderMoney(
   return { fee, sellerNet: subtotal - fee + shippingFee };
 }
 
-/** 運営が受け取る送料（行き先が運営のときだけ。注文に写した行き先を渡す） */
-export function operatorShipping(shippingFee: number, to: ShippingFeeTo): number {
-  return to === "operator" ? shippingFee : 0;
+/** 運営が受け取る送料（注文に写した行き先と、送料のうち運営の分を渡す）。
+    行き先が運営なら送料の全部、ほかは代理配送の運営の分（0035） */
+export function operatorShipping(shippingFee: number, to: ShippingFeeTo, operatorPart = 0): number {
+  return to === "operator" ? shippingFee : Math.min(Math.max(operatorPart, 0), shippingFee);
 }
 
-/** 出品の画面の「価格設定」の下に出す、送料の一言 */
+/** 出品者の売上に入る送料（注文の送料から、運営が受け取る分を引いた額） */
+export function sellerShipping(shippingFee: number, to: ShippingFeeTo, operatorPart = 0): number {
+  return shippingFee - operatorShipping(shippingFee, to, operatorPart);
+}
+
+/** 出品の画面の「価格設定」の下に出す、送料の一言（配送仕様書 2026-12-21: 足すのは販売者が使うライト1枚分だけ） */
 export function shippingNetNote(to: ShippingFeeTo = SHIPPING_FEE_TO): string {
-  // 送料のかかる配送方法の額（今はレターパックの ¥600・¥430）
-  const fees = SHIP_METHODS.filter((m) => !m.cod).map((m) => yen(m.fee)).join("・");
-  if (to === "seller_fee") return `購入者がレターパックを選ぶと、送料（${fees}）が受け取り額に足されます（同じ率の手数料がかかります）。着払いは受け取りのときに購入者が払います。`;
-  if (to === "operator") return `レターパックの送料（${fees}）は運営が受け取り、受け取り額には入りません。着払いは受け取りのときに購入者が払います。`;
-  return `購入者がレターパックを選ぶと、送料（${fees}）が受け取り額に足されます（手数料はかかりません）。着払いは受け取りのときに購入者が払います。`;
+  const light = yen(LIGHT_FEE);
+  const cod = `着払いは受け取りのときに購入者が払います。${PROXY_NAME}＋着払いは、運営の送り先へ着払いで送ります（あなたの負担はありません）。`;
+  if (to === "seller_fee") return `購入者がレターパックライトを選ぶと（${PROXY_NAME}でも）、ライト1枚分の送料（${light}）が受け取り額に足されます（同じ率の手数料がかかります）。${cod}`;
+  if (to === "operator") return `レターパックライトの送料（${light}）は運営が受け取り、受け取り額には入りません。${cod}`;
+  return `購入者がレターパックライトを選ぶと（${PROXY_NAME}でも）、ライト1枚分の送料（${light}）が受け取り額に足されます（手数料はかかりません）。${cod}`;
 }
 
 export type EstimateInput = {
@@ -55,7 +64,8 @@ export type EstimateInput = {
 };
 export type EstimateLine = { label: string; amount: number; note: string };
 export type Range = { min: number; max: number };
-export type Estimate = { lines: EstimateLine[]; subtotal: Range; fee: Range; net: Range };
+/** net は送料なし（着払い）、netLight はレターパックライトのとき（ライト1枚分の送料を足す。代理配送でも同じ） */
+export type Estimate = { lines: EstimateLine[]; subtotal: Range; fee: Range; net: Range; netLight: Range };
 
 /** 手数料。率は 0.1% 刻み（管理画面の設定）なので千分率の整数で掛け、小数の誤差で .5 を落とさない */
 function feeOf(subtotal: number, feeRate: number): number {
@@ -72,10 +82,18 @@ export function priceEstimate(input: EstimateInput): Estimate {
   for (const x of input.extras) lines.push({ label: x.name, amount: x.price, note: "" });
 
   const subtotal = { min: input.price, max: input.price + lines.reduce((sum, l) => sum + l.amount, 0) };
-  // 送料は購入者が選ぶので見込みには入れない（送料 0 の式。下の一言 shippingNetNote で行き先を書く）
+  // 送料は購入者が選ぶ。着払い（送料 0）とレターパックライト（出品者の分はライト1枚分）の2つを出す
   const lo = orderMoney({ subtotal: subtotal.min, shippingFee: 0, feeRate: input.feeRate });
   const hi = orderMoney({ subtotal: subtotal.max, shippingFee: 0, feeRate: input.feeRate });
-  return { lines, subtotal, fee: { min: lo.fee, max: hi.fee }, net: { min: lo.sellerNet, max: hi.sellerNet } };
+  const loL = orderMoney({ subtotal: subtotal.min, shippingFee: LIGHT_FEE, feeRate: input.feeRate });
+  const hiL = orderMoney({ subtotal: subtotal.max, shippingFee: LIGHT_FEE, feeRate: input.feeRate });
+  return {
+    lines,
+    subtotal,
+    fee: { min: lo.fee, max: hi.fee },
+    net: { min: lo.sellerNet, max: hi.sellerNet },
+    netLight: { min: loL.sellerNet, max: hiL.sellerNet },
+  };
 }
 
 /** 幅の書き方（同じなら1つ、違えば「〜」でつなぐ） */

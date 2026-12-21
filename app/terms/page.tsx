@@ -14,7 +14,15 @@ import {
 import { yen } from "@/lib/format";
 import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
-import { ANONYMOUS_FEE_PER_BOX, ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor, shippingChargeText } from "@/lib/shipping";
+import {
+  ANONYMOUS_FEE_PER_BOX,
+  ANONYMOUS_FEE_PER_BOX_SHORT,
+  LIGHT_FEE,
+  PROXY_FEE_NAME,
+  autoCompleteDaysFor,
+  boxShipFee,
+  shippingChargeText,
+} from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -273,9 +281,9 @@ export default async function TermsPage() {
         <Sub title="オプション料金">
           <div className="prose">
             <p>
-              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、匿名配送は{yen(s.anonymousFee)}
-              です（写真・手紙は無料）。どれも商品の代金と一緒にお支払いいただきます。匿名配送の料金は、{ANONYMOUS_FEE_PER_BOX}。
-              同じ箱の一部の注文が取り消しになったときは、送料と匿名配送の料金は、取引中の残りの注文に付け替えます（残りが無いときは、取り消した注文と一緒に返金します）。
+              着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、代理配送を選んだときの{PROXY_FEE_NAME}は{yen(s.anonymousFee)}
+              です（写真・手紙は無料）。どれも商品の代金と一緒にお支払いいただきます。{PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。
+              同じ箱の一部の注文が取り消しになったときは、送料と{PROXY_FEE_NAME}は、取引中の残りの注文に付け替えます（残りが無いときは、取り消した注文と一緒に返金します）。
             </p>
           </div>
         </Sub>
@@ -287,9 +295,13 @@ export default async function TermsPage() {
         <Sub title="売上の受け取りについて">
           <div className="prose">
             <p>
-              取引が完了すると、売上（商品の代金と、着用日数の延長・動画のオプション料金の合計から、サービス手数料{feePct}を引いた額）が残高に入ります。匿名配送の料金は配送の費用にあてるため、売上には入りません。
+              取引が完了すると、売上（商品の代金と、着用日数の延長・動画のオプション料金の合計から、サービス手数料{feePct}を引いた額）が残高に入ります。{PROXY_FEE_NAME}は運営が受け取り、売上には入りません。
             </p>
             <p>{shippingNetNote()}</p>
+            <p>
+              代理配送＋レターパックライトの送料（2枚分の{yen(boxShipFee("letterpack_light", true))}）のうち、売上に入るのは出品者が使う1枚分の
+              {yen(LIGHT_FEE)}だけです。残りの1枚分は、運営が購入者へ送るのに使います。
+            </p>
             <p>
               残高が{yen(s.minPayout)}以上になると振込を申請できます。申請のあと、運営が確認してご登録の口座へ振り込みます（目安：数営業日）。
               {s.payoutFee > 0
@@ -332,8 +344,20 @@ export default async function TermsPage() {
         </Sub>
         <RuleList>
           <Rule kind="ok" icon="📦">
-            <strong>匿名配送オプション（推奨・{yen(s.anonymousFee)}・{ANONYMOUS_FEE_PER_BOX_SHORT}）：</strong>
-            出品者は代行センターへ送り、代行センターから購入者へ転送します。出品者に購入者の住所は見えず、購入者に届く荷物の差出人は「代行センター」になります
+            <strong>代理配送（推奨・{PROXY_FEE_NAME}{yen(s.anonymousFee)}・{ANONYMOUS_FEE_PER_BOX_SHORT}）：</strong>
+            出品者は運営の送り先（代行センター）へ送り、代行センターから購入者へ届けます。出品者に購入者の名前・住所は見えず、購入者に届く荷物の差出人は「代行センター」になります。配送方法は、着払い（ゆうパック・ヤマト宅急便）とレターパックライトから選べます
+          </Rule>
+          <Rule kind="note">
+            <strong>代理配送＋着払い：</strong>
+            出品者は、運営の送り先へ着払いで送ります（出品者の負担はありません）。購入者は、受け取りのときに着払いの送料を払います
+          </Rule>
+          <Rule kind="note">
+            <strong>代理配送＋レターパックライト：</strong>
+            送料は2枚分の{yen(boxShipFee("letterpack_light", true))}です（出品者 → 運営・運営 → お届け先）。出品者はレターパックライトで運営の送り先へ送り、売上には1枚分の{yen(LIGHT_FEE)}が入ります
+          </Rule>
+          <Rule kind="note">
+            <strong>出品の設定：</strong>
+            出品者は、商品ごとに「購入者の希望に合わせる」か「代理配送のみ」を選びます。「購入者の希望に合わせる」では、購入者が着払い・レターパックライト・代理配送＋着払い・代理配送＋レターパックライトから選びます。「代理配送のみ」の商品は、代理配送＋着払いか代理配送＋レターパックライトでだけ購入でき、出品者から購入者へ直接は送りません。クール便の商品は、クール ヤマト宅急便（送料着払い）だけで送るため、代理配送・郵便局留めとは一緒に選べず、「代理配送のみ」にもできません
           </Rule>
           <Rule kind="note">
             通常配送では、支払いから発送までの間だけ、出品者に購入者のお届け先が見えます。出品者から直接発送するため、差出人の書き方によっては出品者の住所が伝わる場合があります
@@ -349,11 +373,11 @@ export default async function TermsPage() {
           <RuleList>
             <Rule kind="ok" icon="📮">
               <strong>日本郵便限定：</strong>
-              郵便局留めで選べる配送方法は、日本郵便のレターパックプラス・レターパックライトだけです（着払いのゆうパック・ヤマト宅急便は選べません。クール便の商品は郵便局留めにできません）。出品者は、購入者が選んだレターパックで、取引の画面に出る郵便局あてに発送してください
+              郵便局留めで選べる配送方法は、日本郵便のレターパックライトだけです（代理配送でも選べます。着払いのゆうパック・ヤマト宅急便は選べません。クール便の商品は郵便局留めにできません）。出品者は、レターパックライトで、取引の画面に出る郵便局あてに発送してください（代理配送の注文は、取引の画面に出る運営の送り先へ送ります）
             </Rule>
             <Rule kind="note">
               <strong>受取人の氏名は出品者に伝わります：</strong>
-              荷物のあて名に要るため、出品者には、受け取る郵便局の名前・住所と、受取人の氏名（フルネーム）が見えます
+              荷物のあて名に要るため、出品者には、受け取る郵便局の名前・住所と、受取人の氏名（フルネーム）が見えます（代理配送の注文では、運営から郵便局へ送るため、出品者には見えません）
             </Rule>
             <Rule kind="note">
               <strong>受け取りには本人確認書類が必要です：</strong>
@@ -389,7 +413,7 @@ export default async function TermsPage() {
             ["商品が届かない（発送から7日以上）", <>
               <Link href="/contact">サポート</Link>へご連絡ください。出品者への確認・対応を行います
             </>],
-            ["出品者都合でのキャンセル（発送前）", "取り消した注文の代金を返金します（同じ箱のほかの注文が届くときは、送料・匿名配送の料金はそちらに移ります）"],
+            ["出品者都合でのキャンセル（発送前）", `取り消した注文の代金を返金します（同じ箱のほかの注文が届くときは、送料・${PROXY_FEE_NAME}はそちらに移ります）`],
             ["購入者都合でのキャンセル希望（支払い後）", "発送前であれば出品者の同意のもと対応を検討しますが、確約はできません"],
             ["郵便局留めの保管期限が過ぎ、商品が出品者へ戻った", <>
               購入者のご都合として扱い、原則キャンセル・返金はできません。再送を希望するときは<Link href="/contact">サポート</Link>
@@ -416,7 +440,7 @@ export default async function TermsPage() {
             <strong>決済情報：</strong>カード情報は決済会社（Stripe）が処理・管理し、当サービスはカード番号を持ちません
           </Rule>
           <Rule kind="ok" icon="🔐">
-            <strong>住所情報：</strong>匿名配送を使うと、出品者・購入者のどちらにも相手の住所は見えません
+            <strong>住所情報：</strong>代理配送を使うと、出品者・購入者のどちらにも相手の住所は見えません
           </Rule>
           <Rule kind="note" icon="📮">
             <strong>郵便局留め：</strong>ご自宅の住所は出品者に見えません。ただし、荷物のあて名に要るため、受け取る郵便局の名前・住所と、受取人の氏名は出品者に見えます

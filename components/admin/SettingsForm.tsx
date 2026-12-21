@@ -16,7 +16,7 @@ export type SettingsValues = { [K in NumKey]: number } & { [K in BoolKey]: boole
 
 const LABELS: Record<NumKey | BoolKey | TextKey, string> = {
   feePercent: "手数料率（%）",
-  anonymousFee: "匿名配送の手数料（円）",
+  anonymousFee: "代理配送料（円）",
   videoFee: "動画オプションの料金（円）",
   extendFeePerDay: "着用日数の延長料金（円／日）",
   minPayout: "最低振込申請額（円）",
@@ -30,7 +30,7 @@ const LABELS: Record<NumKey | BoolKey | TextKey, string> = {
   modSpamFilter: "スパムフィルター",
   showPresence: "ログイン中の表示",
   notice: "お知らせ（全ページの上に出す文）",
-  forwardingAddress: "匿名配送の転送先（非公開）",
+  forwardingAddress: "代理配送の送り先（非公開）",
   transferEnabled: "銀行振込の受付",
   transferBank: "銀行名",
   transferBranch: "支店名",
@@ -353,7 +353,7 @@ export default function SettingsForm({
                 maxLength={300}
                 value={texts.forwardingAddress}
                 onChange={(e) => setTexts((s) => ({ ...s, forwardingAddress: e.target.value }))}
-                placeholder="匿名配送のときに出品者が送る先（購入者には見せません）"
+                placeholder="代理配送のときに出品者が送る先（購入者には見せません）"
               />
             </div>
             {toggle("modSpamFilter", "不審な投稿・メッセージを自動で保留にする")}
