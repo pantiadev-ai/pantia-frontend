@@ -1,12 +1,16 @@
 "use client";
 /* マイページの「過去のつぶやき」1行（見本 mypage.html の tweet-log-item）。
-   固定（ピン留め）・その場での編集・削除。閲覧数は作らない（CONVENTIONS §5）。 */
+   固定（ピン留め）・その場での編集・削除。閲覧数は作らない（CONVENTIONS §5）。
+   動画は1本（写真とは一緒にしない）。編集で外す・替えると、前の動画は置き場からも消える（lib/actions/posts.ts）。 */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import ImageUploader, { type UploadedImage } from "@/components/ImageUploader";
 import { FormMessage, useAction } from "@/components/useAction";
 import { deletePost, setPinned, updatePost } from "@/lib/actions/posts";
+import { SELLER_API } from "./composer-api";
+import PostVideo from "./PostVideo";
+import VideoPicker, { type PostVideoValue } from "./VideoPicker";
 
 const MAX = 140;
 
@@ -14,6 +18,7 @@ export type MyPost = {
   id: string;
   body: string;
   images: UploadedImage[];
+  video: PostVideoValue | null;
   listingId: string | null;
   listingTitle: string | null;
   pinned: boolean;
@@ -41,6 +46,8 @@ export default function MyPostItem({
   const [text, setText] = useState(post.body);
   const [images, setImages] = useState<UploadedImage[]>(post.images);
   const [listingId, setListingId] = useState(post.listingId ?? "");
+  const [video, setVideo] = useState<PostVideoValue | null>(post.video);
+  const [videoBusy, setVideoBusy] = useState(false);
 
   const count = Array.from(text).length;
   const over = count > MAX;
@@ -51,9 +58,16 @@ export default function MyPostItem({
       : listings;
 
   function save() {
-    if (text.trim() === "" || over) return;
+    if (text.trim() === "" || over || videoBusy) return;
     run(
-      () => updatePost(post.id, { body: text, imagePaths: images.map((i) => i.path), listingId: listingId || null }),
+      () =>
+        updatePost(post.id, {
+          body: text,
+          imagePaths: images.map((i) => i.path),
+          listingId: listingId || null,
+          videoPath: video?.path ?? null,
+          posterPath: video?.posterPath ?? null,
+        }),
       () => {
         setEditing(false);
         router.refresh();
@@ -64,6 +78,7 @@ export default function MyPostItem({
   function cancel() {
     setText(post.body);
     setImages(post.images);
+    setVideo(post.video);
     setListingId(post.listingId ?? "");
     setEditing(false);
   }
@@ -115,7 +130,8 @@ export default function MyPostItem({
               {count}/{MAX}
             </span>
           </div>
-          <ImageUploader kind="post" value={images} onChange={setImages} max={4} disabled={pending} label="写真を追加" />
+          {!video && <ImageUploader kind="post" value={images} onChange={setImages} max={4} disabled={pending} label="写真を追加" />}
+          {images.length === 0 && <VideoPicker value={video} onChange={setVideo} api={SELLER_API} disabled={pending} onBusy={setVideoBusy} />}
           <select className="pp-select" value={listingId} onChange={(e) => setListingId(e.target.value)} aria-label="紐づける商品" disabled={pending}>
             <option value="">商品を紐づけない</option>
             {options.map((l) => (
@@ -128,7 +144,7 @@ export default function MyPostItem({
             <button type="button" className="tweet-act-btn" onClick={cancel} disabled={pending}>
               やめる
             </button>
-            <button type="button" className="pt-btn primary" onClick={save} disabled={pending || over || text.trim() === ""}>
+            <button type="button" className="pt-btn primary" onClick={save} disabled={pending || videoBusy || over || text.trim() === ""}>
               {pending ? "保存中…" : "保存する"}
             </button>
           </div>
@@ -143,6 +159,7 @@ export default function MyPostItem({
               ))}
             </div>
           )}
+          {post.video && <PostVideo url={post.video.url} posterUrl={post.video.posterUrl} className="small" />}
           {post.listingId && post.listingTitle && (
             <Link href={`/items/${post.listingId}`} className="pp-log-listing">
               🛍 {post.listingTitle}

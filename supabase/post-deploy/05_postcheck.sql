@@ -464,4 +464,37 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 46, 'つぶやきの動画と、管理画面のキャラとしてのつぶやき（0038）。箱は 50MB・3つの形式（アプリの VIDEO_MAX_BYTES・VIDEO_MIME と同じ）で、incoming は非公開・storage.objects に方針を足していない。列の check と trigger があり、関数は search_path を固定。管理と掃除の関数は service_role だけ',
+  case when to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)') is null
+         or to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)') is null
+         or to_regprocedure('public.post_media_orphans(integer)') is null
+         or to_regprocedure('public.post_video_stored(text)') is null
+         or to_regprocedure('public.posts_video_guard()') is null then 'NG'
+       when (select count(*) from storage.buckets
+             where (id = 'post-videos' and public) or (id = 'post-videos-incoming' and not public)) <> 2 then 'NG'
+       when exists (select 1 from storage.buckets where id in ('post-videos', 'post-videos-incoming')
+                    and (file_size_limit is distinct from 52428800
+                         or allowed_mime_types is distinct from array['video/mp4', 'video/quicktime', 'video/webm'])) then 'NG'
+       when exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+                    and (qual like '%post-videos%' or with_check like '%post-videos%')) then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.posts'::regclass
+             and conname in ('posts_video_path_ok', 'posts_video_poster_ok', 'posts_video_alone') and convalidated) <> 3 then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.posts'::regclass and tgname = 'posts_video_guard' and tgenabled <> 'D') then 'NG'
+       when not has_column_privilege('authenticated', 'public.posts', 'video_path', 'INSERT')
+         or not has_column_privilege('authenticated', 'public.posts', 'video_poster_path', 'UPDATE') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)'),
+                      to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)'), to_regprocedure('public.post_media_orphans(integer)'),
+                      to_regprocedure('public.post_video_stored(text)'), to_regprocedure('public.posts_video_guard()'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%assert_admin(p_admin)%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%character_accounts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%post.character_create%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%post.character_delete%' then 'NG'
+       when has_function_privilege('anon', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_delete_character_post(uuid,uuid,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.post_media_orphans(integer)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.post_video_stored(text)', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
 order by no;

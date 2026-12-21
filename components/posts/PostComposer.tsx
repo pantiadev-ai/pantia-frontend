@@ -1,24 +1,30 @@
 "use client";
 /* つぶやきの投稿欄（見本 tweets.html の composer）。/tweets・/timeline・/mypage/tweets で使う。
-   本文（DB の上限140字）・画像（4枚まで）・商品の紐づけ。投稿したら欄を空にして画面を読み直す。
-   出品者でない・本人確認の前などは、action が返した文をそのまま出す。 */
+   本文（DB の上限140字）・画像（4枚まで）か動画（1本）・商品の紐づけ。投稿したら欄を空にして画面を読み直す。
+   出品者でない・本人確認の前などは、action が返した文をそのまま出す。
+   送り先（api）と出品者の id（actAs）を渡すと、管理画面・店舗からキャラとしてつぶやける（既定は本人の server action）。 */
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import ImageUploader, { type UploadedImage } from "@/components/ImageUploader";
 import { FormMessage, useAction } from "@/components/useAction";
-import { createPost } from "@/lib/actions/posts";
+import { SELLER_API, type PostComposerApi } from "./composer-api";
+import VideoPicker, { type PostVideoValue } from "./VideoPicker";
 
 export type PostComposerProps = {
   /** 紐づけられる自分の出品（公開中のもの） */
   listings: { id: string; title: string }[];
   /** 見本のクラスに合わせるときの囲いのクラス（composer に足す） */
   className?: string;
+  /** 送り先（既定は出品者本人） */
+  api?: PostComposerApi;
+  /** だれとしてつぶやくか（キャラの id）。送り先の各関数の最後の引数に渡す */
+  actAs?: string;
 };
 
 const MAX = 140;
 const WARN = 120;
 
-export default function PostComposer({ listings, className }: PostComposerProps) {
+export default function PostComposer({ listings, className, api = SELLER_API, actAs }: PostComposerProps) {
   const router = useRouter();
   const { pending, error, message, run } = useAction();
   const [text, setText] = useState("");
@@ -26,6 +32,9 @@ export default function PostComposer({ listings, className }: PostComposerProps)
   const [listingId, setListingId] = useState("");
   const [showImages, setShowImages] = useState(false);
   const [showListing, setShowListing] = useState(false);
+  const [video, setVideo] = useState<PostVideoValue | null>(null);
+  const [showVideo, setShowVideo] = useState(false);
+  const [videoBusy, setVideoBusy] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
 
   const count = Array.from(text).length;
@@ -38,12 +47,24 @@ export default function PostComposer({ listings, className }: PostComposerProps)
   }
 
   function submit() {
-    if (empty || over || pending) return;
+    if (empty || over || pending || videoBusy) return;
     run(
-      () => createPost({ body: text, imagePaths: images.map((i) => i.path), listingId: listingId || null }),
+      () =>
+        api.create(
+          {
+            body: text,
+            imagePaths: images.map((i) => i.path),
+            listingId: listingId || null,
+            videoPath: video?.path ?? null,
+            posterPath: video?.posterPath ?? null,
+          },
+          actAs,
+        ),
       () => {
         setText("");
         setImages([]);
+        setVideo(null);
+        setShowVideo(false);
         setListingId("");
         setShowImages(false);
         setShowListing(false);
@@ -74,8 +95,31 @@ export default function PostComposer({ listings, className }: PostComposerProps)
 
       {(showImages || images.length > 0) && (
         <div className="comp-img-preview">
-          <ImageUploader kind="post" value={images} onChange={setImages} max={4} disabled={pending} label="写真を追加" />
+          <ImageUploader
+            kind="post"
+            value={images}
+            onChange={setImages}
+            max={4}
+            disabled={pending || !!video}
+            label="写真を追加"
+            upload={(fd) => {
+              if (actAs) fd.set("actAs", actAs);
+              return api.uploadImage(fd);
+            }}
+          />
         </div>
+      )}
+
+      {(showVideo || video) && (
+        <VideoPicker
+          value={video}
+          onChange={setVideo}
+          api={api}
+          actAs={actAs}
+          disabled={pending}
+          blockedReason={images.length > 0 ? "写真と動画は一緒に付けられません。動画にするときは、先に写真を外してください。" : null}
+          onBusy={setVideoBusy}
+        />
       )}
 
       {showListing && (
@@ -109,8 +153,19 @@ export default function PostComposer({ listings, className }: PostComposerProps)
             title="画像を追加"
             aria-label="画像を追加"
             onClick={() => setShowImages((s) => !s || images.length > 0)}
+            disabled={!!video}
           >
             🖼
+          </button>
+          <button
+            type="button"
+            className={`comp-tool${showVideo || video ? " on" : ""}`}
+            title="動画を追加"
+            aria-label="動画を追加"
+            onClick={() => setShowVideo((s) => !s || !!video || videoBusy)}
+            disabled={images.length > 0}
+          >
+            🎬
           </button>
           <button
             type="button"
@@ -129,7 +184,7 @@ export default function PostComposer({ listings, className }: PostComposerProps)
           <span className={`comp-count${over ? " over" : count > WARN ? " warn" : ""}`} aria-live="polite">
             {count}/{MAX}
           </span>
-          <button type="button" className="btn-post" onClick={submit} disabled={empty || over || pending}>
+          <button type="button" className="btn-post" onClick={submit} disabled={empty || over || pending || videoBusy}>
             {pending ? "送信中…" : "つぶやく"}
           </button>
         </div>

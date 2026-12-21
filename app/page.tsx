@@ -243,7 +243,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       </div>
                     </div>
                     <Link href={`/tweets/${p.id}`} className="tweet-text cat-stretch">
-                      {excerpt(p.body, 80) || (p.imagePaths.length > 0 ? "📷 写真を投稿しました" : "")}
+                      {excerpt(p.body, 80) || (p.videoPath ? "🎬 動画を投稿しました" : p.imagePaths.length > 0 ? "📷 写真を投稿しました" : "")}
                     </Link>
                     <div className="tweet-foot">
                       <div className="tweet-actions">

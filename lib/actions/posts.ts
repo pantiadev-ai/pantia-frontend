@@ -2,21 +2,20 @@
 /* つぶやき（出品者の投稿）とコメント。
    どれも利用者の権限（RLS）で書く。作者・本人確認・出品者であること・紐づける商品が自分の物かは RLS でも止まる。
    ここでは先に同じ確認をして、わかりやすい文を返す。スパムの判定（spam_hold）で held になったら「確認のあと公開」と返す。
-   画像は ImageUploader が置いた <本人の id>/<uuid>.webp のパスだけを受け取る（DB の paths_ok でも止まる）。 */
+   画像は ImageUploader が置いた <本人の id>/<uuid>.webp のパスだけを受け取る（DB の paths_ok でも止まる）。
+   動画は確かめを通って post-videos に移った <本人の id>/<uuid>.(mp4|mov|webm) だけ（lib/actions/post-video.ts。DB の posts_video_guard でも止まる）。
+   動画は1本まで、写真とは一緒にしない。消した・替えた動画と poster は置き場からも消す。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, ActionError, assertKyc, runAction, type ActionResult, type Viewer } from "@/lib/auth";
 import { dbCode, throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
+import { COMMENT_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo, IMAGE_MAX } from "@/lib/post-input";
+import { removeVideos } from "@/lib/post-video-server";
 import { isUuid } from "@/lib/search";
 import { removeImages } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
-
-/** DB の上限と同じ（posts.body は140字、post_comments.body は200字） */
-const POST_MAX = 140;
-const COMMENT_MAX = 200;
-const IMAGE_MAX = 4;
 
 /** 紐づけてよい商品の状態（RLS の posts_insert_own と同じ） */
 const LINKABLE = ["published", "private", "sold"];
@@ -33,24 +32,6 @@ function mustUuid(id: unknown): string {
 
 function mustSeller(v: Viewer) {
   if (v.role !== "seller") throw new ActionError("つぶやきは出品者のアカウントで使えます。");
-}
-
-/** 本文を整える。改行は \n にそろえ、タブは空白に。DB の制約（空白だけ・改行以外の制御文字）に先に合わせて断る */
-function cleanBody(raw: string, max: number, what: string): string {
-  const body = raw.replace(/\r\n?/g, "\n").replace(/\t/g, " ").trim();
-  if (!body) throw new ActionError(`${what}を入力してください。`);
-  if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(body)) throw new ActionError("使えない文字が含まれています。");
-  if (Array.from(body).length > max) throw new ActionError(`${what}は${max}字までです。`);
-  return body;
-}
-
-/** 画像のパス。自分が上げた物（<本人の id>/<uuid>.webp）だけ。重なりは1つにする */
-function cleanImages(paths: string[], userId: string): string[] {
-  const re = new RegExp(`^${userId}/[0-9a-f-]{36}\\.webp$`);
-  const out = Array.from(new Set(paths));
-  if (out.length > IMAGE_MAX) throw new ActionError(`画像は${IMAGE_MAX}枚までです。`);
-  if (out.some((p) => !re.test(p))) throw new ActionError("画像をもう一度選び直してください。");
-  return out;
 }
 
 /** 紐づける商品が自分の物で、紐づけてよい状態か */
@@ -95,6 +76,9 @@ const postSchema = z
     body: z.string().max(4000),
     imagePaths: z.array(z.string().max(120)).max(IMAGE_MAX * 2),
     listingId: z.string().max(64).nullable(),
+    // 動画（1本）と最初のコマの絵。今までの呼び手は省ける
+    videoPath: z.string().max(120).nullable().optional(),
+    posterPath: z.string().max(120).nullable().optional(),
   })
   .strict();
 
@@ -111,13 +95,14 @@ export async function createPost(input: PostInput): Promise<ActionResult<{ id: s
     if (!parsed.success) throw new ActionError("入力の形が違います。");
     const body = cleanBody(parsed.data.body, POST_MAX, "本文");
     const imagePaths = cleanImages(parsed.data.imagePaths, v.id);
+    const media = cleanVideo(parsed.data.videoPath, parsed.data.posterPath, imagePaths, v.id);
     await limit(RULES.postUser, v.id);
 
     const supabase = await createClient();
     const listingId = await checkListing(supabase, parsed.data.listingId, v.id);
     const { data, error } = await supabase
       .from("posts")
-      .insert({ body, image_paths: imagePaths, listing_id: listingId })
+      .insert({ body, image_paths: imagePaths, listing_id: listingId, video_path: media.video, video_poster_path: media.poster })
       .select("id, status")
       .single();
     throwDb(error, "つぶやけませんでした。時間をおいて、もう一度お試しください。");
@@ -144,18 +129,26 @@ export async function updatePost(postId: string, input: PostInput): Promise<Acti
     const supabase = await createClient();
     const { data: before, error: readErr } = await supabase
       .from("posts")
-      .select("id, image_paths, status")
+      .select("id, image_paths, status, video_path, video_poster_path")
       .eq("id", id)
       .eq("author_id", v.id)
       .maybeSingle();
     throwDb(readErr);
     if (!before) throw new ActionError("見つかりませんでした。");
     if (before.status === "hidden") throw new ActionError("この投稿は運営により非表示になっているため、編集できません。");
+    // 動画を送ってこない呼び手（videoPath が無い）のときは、今の動画をそのまま残す
+    const keep = parsed.data.videoPath === undefined;
+    const media = cleanVideo(
+      keep ? before.video_path : parsed.data.videoPath,
+      keep ? before.video_poster_path : parsed.data.posterPath,
+      imagePaths,
+      v.id,
+    );
 
     const listingId = await checkListing(supabase, parsed.data.listingId, v.id);
     const { data, error } = await supabase
       .from("posts")
-      .update({ body, image_paths: imagePaths, listing_id: listingId })
+      .update({ body, image_paths: imagePaths, listing_id: listingId, video_path: media.video, video_poster_path: media.poster })
       .eq("id", id)
       .eq("author_id", v.id)
       .select("id, status")
@@ -164,7 +157,9 @@ export async function updatePost(postId: string, input: PostInput): Promise<Acti
     if (!data) throw new ActionError("見つかりませんでした。");
 
     const removed = before.image_paths.filter((p) => !imagePaths.includes(p));
+    if (before.video_poster_path && before.video_poster_path !== media.poster) removed.push(before.video_poster_path);
     await dropUnusedImages(supabase, removed, v.id);
+    if (before.video_path && before.video_path !== media.video) await removeVideos([before.video_path]);
 
     revalidateFeeds(id);
     const held = data.status === "held";
@@ -179,11 +174,17 @@ export async function deletePost(postId: string): Promise<ActionResult> {
     const id = mustUuid(postId);
     await limit(RULES.reactUser, v.id);
     const supabase = await createClient();
-    const { data, error } = await supabase.from("posts").delete().eq("id", id).eq("author_id", v.id).select("id, image_paths");
+    const { data, error } = await supabase
+      .from("posts")
+      .delete()
+      .eq("id", id)
+      .eq("author_id", v.id)
+      .select("id, image_paths, video_path, video_poster_path");
     throwDb(error, "削除できませんでした。時間をおいて、もう一度お試しください。");
     const row = data?.[0];
     if (!row) throw new ActionError("見つかりませんでした。");
-    await dropUnusedImages(supabase, row.image_paths, v.id);
+    await dropUnusedImages(supabase, [...row.image_paths, ...(row.video_poster_path ? [row.video_poster_path] : [])], v.id);
+    await removeVideos([row.video_path]);
     revalidateFeeds(id);
     return { ok: true, message: "削除しました。" };
   });

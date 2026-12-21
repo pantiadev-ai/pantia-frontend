@@ -1,0 +1,274 @@
+/* つぶやきの動画の位置情報を消す・確かめる（lib/video-meta.ts）。npm run test:unit で流す。
+   試験の動画は tests/fixtures/video/ の小さい物（ffmpeg で作った 64×64・1秒）:
+   ・plain.mp4    … 位置情報なし。moov が最後（ふつうの録画の並び）
+   ・loc.mov      … iPhone と同じ名前の com.apple.quicktime.location.ISO6709（ffmpeg は moov/udta/meta に書く）と、moov/udta の ©xyz。moov が最後
+   ・loc-fast.mov … 同じ位置情報で、moov が mdat より前（faststart。消すと mdat が前に動くので stco を直す）
+   ・loc.webm     … Tags に LOCATION
+   作り方（ffmpeg）: -f lavfi -i color=…:s=64x64:r=10:d=1 -f lavfi -i anullsrc … -c:v libx264 -c:a aac
+                    -movflags use_metadata_tags -metadata com.apple.quicktime.location.ISO6709=+35.6895+139.6917+040.000/ -metadata location=… -f mov
+   co64 と、映像・音以外のトラック（GoPro の位置のような中身）は、下の mkMp4 で箱を手で組んで試す。 */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  VIDEO_MAX_BYTES,
+  VideoError,
+  cleanVideo,
+  hasBytes,
+  inspectVideo,
+  joinParts,
+  sniffVideo,
+  trackChunks,
+  type VideoErrorCode,
+} from "../../lib/video-meta.ts";
+
+const fixture = (name: string) => new Uint8Array(readFileSync(join(import.meta.dirname, "..", "fixtures", "video", name)));
+const text = (s: string) => new Uint8Array(Buffer.from(s, "latin1"));
+const LAT = text("139.6917");
+
+/* ── 箱を手で組む ── */
+const u32b = (v: number) => {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(v);
+  return b;
+};
+const u64b = (v: number) => {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64BE(BigInt(v));
+  return b;
+};
+const box = (type: string, ...body: (Uint8Array | Buffer)[]) => {
+  const payload = Buffer.concat(body.map((x) => Buffer.from(x)));
+  return Buffer.concat([u32b(8 + payload.length), Buffer.from(type, "latin1"), payload]);
+};
+const full = (type: string, version: number, ...body: (Uint8Array | Buffer)[]) => box(type, Buffer.from([version, 0, 0, 0]), ...body);
+const zeros = (n: number) => Buffer.alloc(n);
+
+function mvhd(seconds: number) {
+  // v0: 作った日時・変えた日時・timescale・duration・のこり
+  return full("mvhd", 0, u32b(3_600_000_000), u32b(3_600_000_001), u32b(1000), u32b(Math.round(seconds * 1000)), zeros(80));
+}
+const tkhd = () => full("tkhd", 0, u32b(3_600_000_000), u32b(3_600_000_001), zeros(72));
+const mdhd = () => full("mdhd", 0, u32b(3_600_000_000), u32b(3_600_000_001), u32b(1000), u32b(2000), zeros(4));
+const hdlr = (h: string) => full("hdlr", 0, zeros(4), Buffer.from(h, "latin1"), zeros(12), Buffer.from("x\0"));
+
+type Track = { handler: string; per: number; sizes: number[]; wide: boolean; data: Buffer[]; udta?: boolean };
+
+/** 手で組む MP4。moov を mdat より前に置き、トラックの中身の場所（stco・co64）を埋める */
+function mkMp4(opts: { seconds?: number; tracks: Track[]; extraMoov?: Buffer[]; top?: Buffer[] }): Uint8Array {
+  const ftyp = box("ftyp", Buffer.from("isom"), u32b(512), Buffer.from("isomiso2"));
+  const build = (offsets: number[][]) =>
+    box(
+      "moov",
+      mvhd(opts.seconds ?? 2),
+      ...opts.tracks.map((t, i) => {
+        const offs = offsets[i]!;
+        const stco = t.wide ? full("co64", 0, u32b(offs.length), ...offs.map(u64b)) : full("stco", 0, u32b(offs.length), ...offs.map(u32b));
+        const stbl = box(
+          "stbl",
+          full("stsd", 0, u32b(0)),
+          full("stts", 0, u32b(0)),
+          full("stsc", 0, u32b(1), u32b(1), u32b(t.per), u32b(1)),
+          full("stsz", 0, u32b(0), u32b(t.sizes.length), ...t.sizes.map(u32b)),
+          stco,
+        );
+        const udta = t.udta ? [box("udta", box("\u00a9xyz", Buffer.from("\0\x12\0\0+35.6895+139.6917/")))] : [];
+        return box("trak", tkhd(), box("mdia", mdhd(), hdlr(t.handler), box("minf", box("dinf", full("dref", 0, u32b(0))), stbl)), ...udta);
+      }),
+      ...(opts.extraMoov ?? []),
+    );
+  const blank = opts.tracks.map((t) => t.data.map(() => 0));
+  const moovLen = build(blank).length;
+  // mdat の中は、トラックの中身を交互に並べる
+  const chunks: { track: number; data: Buffer }[] = [];
+  const most = Math.max(...opts.tracks.map((t) => t.data.length));
+  for (let c = 0; c < most; c++) opts.tracks.forEach((t, i) => t.data[c] && chunks.push({ track: i, data: t.data[c]! }));
+  const topExtra = Buffer.concat(opts.top ?? []);
+  let at = ftyp.length + moovLen + topExtra.length + 8;
+  const offsets = opts.tracks.map(() => [] as number[]);
+  for (const ch of chunks) {
+    offsets[ch.track]!.push(at);
+    at += ch.data.length;
+  }
+  const mdat = box("mdat", ...chunks.map((c) => c.data));
+  return new Uint8Array(Buffer.concat([ftyp, build(offsets), topExtra, mdat]));
+}
+
+const VIDEO = (wide: boolean): Track => ({
+  handler: "vide",
+  per: 2,
+  sizes: [10, 10, 10, 10],
+  wide,
+  data: [Buffer.from("V".repeat(20)), Buffer.from("W".repeat(20))],
+});
+const GPS: Track = {
+  handler: "meta",
+  per: 1,
+  sizes: [16, 16],
+  wide: false,
+  data: [Buffer.from("GPS-SECRET-00001"), Buffer.from("GPS-SECRET-00002")],
+};
+
+/** moov の最後に udta/©xyz を足す（Android の録画と同じ場所。moov が最後のファイルだけ） */
+function withAndroidLocation(mp4: Uint8Array): Uint8Array {
+  const b = Buffer.from(mp4);
+  let o = 0;
+  while (o < b.length) {
+    const size = b.readUInt32BE(o);
+    if (b.toString("latin1", o + 4, o + 8) === "moov") {
+      assert.equal(o + size, b.length, "moov が最後のファイルで試す");
+      const udta = box("udta", box("\u00a9xyz", Buffer.from("\0\x12\x15\xc7+35.6895+139.6917/")));
+      const moov = Buffer.concat([u32b(size + udta.length), b.subarray(o + 4, o + size), udta]);
+      return new Uint8Array(Buffer.concat([b.subarray(0, o), moov]));
+    }
+    o += size;
+  }
+  throw new Error("moov が無い");
+}
+
+function code(fn: () => unknown): VideoErrorCode | "ok" {
+  try {
+    fn();
+    return "ok";
+  } catch (e) {
+    if (e instanceof VideoError) return e.code;
+    throw e;
+  }
+}
+
+/** 書き直しの前後で、残したトラックの中身（チャンク）が同じバイトを指しているか */
+function sameChunks(before: Uint8Array, after: Uint8Array) {
+  const a = trackChunks(before).filter((t) => t.handler === "vide" || t.handler === "soun");
+  const b = trackChunks(after);
+  assert.deepEqual(
+    b.map((t) => t.handler),
+    a.map((t) => t.handler),
+    "映像と音のトラックだけが、同じ順で残る",
+  );
+  a.forEach((t, i) => {
+    const u = b[i]!;
+    assert.equal(u.chunks.length, t.chunks.length);
+    t.chunks.forEach(([off, len], j) => {
+      const [off2, len2] = u.chunks[j]!;
+      assert.equal(len2, len);
+      assert.deepEqual(Buffer.from(after.subarray(off2, off2 + len2)), Buffer.from(before.subarray(off, off + len)), `${t.handler} の ${j + 1} 番目の中身`);
+    });
+  });
+  return { a, b };
+}
+
+function cleaned(src: Uint8Array) {
+  const c = cleanVideo(src);
+  const out = joinParts(src, c.parts);
+  assert.equal(out.length, c.size, "出来上がりの大きさが合う");
+  return { c, out };
+}
+
+test("形式は中身の先頭で決める（MP4・MOV・WebM）", () => {
+  assert.equal(sniffVideo(fixture("plain.mp4")), "mp4");
+  assert.equal(sniffVideo(fixture("loc.mov")), "mov");
+  assert.equal(sniffVideo(fixture("loc.webm")), "webm");
+  assert.equal(sniffVideo(text("<html><body>not a video</body></html>")), null);
+  assert.equal(sniffVideo(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])), null);
+});
+
+test("iPhone の MOV（moov が最後）: 位置情報を消し、映像と音の中身はそのまま", () => {
+  const src = fixture("loc.mov");
+  assert.ok(hasBytes(src, LAT), "試験の動画に位置が入っている");
+  assert.equal(code(() => inspectVideo(src, "mov")), "location", "直す前はサーバーが位置情報を見つけて断る");
+  const { c, out } = cleaned(src);
+  assert.equal(c.ext, "mov");
+  assert.ok(Math.abs(c.seconds - 1) < 0.2, `長さ ${c.seconds}`);
+  assert.ok(c.removed.includes("moov/udta"), c.removed.join(","));
+  assert.ok(!hasBytes(out, LAT), "緯度経度の文字が残らない");
+  assert.ok(!hasBytes(out, text("com.apple.quicktime")), "iPhone のメタデータの名前が残らない");
+  sameChunks(src, out);
+  assert.ok(inspectVideo(out, "mov").seconds > 0.5, "直したあとはサーバーの確かめを通る");
+});
+
+test("moov が mdat より前の MOV（faststart）: moov が縮んだ分、stco の位置を前に直す", () => {
+  const src = fixture("loc-fast.mov");
+  const tops = (b: Uint8Array) => {
+    const out: string[] = [];
+    for (let o = 0; o < b.length; o += Buffer.from(b).readUInt32BE(o)) out.push(Buffer.from(b).toString("latin1", o + 4, o + 8));
+    return out;
+  };
+  assert.ok(tops(src).indexOf("moov") < tops(src).indexOf("mdat"), "試験の動画は moov が先");
+  const { out } = cleaned(src);
+  assert.ok(out.length < src.length, "メタデータの分だけ小さくなる");
+  const { a, b } = sameChunks(src, out);
+  const shift = a[0]!.chunks[0]![0] - b[0]!.chunks[0]![0];
+  assert.ok(shift > 0, `中身の位置が前に動いている（${shift} バイト）`);
+  assert.ok(!hasBytes(out, LAT));
+  assert.equal(code(() => inspectVideo(out, "mov")), "ok");
+});
+
+test("Android の MP4（moov/udta の ©xyz）: 消して、サーバーの確かめを通る", () => {
+  const plain = fixture("plain.mp4");
+  // ffmpeg の動画にも moov/udta（書いた道具の名前）がある。サーバーは、ブラウザで消した形だけを受ける
+  assert.equal(code(() => inspectVideo(plain, "mp4")), "metadata");
+  assert.equal(code(() => inspectVideo(cleaned(plain).out, "mp4")), "ok", "位置情報の無い動画も、消したあとは通る");
+  const src = withAndroidLocation(plain);
+  assert.equal(code(() => inspectVideo(src, "mp4")), "location");
+  const { out } = cleaned(src);
+  assert.ok(!hasBytes(out, LAT));
+  sameChunks(src, out);
+  assert.equal(code(() => inspectVideo(out, "mp4")), "ok");
+});
+
+test("co64 と位置のトラック（GoPro のような中身）: トラックを外し、その中身も 0 で埋め、co64 の位置を直す", () => {
+  const src = mkMp4({
+    tracks: [{ ...VIDEO(true), udta: true }, GPS],
+    extraMoov: [box("meta", full("hdlr", 0, zeros(4), Buffer.from("mdta"), zeros(12)), box("keys", Buffer.from("com.apple.quicktime.location.ISO6709")))],
+    top: [box("uuid", zeros(16), Buffer.from("<x:xmpmeta><exif:GPSLatitude>35,41N</exif:GPSLatitude></x:xmpmeta>"))],
+  });
+  assert.deepEqual(
+    trackChunks(src).map((t) => t.handler),
+    ["vide", "meta"],
+  );
+  assert.equal(code(() => inspectVideo(src, "mp4")), "location");
+  const { c, out } = cleaned(src);
+  assert.ok(["trak(meta)", "uuid", "moov/meta", "trak/udta"].every((x) => c.removed.includes(x)), c.removed.join(","));
+  assert.ok(!hasBytes(out, text("GPS-SECRET")), "外したトラックの中身（mdat の中）も残らない");
+  assert.ok(!hasBytes(out, LAT) && !hasBytes(out, text("GPSLatitude")));
+  const { a, b } = sameChunks(src, out);
+  assert.ok(a[0]!.chunks[0]![0] > b[0]!.chunks[0]![0], "co64 の位置も前に直る");
+  assert.equal(code(() => inspectVideo(out, "mp4")), "ok");
+  // 作った日時は 0 になる（mvhd の 12〜20 バイト目）
+  const moovAt = Buffer.from(out).indexOf("mvhd") - 4;
+  assert.equal(Buffer.from(out).readUInt32BE(moovAt + 12), 0);
+});
+
+test("WebM: Tags の LOCATION を同じ長さの Void にする", () => {
+  const src = fixture("loc.webm");
+  assert.ok(hasBytes(src, LAT));
+  assert.equal(code(() => inspectVideo(src, "webm")), "location");
+  const { c, out } = cleaned(src);
+  assert.equal(out.length, src.length, "長さは変わらない");
+  assert.ok(Math.abs(c.seconds - 1) < 0.2, `長さ ${c.seconds}`);
+  assert.ok(!hasBytes(out, LAT) && !hasBytes(out, text("E2E-VIDEO")), "位置と題名が残らない");
+  assert.equal(code(() => inspectVideo(out, "webm")), "ok");
+});
+
+test("サーバーの確かめ: 残った位置情報・メタデータ・形式の食い違い・長さ・分割形式を断る", () => {
+  const plain = cleaned(fixture("plain.mp4")).out;
+  // 箱の名前を変えても、位置の目印は箱の木の中で見つける
+  const hidden = new Uint8Array(Buffer.concat([Buffer.from(plain), box("free", box("\u00a9xyz", Buffer.from("+35.6895+139.6917/")))]));
+  assert.equal(code(() => inspectVideo(hidden, "mp4")), "location");
+  // 位置ではないメタデータ（題名など）が残っていても断る（ブラウザで消した形しか受けない）
+  const titled = new Uint8Array(Buffer.concat([Buffer.from(plain), box("free", Buffer.from("hello"))]));
+  assert.equal(code(() => inspectVideo(titled, "mp4")), "metadata");
+  assert.equal(code(() => inspectVideo(plain, "mov")), "format", "中身と拡張子の食い違い");
+  assert.equal(code(() => inspectVideo(text("x".repeat(64)), "mp4")), "format");
+  assert.equal(code(() => inspectVideo(mkMp4({ seconds: 61, tracks: [VIDEO(false)] }), "mp4")), "long");
+  assert.equal(code(() => inspectVideo(mkMp4({ seconds: 60.3, tracks: [VIDEO(false)] }), "mp4")), "ok", "60秒ちょうどの録画の端数は通す");
+  assert.equal(code(() => cleanVideo(mkMp4({ seconds: 75, tracks: [VIDEO(false)] }))), "long", "ブラウザでも同じ長さで止める");
+  assert.equal(code(() => inspectVideo(mkMp4({ tracks: [{ ...GPS }] }), "mp4")), "metadata", "映像の無い動画（位置のトラックだけ）");
+  assert.equal(code(() => cleanVideo(mkMp4({ tracks: [{ ...VIDEO(false), handler: "soun" }] }))), "novideo");
+  const frag = new Uint8Array(Buffer.concat([Buffer.from(plain), box("moof", full("mfhd", 0, u32b(1)))]));
+  assert.equal(code(() => cleanVideo(frag)), "unsupported");
+  assert.equal(code(() => inspectVideo(new Uint8Array(VIDEO_MAX_BYTES + 1), "mp4")), "big");
+  assert.equal(code(() => cleanVideo(new Uint8Array(VIDEO_MAX_BYTES + 1))), "big");
+  assert.equal(code(() => cleanVideo(plain.subarray(0, 900))), "broken", "途中で切れた動画");
+});
