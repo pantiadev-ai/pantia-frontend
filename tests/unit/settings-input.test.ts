@@ -1,10 +1,11 @@
 /* サイト設定の画面から保存へ送る中身（components/admin/settings-input.ts）
    ・ふつうの項目は変えた項目だけ（PR #43 の点検 P2）
-   ・振込先（銀行名・支店名・種別・口座番号・名義）は一組。どれかを変えたら5つ全部と、開いたときの振込先を送る（PR #43 の点検 Codex P1）
+   ・振込先（銀行名・支店名・種別・口座番号・名義）は一組。どれかを変えたら5つ全部と、開いたときの振込先と受付の状態を送る（PR #43 の点検 Codex P1・再点検 P1）
+   ・保存のあとは、DB から読み直した今の値で入力欄と比べる元をそろえる（再点検 P2。settingsValuesOf）
    値はすべて架空の物 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settingsInput } from "../../components/admin/settings-input.ts";
+import { settingsInput, settingsValuesOf } from "../../components/admin/settings-input.ts";
 import type { SettingsValues } from "../../components/admin/SettingsForm";
 
 const SAVED: SettingsValues = {
@@ -35,6 +36,7 @@ const SAVED: SettingsValues = {
 };
 
 const SEEN = {
+  transferEnabled: false,
   transferBank: "テスト銀行",
   transferBranch: "本店",
   transferType: "ordinary",
@@ -94,4 +96,51 @@ test("受付をオフにするだけなら、振込先は送らない", () => {
 test("禁止ワードは、変えたときだけ送る", () => {
   assert.deepEqual(sent(settingsInput(SAVED, { ...SAVED, bannedWords: ["LINE", "カカオ"] })), { bannedWords: ["LINE", "カカオ"] });
   assert.deepEqual(sent(settingsInput(SAVED, { ...SAVED })), {});
+});
+
+test("受付オンの画面で振込先を直したら、開いたときの受付の状態（オン）も送る（受付をあとから替えられていたら DB が断る）", () => {
+  const on = { ...SAVED, transferEnabled: true };
+  const input = settingsInput(on, { ...on, transferNumber: "3333333" });
+  assert.equal(input.transferEnabled, undefined);
+  assert.deepEqual(input.transferExpected, { ...SEEN, transferEnabled: true });
+});
+
+test("DB の行を画面の値にする（率は %・種別は普通か当座・語の並びはそのまま）", () => {
+  const row = {
+    fee_rate: 0.15,
+    shop_fee_rate: 0.08,
+    anonymous_fee: 600,
+    video_fee: 800,
+    extend_fee_per_day: 500,
+    min_payout: 3000,
+    payout_fee: 0,
+    auto_complete_days: 9,
+    registration_open: true,
+    maintenance: false,
+    notice: "",
+    mail_order: true,
+    mail_kyc: true,
+    mail_payout: true,
+    mod_spam_filter: true,
+    show_presence: false,
+    forwarding_address: "",
+    transfer_enabled: true,
+    transfer_bank: "あおば銀行",
+    transfer_branch: "北支店",
+    transfer_type: "checking",
+    transfer_number: "4444444",
+    transfer_holder: "カ）アオバ",
+    banned_words: ["LINE", "カカオ"],
+  };
+  const v = settingsValuesOf(row);
+  assert.equal(v.feePercent, 15);
+  assert.equal(v.shopFeePercent, 8);
+  assert.equal(v.autoCompleteDays, 9);
+  assert.equal(v.transferType, "checking");
+  assert.equal(v.transferEnabled, true);
+  assert.deepEqual(v.bannedWords, ["LINE", "カカオ"]);
+  assert.equal(settingsValuesOf({ ...row, transfer_type: "savings" }).transferType, "ordinary");
+  // 読み直した値を比べる元にすると、ほかの管理者が替えた率（8%）に戻すのは「変えた」にならず、10% にするのは「変えた」になる
+  assert.deepEqual(sent(settingsInput(v, { ...v, shopFeePercent: 8 })), {});
+  assert.equal(settingsInput(v, { ...v, shopFeePercent: 10 }).shopFeePercent, 10);
 });

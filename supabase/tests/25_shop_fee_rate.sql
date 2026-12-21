@@ -15,9 +15,9 @@ $f$;
 create function pg_temp.setp(p_admin uuid, p_patch text) returns text language sql as $f$
   select format('select public.admin_update_settings(%L, %L::jsonb)', p_admin, p_patch);
 $f$;
--- 振込先を5つまとめて送るときの中身: 変える振込先 p_patch と、画面を開いたときの振込先 p_seen（transfer_expected）
-create function pg_temp.acct(p_patch text, p_seen text) returns text language sql as $f$
-  select (p_patch::jsonb || jsonb_build_object('transfer_expected', p_seen::jsonb))::text;
+-- 振込先を5つまとめて送るときの中身: 変える振込先 p_patch と、画面を開いたときの振込先 p_seen・受付の状態 p_seen_on（transfer_expected）
+create function pg_temp.acct(p_patch text, p_seen text, p_seen_on boolean default false) returns text language sql as $f$
+  select (p_patch::jsonb || jsonb_build_object('transfer_expected', p_seen::jsonb || jsonb_build_object('transfer_enabled', p_seen_on)))::text;
 $f$;
 
 do $t$
@@ -28,6 +28,8 @@ declare
   a_new   text := '{"transfer_bank":"みほん銀行","transfer_branch":"駅前支店","transfer_type":"checking","transfer_number":"2222222","transfer_holder":"カ）ミホン"}';
   a_other text := '{"transfer_bank":"あおば銀行","transfer_branch":"北支店","transfer_type":"ordinary","transfer_number":"4444444","transfer_holder":"カ）アオバ"}';
   q_acct  text := $q$select concat_ws('/', transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder) from public.site_settings where id$q$;
+  q_on    text := $q$select concat_ws('/', transfer_enabled::text, transfer_number) from public.site_settings where id$q$;
+  a_cur   text;
 begin
   -- 率をそろえる（試験の終わりに全部取り消される）
   -- 全体の率と店舗の率を両方決めてから試す（S02b・S07c などは店舗の率 0.100 が前提。PR #43 の点検 P3）
@@ -183,4 +185,32 @@ begin
   perform pg_temp.ng('S14d 開いたときの振込先が object でなければ断る', null, 'service_role',
     pg_temp.setp(adm, pg_temp.acct(a_new, '"x"')), 'bad_request');
   perform pg_temp.eq('S14e 形で断ったあとも、ほかの管理者の振込先のまま', null, 'postgres', q_acct, 'あおば銀行/北支店/ordinary/4444444/カ）アオバ');
+
+  -- 受付の状態も照らす（PR #43 の再点検 Codex P1） ---------------------------------------
+  -- 受付オフの画面を開いたあとで、ほかの管理者が受付だけオンにした。古い画面が受付オフのつもりで口座番号を直すと、
+  -- 振込先の5つは同じなので通ってしまい、直した口座が受付オンのまま購入者に出る。開いたときの受付の状態（transfer_enabled）も比べる
+  perform pg_temp.eq('S15 準備: 振込先は a_other・受付はオフ', null, 'postgres', q_on, 'false/4444444');
+  perform pg_temp.ok('S15a ほかの管理者が受付だけオンにする（開いたときは受付オフ）', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct('{"transfer_enabled":true}', a_other, false)));
+  a_cur := jsonb_set(a_other::jsonb, '{transfer_number}', '"5555555"')::text;
+  perform pg_temp.ng('S15b 受付オフのつもりの古い画面から口座番号を直すと断る', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_cur, a_other, false)), 'settings_conflict');
+  perform pg_temp.eq('S15c 断ったあとも口座はそのまま・受付はオン', null, 'postgres', q_on, 'true/4444444');
+  perform pg_temp.ok('S15d 受付オンの今の画面からなら、口座番号を直せる', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct(a_cur, a_other, true)));
+  perform pg_temp.eq('S15e 直した口座になる', null, 'postgres', q_on, 'true/5555555');
+
+  -- 受付をオンにするときは、開いたときの振込先が要る（PR #43 の再点検 Codex P2） ------------------
+  perform pg_temp.ok('S16 準備: 受付をオフにする（オフは振込先を送らなくてよい）', null, 'service_role', pg_temp.setp(adm, '{"transfer_enabled":false}'));
+  perform pg_temp.ng('S16b 開いたときの振込先なしに受付をオンにはできない（振込先がそろっていても）', null, 'service_role',
+    pg_temp.setp(adm, '{"transfer_enabled":true}'), 'bad_request');
+  perform pg_temp.ng('S16c 開いたときの振込先に受付の状態が無ければ断る', null, 'service_role',
+    pg_temp.setp(adm, ('{"transfer_enabled":true}'::jsonb || jsonb_build_object('transfer_expected', a_cur::jsonb))::text), 'bad_request');
+  perform pg_temp.ng('S16d 開いたときの受付の状態が真偽でなければ断る', null, 'service_role',
+    pg_temp.setp(adm, ('{"transfer_enabled":true}'::jsonb
+      || jsonb_build_object('transfer_expected', a_cur::jsonb || '{"transfer_enabled":"false"}'::jsonb))::text), 'bad_request');
+  perform pg_temp.eq('S16e 断ったので受付はオフのまま', null, 'postgres', q_on, 'false/5555555');
+  perform pg_temp.ok('S16f 開いたときの振込先と受付の状態がそろっていれば、受付をオンにできる', null, 'service_role',
+    pg_temp.setp(adm, pg_temp.acct('{"transfer_enabled":true}', a_cur, false)));
+  perform pg_temp.eq('S16g 受付がオンになる', null, 'postgres', q_on, 'true/5555555');
 end $t$;

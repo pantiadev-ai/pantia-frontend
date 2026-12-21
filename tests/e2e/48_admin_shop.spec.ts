@@ -7,6 +7,25 @@ import { act, asAdmin, auditOf } from "./_d";
 import { expect, test } from "./_fixtures";
 
 const pct = (rate: number | string) => `${Math.round(Number(rate) * 1000) / 10}%`;
+/** 入力欄に出る % の数（0.080 → "8"） */
+const pctNum = (rate: number | string) => String(Math.round(Number(rate) * 1000) / 10);
+
+/** 運営の振込先と受付の状態（架空の値で試す。終わったら前の値に戻す） */
+type Acct = {
+  transfer_enabled: boolean;
+  transfer_bank: string;
+  transfer_branch: string;
+  transfer_type: string;
+  transfer_number: string;
+  transfer_holder: string;
+};
+const ACCT_COLS = "transfer_enabled, transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder";
+const readAcct = async () => (await sql<Acct>(`select ${ACCT_COLS} from public.site_settings where id`))[0];
+const putAcct = (a: Acct) =>
+  sql(`update public.site_settings set transfer_enabled = ${a.transfer_enabled}, transfer_bank = ${lit(a.transfer_bank)},
+    transfer_branch = ${lit(a.transfer_branch)}, transfer_type = ${lit(a.transfer_type)}, transfer_number = ${lit(a.transfer_number)},
+    transfer_holder = ${lit(a.transfer_holder)} where id`);
+const CONFLICT = "ほかの管理者が先に振込先か振込の受付を変えました。画面を読み込み直して、今の振込先を確かめてから保存してください。";
 
 async function ratesOf() {
   const [r] = await sql<{ fee_rate: string; shop_fee_rate: string }>("select fee_rate, shop_fee_rate from public.site_settings where id");
@@ -67,7 +86,7 @@ test.describe("店舗の販売手数料", () => {
     await expect(page.getByLabel("店舗の手数料率（%）", { exact: true })).toHaveValue(String(Math.round(Number(r.shop_fee_rate) * 1000) / 10));
   });
 
-  test("開いたままの古い設定の画面でほかの項目だけ保存しても、ほかの管理者が替えた店舗の率を前の値に戻さない（PR #43 の点検 P2）", async ({ page, context }) => {
+  test("開いたままの古い設定の画面でほかの項目だけ保存しても、ほかの管理者が替えた店舗の率を前の値に戻さず、保存のあとは入力欄が今の値にそろう（PR #43 の点検 P2）", async ({ page, context }) => {
     await asAdmin(context);
     const [before] = await sql<{ shop_fee_rate: string; auto_complete_days: number }>(
       "select shop_fee_rate, auto_complete_days from public.site_settings where id",
@@ -92,6 +111,19 @@ test.describe("店舗の販売手数料", () => {
         "select shop_fee_rate, auto_complete_days from public.site_settings where id",
       );
       expect(after).toEqual({ shop_fee_rate: other, auto_complete_days: days });
+
+      // 保存できたら、入力欄と比べる元が今の値（ほかの管理者の率）にそろう（PR #43 の再点検 P2）
+      const shop = page.getByLabel("店舗の手数料率（%）", { exact: true });
+      await expect(shop).toHaveValue(pctNum(other));
+      await expect(page.getByRole("button", { name: "設定を保存", exact: true })).toBeVisible();
+      // 元の率に戻す保存もできる（「変えた項目がありません」にならない）
+      await shop.fill(pctNum(before.shop_fee_rate));
+      await page.getByRole("button", { name: "設定を保存（1項目）" }).click();
+      await expect(dialog).toContainText("店舗の手数料率");
+      await dialog.getByRole("button", { name: "保存する", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      const [back] = await sql<{ shop_fee_rate: string }>("select shop_fee_rate from public.site_settings where id");
+      expect(Number(back.shop_fee_rate)).toBe(Number(before.shop_fee_rate));
     } finally {
       await sql(`update public.site_settings set shop_fee_rate = ${lit(before.shop_fee_rate)}, auto_complete_days = ${before.auto_complete_days} where id`);
     }
@@ -102,23 +134,30 @@ test.describe("店舗の販売手数料", () => {
     context,
   }) => {
     await asAdmin(context);
-    type Acct = { transfer_bank: string; transfer_branch: string; transfer_type: string; transfer_number: string; transfer_holder: string };
-    const COLS = "transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder";
-    const read = async () => (await sql<Acct>(`select ${COLS} from public.site_settings where id`))[0];
-    const put = (a: Acct) =>
-      sql(`update public.site_settings set transfer_bank = ${lit(a.transfer_bank)}, transfer_branch = ${lit(a.transfer_branch)},
-        transfer_type = ${lit(a.transfer_type)}, transfer_number = ${lit(a.transfer_number)}, transfer_holder = ${lit(a.transfer_holder)} where id`);
-    // 架空の振込先
-    const seen: Acct = { transfer_bank: "テスト銀行", transfer_branch: "本店", transfer_type: "ordinary", transfer_number: "1111111", transfer_holder: "カ）テスト" };
-    const other: Acct = { transfer_bank: "あおば銀行", transfer_branch: "北支店", transfer_type: "checking", transfer_number: "4444444", transfer_holder: "カ）アオバ" };
-    const before = await read();
+    const seen: Acct = {
+      transfer_enabled: false,
+      transfer_bank: "テスト銀行",
+      transfer_branch: "本店",
+      transfer_type: "ordinary",
+      transfer_number: "1111111",
+      transfer_holder: "カ）テスト",
+    };
+    const other: Acct = {
+      transfer_enabled: false,
+      transfer_bank: "あおば銀行",
+      transfer_branch: "北支店",
+      transfer_type: "checking",
+      transfer_number: "4444444",
+      transfer_holder: "カ）アオバ",
+    };
+    const before = await readAcct();
     try {
-      await put(seen);
+      await putAcct(seen);
       await page.goto("/admin/settings");
       const number = page.getByLabel("口座番号（7桁）", { exact: true });
       await expect(number).toHaveValue(seen.transfer_number);
       // 画面を開いたあとで、ほかの管理者が振込先を替えた
-      await put(other);
+      await putAcct(other);
       // この画面では口座番号だけを直して保存する
       await number.fill("3333333");
       await page.getByRole("button", { name: "設定を保存（1項目）" }).click();
@@ -126,11 +165,9 @@ test.describe("店舗の販売手数料", () => {
       await expect(dialog).toContainText("口座番号（7桁）");
       await dialog.getByRole("button", { name: "保存する", exact: true }).click();
       await expect(dialog).toBeHidden();
-      await expect(
-        page.getByRole("alert").filter({ hasText: "ほかの管理者が先に振込先を変えました。画面を読み込み直して、今の振込先を確かめてから保存してください。" }),
-      ).toBeVisible();
+      await expect(page.getByRole("alert").filter({ hasText: CONFLICT })).toBeVisible();
       // 混ざらない（ほかの管理者の振込先のまま）
-      expect(await read()).toEqual(other);
+      expect(await readAcct()).toEqual(other);
 
       // 読み込み直すと今の振込先が出て、直して保存できる
       await page.reload();
@@ -141,9 +178,42 @@ test.describe("店舗の販売手数料", () => {
       await dialog.getByRole("button", { name: "保存する", exact: true }).click();
       await expect(dialog).toBeHidden();
       await expect(page.locator(".adm-toasts").getByText("設定を保存しました。")).toBeVisible();
-      expect(await read()).toEqual({ ...other, transfer_number: "3333333" });
+      expect(await readAcct()).toEqual({ ...other, transfer_number: "3333333" });
     } finally {
-      await put(before);
+      await putAcct(before);
+    }
+  });
+
+  test("受付オフの画面を開いたあとでほかの管理者が受付をオンにしたら、古い画面から口座番号を直しても断る（PR #43 の再点検 P1）", async ({ page, context }) => {
+    await asAdmin(context);
+    const seen: Acct = {
+      transfer_enabled: false,
+      transfer_bank: "テスト銀行",
+      transfer_branch: "本店",
+      transfer_type: "ordinary",
+      transfer_number: "1111111",
+      transfer_holder: "カ）テスト",
+    };
+    const before = await readAcct();
+    try {
+      await putAcct(seen);
+      await page.goto("/admin/settings");
+      await expect(page.getByRole("checkbox", { name: "銀行振込の受付", exact: true })).not.toBeChecked();
+      const number = page.getByLabel("口座番号（7桁）", { exact: true });
+      await expect(number).toHaveValue(seen.transfer_number);
+      // 画面を開いたあとで、ほかの管理者が受付だけオンにした（振込先の5つはそのまま）
+      await sql("update public.site_settings set transfer_enabled = true where id");
+      // この画面では、受付オフのつもりで口座番号を直して保存する
+      await number.fill("3333333");
+      await page.getByRole("button", { name: "設定を保存（1項目）" }).click();
+      const dialog = page.getByRole("dialog", { name: "設定を変えますか？" });
+      await dialog.getByRole("button", { name: "保存する", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByRole("alert").filter({ hasText: CONFLICT })).toBeVisible();
+      // 直した口座が、受付オンのまま購入者に出ない
+      expect(await readAcct()).toEqual({ ...seen, transfer_enabled: true });
+    } finally {
+      await putAcct(before);
     }
   });
 });

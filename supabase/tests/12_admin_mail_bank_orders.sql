@@ -1,10 +1,10 @@
 -- 12 メールの文面の上書き・キャラの口座を見る・新しい注文の件数と一覧（管理画面だけ）
 -- 運営の画面と同じ道（service_role）で買う
--- 振込先を5つまとめて変えるときの中身に、今の振込先（画面を開いたときの振込先 transfer_expected）を足す（0034・PR #43 の点検 P1）
+-- 振込先を5つまとめて変える・受付をオンにするときの中身に、今の振込先と受付の状態（画面を開いたときの transfer_expected）を足す（0034・PR #43 の点検 P1）
 create function pg_temp.with_seen(p_patch text) returns text language sql as $f$
   select (p_patch::jsonb || jsonb_build_object('transfer_expected', jsonb_build_object(
     'transfer_bank', s.transfer_bank, 'transfer_branch', s.transfer_branch, 'transfer_type', s.transfer_type,
-    'transfer_number', s.transfer_number, 'transfer_holder', s.transfer_holder)))::text
+    'transfer_number', s.transfer_number, 'transfer_holder', s.transfer_holder, 'transfer_enabled', s.transfer_enabled)))::text
   from public.site_settings s where s.id;
 $f$;
 create function pg_temp.co(p_buyer uuid, p_items jsonb, p_method text default 'mock') returns text language sql as $f$

@@ -6,11 +6,11 @@ $f$;
 create function pg_temp.items(variadic p_ids uuid[]) returns jsonb language sql as $f$
   select jsonb_agg(jsonb_build_object('listing_id', x, 'options', '{}'::jsonb)) from unnest(p_ids) x;
 $f$;
--- 振込先を5つまとめて変えるときの中身に、今の振込先（画面を開いたときの振込先 transfer_expected）を足す（0034・PR #43 の点検 P1）
+-- 振込先を5つまとめて変える・受付をオンにするときの中身に、今の振込先と受付の状態（画面を開いたときの transfer_expected）を足す（0034・PR #43 の点検 P1）
 create function pg_temp.with_seen(p_patch text) returns text language sql as $f$
   select (p_patch::jsonb || jsonb_build_object('transfer_expected', jsonb_build_object(
     'transfer_bank', s.transfer_bank, 'transfer_branch', s.transfer_branch, 'transfer_type', s.transfer_type,
-    'transfer_number', s.transfer_number, 'transfer_holder', s.transfer_holder)))::text
+    'transfer_number', s.transfer_number, 'transfer_holder', s.transfer_holder, 'transfer_enabled', s.transfer_enabled)))::text
   from public.site_settings s where s.id;
 $f$;
 -- 運営が入金額を入れて確かめる（service_role。サーバーと同じ道）
@@ -98,7 +98,7 @@ begin
   -- 振込の受付と振込先（管理画面） -----------------------------------------------
   perform pg_temp.chk('T01 受付がオフなら振込では買えない', pg_temp.co(b1, pg_temp.items(l1)) like 'ERR pantia:bad_method%', pg_temp.co(b1, pg_temp.items(l1)));
   perform pg_temp.ng('T02 振込先が空のまま受付をオンにはできない', null, 'service_role',
-    format('select public.admin_update_settings(%L, %L::jsonb)', adm, '{"transfer_enabled":true}'), 'pantia:transfer_incomplete');
+    format('select public.admin_update_settings(%L, %L::jsonb)', adm, pg_temp.with_seen('{"transfer_enabled":true}')), 'pantia:transfer_incomplete');
   perform pg_temp.ng('T03 管理者でなければ振込先を変えられない', null, 'service_role',
     format('select public.admin_update_settings(%L, %L::jsonb)', b1, '{"transfer_bank":"テスト銀行"}'), 'pantia:not_admin');
   -- 振込先は5つまとめて、開いたときの振込先と一緒に送る（0034。一組の決まりは試験 25 の S11〜S14）

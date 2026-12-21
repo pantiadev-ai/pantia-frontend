@@ -11,6 +11,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import type { SettingsValues } from "@/components/admin/SettingsForm";
+import { SETTINGS_COLUMNS, settingsValuesOf } from "@/components/admin/settings-input";
 import { refundOrder } from "@/lib/adapters/payment";
 import { actionAdmin, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/admin";
@@ -1026,10 +1028,11 @@ const SettingsSchema = z.object({
     .trim()
     .regex(/^([0-9]{7})?$/, "口座番号は7桁の数字で入れてください。"),
   transferHolder: optional(40, "口座名義"),
-  // 画面を開いたとき（最後に保存したとき）の振込先。振込先を変える・受付をオンにするときに一緒に送る。
-  // DB が今の振込先と比べ、違えば pantia:settings_conflict で断る（PR #43 の点検 Codex P1）。DB の値そのままと比べるので trim しない
+  // 画面を開いたとき（最後に保存したとき）の振込先と受付の状態。振込先を変える・受付をオンにするときに一緒に送る（DB が必ず求める）。
+  // DB が今の値と比べ、違えば pantia:settings_conflict で断る（PR #43 の点検 Codex P1・再点検 P1）。DB の値そのままと比べるので trim しない
   transferExpected: z.object(
     {
+      transferEnabled: z.boolean(),
       transferBank: z.string().max(30),
       transferBranch: z.string().max(30),
       transferType: z.string().max(10),
@@ -1050,8 +1053,9 @@ const SettingsSchema = z.object({
 
 export type SettingsInput = z.input<typeof SettingsSchema>;
 
-/** サイト設定の保存（決まった項目のうち、送られてきた＝変えた項目だけ。手数料率は % で受けて小数に直す） */
-export async function updateSettings(raw: SettingsInput): Promise<ActionResult> {
+/** サイト設定の保存（決まった項目のうち、送られてきた＝変えた項目だけ。手数料率は % で受けて小数に直す）。
+    保存できたら今の値（ほかの管理者が変えた項目も入る）を返す。画面はこれで入力欄と比べる元をそろえる（PR #43 の再点検 P2） */
+export async function updateSettings(raw: SettingsInput): Promise<ActionResult<SettingsValues>> {
   return runAction(async () => {
     const v = await begin();
     const s = parse(SettingsSchema, raw);
@@ -1088,6 +1092,7 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
       transfer_holder: s.transferHolder,
       // 開いたときの振込先（DB が今の振込先と比べる。監査ログには残さない）
       transfer_expected: s.transferExpected && {
+        transfer_enabled: s.transferExpected.transferEnabled,
         transfer_bank: s.transferExpected.transferBank,
         transfer_branch: s.transferExpected.transferBranch,
         transfer_type: s.transferExpected.transferType,
@@ -1100,12 +1105,16 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
     const patch = Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined));
     // 開いたときの振込先（transfer_expected）だけでは、変えた項目にならない
     if (Object.keys(patch).every((k) => k === "transfer_expected")) throw new ActionError("変えた項目がありません。");
-    const { error } = await createServiceClient().rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
+    const service = createServiceClient();
+    const { error } = await service.rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
     adminThrowDb(error);
+    // 保存のあとの今の値。読めなければ返さない（画面は送った値で比べる元をそろえる）
+    const { data: now, error: readError } = await service.from("site_settings").select(SETTINGS_COLUMNS).limit(1).maybeSingle();
+    if (readError) console.error("[admin] site_settings", readError.message);
     refresh();
     // お知らせ・メンテナンスの帯はすべてのページに出るので、全体も作り直す
     revalidatePath("/", "layout");
-    return { ok: true, message: "設定を保存しました。" };
+    return { ok: true, message: "設定を保存しました。", data: now ? settingsValuesOf(now) : undefined };
   });
 }
 

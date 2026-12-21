@@ -5,8 +5,8 @@ import AdminMailToForm from "@/components/admin/AdminMailToForm";
 import AdminShell from "@/components/admin/AdminShell";
 import { Card, Empty } from "@/components/admin/parts";
 import SettingsForm, { type SettingsValues } from "@/components/admin/SettingsForm";
+import { settingsValuesOf } from "@/components/admin/settings-input";
 import { envRows, nicknamesOf, requireAdminPage } from "@/lib/admin";
-import { feePercent } from "@/lib/fee-rate";
 import { dateTimeJst } from "@/lib/format";
 import { SITE_NAME } from "@/lib/site";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -31,34 +31,8 @@ export default async function AdminSettingsPage() {
   const env = envRows();
   const envValue = (label: string) => env.find((r) => r.label === label)?.value ?? "未設定";
 
-  const initial: SettingsValues | null = st
-    ? {
-        feePercent: feePercent(st.fee_rate),
-        shopFeePercent: feePercent(st.shop_fee_rate),
-        anonymousFee: st.anonymous_fee,
-        videoFee: st.video_fee,
-        extendFeePerDay: st.extend_fee_per_day,
-        minPayout: st.min_payout,
-        payoutFee: st.payout_fee,
-        autoCompleteDays: st.auto_complete_days,
-        registrationOpen: st.registration_open,
-        maintenance: st.maintenance,
-        mailOrder: st.mail_order,
-        mailKyc: st.mail_kyc,
-        mailPayout: st.mail_payout,
-        modSpamFilter: st.mod_spam_filter,
-        showPresence: st.show_presence,
-        notice: st.notice,
-        forwardingAddress: st.forwarding_address,
-        transferEnabled: st.transfer_enabled,
-        transferBank: st.transfer_bank,
-        transferBranch: st.transfer_branch,
-        transferType: st.transfer_type === "checking" ? "checking" : "ordinary",
-        transferNumber: st.transfer_number,
-        transferHolder: st.transfer_holder,
-        bannedWords: st.banned_words,
-      }
-    : null;
+  // 保存のあとの読み直し（updateSettings）と同じ形にする
+  const initial: SettingsValues | null = st ? settingsValuesOf(st) : null;
 
   return (
     <AdminShell active="settings" title="サイト設定">

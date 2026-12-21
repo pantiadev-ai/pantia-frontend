@@ -21,9 +21,11 @@
 --   ・admin_update_settings の振込先は一組（PR #43 の点検 Codex P1）
 --       画面は変えた項目だけを送る（P2 の直し）ので、そのままだと古い画面から口座番号だけ直すと、ほかの管理者が替えた銀行・支店と混ざる。
 --       振込先（transfer_bank・transfer_branch・transfer_type・transfer_number・transfer_holder）は、どれかを送るなら5つ全部と、
---       画面を開いたときの振込先 transfer_expected（同じ5つの文字）を一緒に送る（足りなければ bad_request）。
---       transfer_expected があれば、行を for update で押さえてから今の振込先と比べ、違えば pantia:settings_conflict で断る
---       （画面は受付をオンにするときも送る）。transfer_expected は監査ログに残さない（開いたときの口座番号が入っている）
+--       画面を開いたときの振込先と受付の状態 transfer_expected（同じ5つの文字と transfer_enabled の真偽）を一緒に送る（足りなければ bad_request）。
+--       受付をオンにする（transfer_enabled = true）ときも transfer_expected が要る（再点検 P2。確かめていない振込先で受付を始めない）。
+--       transfer_expected があれば、行を for update で押さえてから今の振込先・受付の状態と比べ、違えば pantia:settings_conflict で断る
+--       （再点検 P1: 受付オフのつもりで直した口座が、ほかの管理者が受付をオンにしたあとでそのまま購入者に出ないように）。
+--       transfer_expected は監査ログに残さない（開いたときの口座番号が入っている）
 --   ・seller_fee_rate(p_seller) は、店舗なら shop_fee_rate、ほかは fee_rate を返す（知らない id も fee_rate）
 --       create_checkout などの security definer の関数の中から呼ぶ前提。画面（public・anon・authenticated）からは呼べない
 --   ・前の注文の fee_rate・fee は書き換えない（注文は、買われたときの率を持っている）
@@ -111,7 +113,7 @@ revoke all on function public.admin_set_shop(uuid, uuid, boolean) from public, a
 grant execute on function public.admin_set_shop(uuid, uuid, boolean) to service_role;
 
 -- -----------------------------------------------------------------------------
--- 5. 管理画面: サイト設定に shop_fee_rate を足す（0021 の定義に1つ足した）。振込先は一組で、開いたときの振込先と比べる（PR #43 の点検 P1）
+-- 5. 管理画面: サイト設定に shop_fee_rate を足す（0021 の定義に1つ足した）。振込先は一組で、開いたときの振込先・受付の状態と比べる（PR #43 の点検 P1・再点検 P1・P2）
 -- -----------------------------------------------------------------------------
 create or replace function public.admin_update_settings(p_admin uuid, p_patch jsonb)
 returns void
@@ -144,12 +146,18 @@ begin
   if p_patch ?| v_acct and not (p_patch ?& v_acct and p_patch ? 'transfer_expected') then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
-  -- 開いたときの振込先は、5つの項目の文字だけ（ほかの項目・文字でない値は断る）
+  -- 受付をオンにするときも、開いたときの振込先が要る（オフにするだけなら要らない）
+  if coalesce((p_patch ->> 'transfer_enabled')::boolean, false) and not p_patch ? 'transfer_expected' then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 開いたときの振込先は、5つの項目の文字と受付の状態（transfer_enabled）の真偽だけ（ほかの項目・違う形の値は断る）
   if p_patch ? 'transfer_expected' then
     v_exp := p_patch -> 'transfer_expected';
     if jsonb_typeof(v_exp) <> 'object'
        or not (v_exp ?& v_acct)
-       or exists (select 1 from jsonb_each(v_exp) e where e.key <> all (v_acct) or jsonb_typeof(e.value) <> 'string') then
+       or jsonb_typeof(v_exp -> 'transfer_enabled') is distinct from 'boolean'
+       or exists (select 1 from jsonb_each(v_exp) e
+                  where e.key <> 'transfer_enabled' and (e.key <> all (v_acct) or jsonb_typeof(e.value) <> 'string')) then
       raise exception 'pantia:bad_request' using errcode = '22023';
     end if;
   end if;
@@ -161,10 +169,12 @@ begin
     v_words := array(select e.v from jsonb_array_elements_text(p_patch -> 'banned_words') with ordinality as e(v, i) order by e.i);
   end if;
   select * into v_cur from public.site_settings where id for update;
-  -- 開いたあとで、ほかの管理者が振込先を変えていたら断る（画面を読み込み直してもらう）
+  -- 開いたあとで、ほかの管理者が振込先か受付の状態を変えていたら断る（画面を読み込み直してもらう）
   if v_exp is not null
-     and (v_exp ->> 'transfer_bank', v_exp ->> 'transfer_branch', v_exp ->> 'transfer_type', v_exp ->> 'transfer_number', v_exp ->> 'transfer_holder')
-         is distinct from (v_cur.transfer_bank, v_cur.transfer_branch, v_cur.transfer_type, v_cur.transfer_number, v_cur.transfer_holder) then
+     and ((v_exp ->> 'transfer_enabled')::boolean, v_exp ->> 'transfer_bank', v_exp ->> 'transfer_branch', v_exp ->> 'transfer_type',
+          v_exp ->> 'transfer_number', v_exp ->> 'transfer_holder')
+         is distinct from (v_cur.transfer_enabled, v_cur.transfer_bank, v_cur.transfer_branch, v_cur.transfer_type,
+                           v_cur.transfer_number, v_cur.transfer_holder) then
     raise exception 'pantia:settings_conflict';
   end if;
   -- 受付をオンにするなら振込先が全部そろっていること（制約の 23514 より先に、わかる文で止める）
