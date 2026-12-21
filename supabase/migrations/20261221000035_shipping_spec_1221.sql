@@ -939,3 +939,56 @@ end;
 $$;
 revoke all on function public.seller_stats(text) from public, anon;
 grant execute on function public.seller_stats(text) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 10. 管理画面からキャラの出品を作る: 「代理配送で送る」（anonymous_only）も写す。クール便は false で書く
+--   中身は 0017 のまま。写す列に anonymous_only を足し、cool_shipping を false にした所だけ替えた（引数・権限は同じ）。
+--   値段が出品者の負担の代理配送で売上 0 を下回るときは、trigger listings_proxy_price が pantia:proxy_price_low で止める
+-- -----------------------------------------------------------------------------
+create or replace function public.admin_create_character_listing(p_admin uuid, p_seller uuid, p_row jsonb, p_publish boolean)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_publish boolean := coalesce(p_publish, false);
+  v_id uuid;
+begin
+  perform public.assert_admin(p_admin);
+  if p_row is null or jsonb_typeof(p_row) <> 'object' then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  -- 印を外す操作と同時に走っても、印のあるうちにだけ作る
+  perform 1 from public.character_accounts c where c.user_id = p_seller for share;
+  if not found then
+    raise exception 'pantia:bad_state';
+  end if;
+  if v_publish and not public.seller_is_public(p_seller) then
+    raise exception 'pantia:bad_state';
+  end if;
+
+  insert into public.listings (
+    seller_id, status,
+    title, description, category, worn_days, material, color, size, price, stock_mode,
+    opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only,
+    same_day, anonymous_ok, pre_message_ok, followers_only, cool_shipping, ship_estimate, ng_note,
+    paid_options, image_paths, anonymous_only
+  )
+  select
+    p_seller, case when v_publish then 'published' else 'draft' end,
+    r.title, r.description, r.category, r.worn_days, r.material, r.color, r.size, r.price, r.stock_mode,
+    r.opt_photo, r.opt_letter, r.opt_ziplock, r.opt_card, r.opt_video, r.opt_extend, r.max_worn_days, r.request_only,
+    r.same_day, r.anonymous_ok, r.pre_message_ok, r.followers_only, false, r.ship_estimate, r.ng_note,
+    r.paid_options, r.image_paths, coalesce(r.anonymous_only, false)
+  from jsonb_populate_record(null::public.listings, p_row) r
+  returning id into v_id;
+
+  perform public.audit(p_admin, 'listing.character_create', 'listing', v_id::text,
+    jsonb_build_object('seller_id', p_seller, 'title', left(coalesce(p_row ->> 'title', ''), 60),
+                       'status', case when v_publish then 'published' else 'draft' end));
+  return v_id;
+end;
+$$;
+revoke all on function public.admin_create_character_listing(uuid, uuid, jsonb, boolean) from public, anon, authenticated;
+grant execute on function public.admin_create_character_listing(uuid, uuid, jsonb, boolean) to service_role;
