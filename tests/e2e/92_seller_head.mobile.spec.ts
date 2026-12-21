@@ -3,7 +3,7 @@
    頭の写真は画面の幅いっぱいに出し、押すと全画面で見られる。PC は 14_seller_head.spec.ts */
 import { expect, test } from "./_fixtures";
 import { overflowOf } from "./_a";
-import { headBox, pathRe, sellerWithPhotos } from "./_head";
+import { headBox, pathRe, sellerWithPhotos, viewerImageFill } from "./_head";
 
 test("スマホでは、頭の写真が画面の左右の端まで幅いっぱいに出て、高さも幅と同じくらいある（アイコンだけでも）", async ({ page }) => {
   const { seller, avatar } = await sellerWithPhotos("mob-head");
@@ -89,4 +89,18 @@ test("スマホでも頭の写真の下のアイコンの丸を指で押すと�
   await expect(icon, "閉じたら押したアイコンにフォーカスが戻る").toBeFocused();
   const o = await overflowOf(page);
   expect(o.scrollWidth, `横にはみ出している: ${o.culprits.join(" / ")}`).toBeLessThanOrEqual(o.innerWidth + 1);
+});
+
+// 窓の写真は元の大きさより大きく出なかった（64×64 のアイコンは、元の 88px の丸より小さく出ていた。#42 の点検 P2）
+test("スマホでも小さいアイコン（64×64）は、窓の中で縦横の比を保って画面の幅いっぱいまで広げる", async ({ page }) => {
+  const { seller } = await sellerWithPhotos("mob-av-small", { avatarSize: 64 });
+  await page.goto(`/sellers/${seller.id}`);
+  const icon = page.getByRole("button", { name: /のアイコンを大きく見る$/ });
+  await icon.scrollIntoViewIfNeeded();
+  await icon.tap();
+  const viewer = page.getByRole("dialog", { name: /の写真$/ });
+  await expect(viewer).toBeVisible();
+  await expect.poll(async () => (await viewerImageFill(viewer)).fill, { message: "窓の中の写真の広がり" }).toBeGreaterThanOrEqual(0.95);
+  const f = await viewerImageFill(viewer);
+  expect(Math.abs(f.iw - f.ih), "縦横の比を保つ（正方形のまま）").toBeLessThanOrEqual(1);
 });

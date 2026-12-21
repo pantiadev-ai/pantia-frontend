@@ -129,7 +129,9 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
   // アイコンの丸を押したときの窓の並び: カバー・アイコン・プロフィール写真。アイコンの位置から開く
   // （社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」2026-12-21）
   const viewerPhotos = [...headPhotos, ...photos.map((src, i) => ({ src, alt: `${name}の写真 ${i + 1}` }))];
-  const avatarAt = avatar ? headPhotos.findIndex((p) => p.src === avatar) : -1;
+  // アイコンの位置は並びを作る順で決める（カバーの次、無ければ先頭）。画像の URL で探すと、
+  // カバーとアイコンが同じ画像の人でカバーの位置から開いていた（#42 の点検 P3）
+  const avatarAt = avatar ? (cover ? 1 : 0) : -1;
   const online = pv.isOnline(seller.lastSeenAt);
   // 一度もログインしていない人（代理登録など）は空になる。空の札は出さず、表では「—」にする
   const lastSeen = pv.presence(seller.lastSeenAt);

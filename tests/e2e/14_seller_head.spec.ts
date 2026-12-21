@@ -4,7 +4,7 @@
 import type { Page } from "@playwright/test";
 import { freshUser } from "./_db";
 import { expect, test } from "./_fixtures";
-import { headBox, pathRe, sellerWithPhotos } from "./_head";
+import { headBox, pathRe, sellerWithPhotos, viewerImageFill } from "./_head";
 
 test.describe("出品者のページの頭の写真（PC）", () => {
   test("カバーが無くアイコンだけの出品者でも、頭にアイコンの写真を幅 900px 以上・高さ 360px 以上で出す", async ({ page }) => {
@@ -154,6 +154,28 @@ test.describe("出品者のページのアイコンの丸（PC）", () => {
     await page.keyboard.press("Escape");
     await expect(viewer).toBeHidden();
     await expect(icon).toBeFocused();
+  });
+
+  // 窓の写真は元の大きさより大きく出なかった（64×64 のアイコンは、元の 88px の丸より小さく出ていた。#42 の点検 P2）
+  test("小さいアイコン（64×64）でも、窓の中では縦横の比を保って、写真を出せる所の幅か高さいっぱいまで広げる", async ({ page }) => {
+    const { seller } = await sellerWithPhotos("av-small", { avatarSize: 64 });
+    await page.goto(`/sellers/${seller.id}`);
+    await iconButton(page).click();
+    const viewer = page.getByRole("dialog", { name: /の写真$/ });
+    await expect(viewer).toBeVisible();
+    await expect.poll(async () => (await viewerImageFill(viewer)).fill, { message: "窓の中の写真の広がり" }).toBeGreaterThanOrEqual(0.95);
+    const f = await viewerImageFill(viewer);
+    expect(Math.abs(f.iw - f.ih), "縦横の比を保つ（正方形のまま）").toBeLessThanOrEqual(1);
+  });
+
+  // 開く位置を画像の URL で探していたので、カバーと同じ画像の人はカバーの位置（1 / n）から開いていた（#42 の点検 P3）
+  test("カバーとアイコンが同じ画像の人でも、アイコンを押すと並びの2枚目（アイコン）から開く", async ({ page }) => {
+    const { seller } = await sellerWithPhotos("av-same", { cover: true, coverIsAvatar: true });
+    await page.goto(`/sellers/${seller.id}`);
+    await iconButton(page).click();
+    const viewer = page.getByRole("dialog", { name: /の写真$/ });
+    await expect(viewer.locator(".pt-photo-viewer-count")).toHaveText("2 / 2");
+    await expect(viewer.locator(".pt-photo-viewer-body img")).toHaveAttribute("alt", /のアイコン$/);
   });
 
   test("アイコンが無い人（頭文字の代わりの絵）は、丸を押せるボタンにしない", async ({ page }) => {

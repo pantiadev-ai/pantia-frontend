@@ -590,8 +590,14 @@ html:has(dialog.pt-photo-viewer[open]) { overflow: hidden; }
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 中の写真の大きさを、この箱の幅と高さ（cqw・cqh）で決める */
+  container-type: size;
 }
 .pt-photo-viewer-body img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+/* 読み込んで縦横の比（--pt-photo-ratio）が分かったら、比を保って箱の幅か高さいっぱいまで広げる（元より小さい写真も）。
+   箱いっぱいの width/height: 100% にしないのは、写真の横の暗い所を押して閉じられるように、写真の枠を見えている写真と同じにするため。
+   元の大きさより大きく出さないままだと、64×64 のアイコンは元の 88px の丸より小さく出ていた（#42 の点検 P2） */
+.pt-photo-viewer-body img.is-fit { width: min(100cqw, 100cqh * var(--pt-photo-ratio)); height: auto; }
 .pt-photo-viewer-nav { display: flex; justify-content: center; gap: 12px; }
 .pt-photo-viewer-close,
 .pt-photo-viewer-nav button {

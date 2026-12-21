@@ -2,7 +2,7 @@
 /* 写真を画面いっぱいの窓（dialog）で大きく見る。プロフィール写真（ProfilePhotos）と、出品者のページの頭の写真（HeadPhoto）・アイコンの丸（AvatarPhoto）で使う。
    2枚以上なら「前の写真」「次の写真」と左右の矢印キーで送れる。Esc・「閉じる」・写真の外の暗い所を押すと閉じる。
    開いている間だけ描く（親が usePhotoViewer で index を持つ）。窓は body の直下へ portal で出す（板の backdrop-filter の中に閉じ込めない。MobileMenu と同じ） */
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 
 export type ViewerPhoto = { src: string; alt: string };
@@ -35,6 +35,9 @@ type Props = {
 
 export default function PhotoViewer({ photos, index, label, onIndex, onClose }: Props) {
   const box = useRef<HTMLDialogElement>(null);
+  // 写真ごとの元の縦横の比（読み込んだあとに分かる）。CSS がこの比を保って、写真を出せる所いっぱいまで広げる。
+  // 元の大きさより大きく出さないままだと、64×64 のアイコンは元の 88px の丸より小さく出ていた（#42 の点検 P2）
+  const [ratios, setRatios] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (box.current && !box.current.open) box.current.showModal();
@@ -57,6 +60,11 @@ export default function PhotoViewer({ photos, index, label, onIndex, onClose }: 
   };
   const photo = photos[index];
   if (!photo) return null;
+  const ratio = ratios[photo.src];
+  const onLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+    if (w > 0 && h > 0) setRatios((r) => (r[photo.src] === w / h ? r : { ...r, [photo.src]: w / h }));
+  };
 
   return createPortal(
     <dialog ref={box} className="pt-photo-viewer" aria-label={label} onClose={onClose} onKeyDown={onKey} onClick={onBackdrop}>
@@ -67,7 +75,13 @@ export default function PhotoViewer({ photos, index, label, onIndex, onClose }: 
         </button>
       </div>
       <div className="pt-photo-viewer-body">
-        <img src={photo.src} alt={photo.alt} />
+        <img
+          src={photo.src}
+          alt={photo.alt}
+          onLoad={onLoad}
+          className={ratio ? "is-fit" : undefined}
+          style={ratio ? ({ "--pt-photo-ratio": ratio } as CSSProperties) : undefined}
+        />
       </div>
       {many ? (
         <div className="pt-photo-viewer-nav">
