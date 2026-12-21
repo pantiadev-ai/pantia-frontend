@@ -10,6 +10,7 @@ import { LEDGER_KINDS } from "@/lib/labels";
 import { salesBreakdown } from "@/lib/order-money";
 import { pendingSales, pendingSalesNote } from "@/lib/pending-sales";
 import { getSettings } from "@/lib/settings";
+import { withSellerMoney } from "@/lib/seller-money";
 import { createClient } from "@/lib/supabase/server";
 import MypageShell from "@/components/mypage/MypageShell";
 import OrderRow from "@/components/mypage/OrderRow";
@@ -41,7 +42,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
   let ordersQuery = supabase
     .from("orders")
     .select(
-      "id, title, image_path, total, status, created_at, buyer_id, base_price, subtotal, fee, fee_rate, seller_net, anonymous, anonymous_fee, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, ship_method",
+      "id, title, image_path, total, status, created_at, buyer_id, base_price, subtotal, anonymous, anonymous_fee, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, ship_method",
     )
     .eq("seller_id", viewer.id);
   if (tab === "open") ordersQuery = ordersQuery.in("status", ["paid", "preparing"]);
@@ -55,14 +56,19 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
     ordersQuery.order("created_at", { ascending: false }).limit(ORDER_LIMIT),
     supabase.rpc("my_ledger", { p_limit: LEDGER_LIMIT }),
     // 受け取り待ち：発送済みで、まだ取引が完了していない（売上は完了したときに申請できる額に入る）
-    supabase.from("orders").select("seller_net, shipped_at, delivery, anonymous").eq("seller_id", viewer.id).eq("status", "shipped"),
+    supabase.from("orders").select("id, shipped_at, delivery, anonymous").eq("seller_id", viewer.id).eq("status", "shipped"),
   ]);
   if (ordersRes.error) console.error("[mypage] sales orders", ordersRes.error.message);
   if (ledgerRes.error) console.error("[mypage] ledger", ledgerRes.error.message);
   if (shippedRes.error) console.error("[mypage] shipped orders", shippedRes.error.message);
+  // 手数料の率・手数料・入金額は表から読まず、出品者の分だけ足す（lib/seller-money.ts。0035 の 13）
+  const [shipped, ordersMoney] = await Promise.all([
+    shippedRes.error ? null : withSellerMoney(supabase, shippedRes.data ?? []),
+    withSellerMoney(supabase, ordersRes.data ?? []),
+  ]);
   // 読めなかったときは ¥0 と出さず、行ごと出さない
-  const pending = shippedRes.error ? null : pendingSales(shippedRes.data ?? [], settings.autoCompleteDays, new Date());
-  const orders = ordersRes.data ?? [];
+  const pending = shipped ? pendingSales(shipped, settings.autoCompleteDays, new Date()) : null;
+  const orders = ordersMoney ?? [];
   const ledger = ledgerRes.data ?? [];
   const buyers = await publicNames(orders.map((o) => o.buyer_id));
 

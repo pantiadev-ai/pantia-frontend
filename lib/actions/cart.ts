@@ -7,6 +7,7 @@ import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/a
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { PAID_OPTION_ID, PAID_OPTION_MAX } from "@/lib/paid-options";
+import { PROXY_UNSET_TEXT } from "@/lib/shipping";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 
@@ -28,14 +29,18 @@ const Options = z
 
 export type CartOptions = z.infer<typeof Options>;
 
-async function checkedOptions(listingId: unknown, options: unknown) {
+async function checkedOptions(listingId: unknown, options: unknown, shownSellerProxy = false) {
   if (!isUuid(listingId)) throw new ActionError("商品が見つかりません。");
   const parsed = Options.safeParse(options ?? {});
   if (!parsed.success) throw new ActionError("選んだオプションの組み合わせは使えません。");
   const supabase = await createClient();
   // 見えない出品・使えないオプションはここで止まる（pantia:unavailable / bad_options）
-  const { error } = await supabase.rpc("quote_listing", { p_listing: listingId, p_opts: parsed.data });
+  const { data, error } = await supabase.rpc("quote_listing", { p_listing: listingId, p_opts: parsed.data });
   throwDb(error);
+  // 商品ページで「出品者の負担の代理配送」と見せた物を、出品者が指定を外したあとに入れようとした。黙って直接配送や購入者の負担に
+  // せず、選び直してもらう（2回目の再点検 P2）
+  const by = data && typeof data === "object" && !Array.isArray(data) ? (data as { anonymous_by?: unknown }).anonymous_by : null;
+  if (shownSellerProxy && by !== "seller") throw new ActionError(PROXY_UNSET_TEXT);
   return { supabase, id: listingId, options: parsed.data };
 }
 
@@ -44,13 +49,14 @@ async function limitCart(userId: string) {
   if (!limit.ok) throw new ActionError(limit.message);
 }
 
-/** カートに入れる（すでに入っていればオプションを置き換える） */
-export async function addToCart(listingId: string, options: CartOptions): Promise<ActionResult> {
+/** カートに入れる（すでに入っていればオプションを置き換える）。shownSellerProxy は、商品ページで「代理配送で届きます
+    （費用は出品者の負担）」と見せていたか。見せていたのに出品者が指定を外していれば、PROXY_UNSET_TEXT で断る */
+export async function addToCart(listingId: string, options: CartOptions, shownSellerProxy = false): Promise<ActionResult> {
   return runAction(async () => {
     const v = await actionViewer();
     if (v.role !== "buyer") throw new ActionError("購入は購入者のアカウントで行えます。");
     await limitCart(v.id);
-    const { supabase, id, options: opts } = await checkedOptions(listingId, options);
+    const { supabase, id, options: opts } = await checkedOptions(listingId, options, shownSellerProxy === true);
     const { error } = await supabase.from("cart_items").insert({ listing_id: id, options: opts });
     if (error?.code === "23505") {
       const { error: e2 } = await supabase.from("cart_items").update({ options: opts }).eq("user_id", v.id).eq("listing_id", id);

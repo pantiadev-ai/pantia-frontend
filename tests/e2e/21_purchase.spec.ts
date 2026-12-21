@@ -886,4 +886,29 @@ test.describe("対応オプションの見え方", () => {
       await setListingStatus([id], "deleted");
     }
   });
+
+  test("出品者が「代理配送で送る」を外したあと、オプションに触らずにカートに入れようとすると、断って選び直しを求める", async ({ page, context }) => {
+    const seller = await freshUser("b-opt3", { role: "seller" });
+    const id = await seedListing(seller, { price: 3000, set: `${none}, anonymous_only = true` });
+    const buyer = await freshUser("b-opt3", { role: "buyer" });
+    try {
+      await loginAs(context, buyer);
+      await page.goto(`/items/${id}`);
+      await expect(page.getByTestId("proxy-choice")).toContainText("代理配送で届きます（費用は出品者の負担）");
+      await sql(`update public.listings set anonymous_only = false where id = ${lit(id)}`);
+      await page.getByRole("button", { name: /カートに入れる/ }).click();
+      await expect(page.getByTestId("proxy-rechoose").getByRole("alert")).toContainText("出品者が代理配送の指定を外しました");
+      const rows = await sql<{ n: number }>(`select count(*)::int as n from public.cart_items where listing_id = ${lit(id)}`);
+      expect(rows[0]!.n).toBe(0);
+      // 直接配送を選んでから入れると、カートに代理配送の印は付かない
+      await page.getByTestId("proxy-rechoose").getByRole("button", { name: "🚚 直接配送にする" }).click();
+      await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeEnabled();
+      await page.getByRole("button", { name: /カートに入れる/ }).click();
+      await expect(page.getByText("カートに入れました。")).toBeVisible();
+      const [item] = await sql<{ anonymous: string | null }>(`select options ->> 'anonymous' as anonymous from public.cart_items where listing_id = ${lit(id)}`);
+      expect(item!.anonymous).toBeNull();
+    } finally {
+      await setListingStatus([id], "deleted");
+    }
+  });
 });

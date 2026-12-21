@@ -51,9 +51,11 @@ begin
   -- 売手が入金前の注文を読める -------------------------------------------------------
   select format('%s/%s/%s/%s/%s/%s', o.status, o.base_price, o.anonymous_fee, o.total, o.fee, o.seller_net) into want
     from public.orders o where o.id = o1;
+  -- 手数料・売上になる額は表からではなく seller_order_money で読む（0035 の 13。本番ではアプリのあとに表の列の許可を外す）
   perform pg_temp.eq('P02 売手は入金前の注文の金額（商品・匿名配送・合計・手数料・売上になる額）を読める', s1, 'authenticated',
-    format('select format(%L, status, base_price, anonymous_fee, total, fee, seller_net) from public.orders where id = %L',
-      '%s/%s/%s/%s/%s/%s', o1), want);
+    format('select format(%L, o.status, o.base_price, o.anonymous_fee, o.total, m.fee, m.seller_net) from public.orders o '
+           || 'join public.seller_order_money(array[%L]::uuid[]) m on m.id = o.id where o.id = %L',
+      '%s/%s/%s/%s/%s/%s', o1, o1), want);
   perform pg_temp.eq('P02b 売手は選ばれたオプション（匿名配送）を読める', s1, 'authenticated',
     format('select options ->> %L from public.orders where id = %L', 'anonymous', o1), 'true');
   perform pg_temp.eq('P02c ほかの売手は読めない', s2, 'authenticated',

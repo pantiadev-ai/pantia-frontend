@@ -113,9 +113,10 @@ export async function savedAddress(userId: string) {
 }
 
 /** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない）。
-    shipping_fee_operator（送料のうち運営の分）・anonymous_by（代理配送の負担）・seller_charge（出品者の負担）は 0035 */
+    shipping_fee_operator（送料のうち運営の分）・anonymous_by（代理配送の負担）・seller_charge（出品者の負担）は 0035。
+    出品者の手数料の率・手数料・入金額（fee_rate・fee・seller_net）は表から読まず、出品者だけ lib/seller-money.ts で足す（0035 の 13） */
 export const ORDER_COLUMNS =
-  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee_rate, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator, anonymous_by, seller_charge";
+  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator, anonymous_by, seller_charge";
 
 /** 選んだオプションの短い言い方。有料オプションの名前は extras（カートは見積もりの物）か、注文の写しから */
 export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {

@@ -358,6 +358,13 @@ test("取り消しで移る料金: 同じ箱の残りが完了済みだけなら
   assert.match(boxFeeMoveText(small!, 4430), /出品者の負担のうち ¥605 は運営が負担します$/);
 });
 
+test("取り消しで移る料金: 続けて取り消すと、引けるのは完了した注文の残りの入金額まで（DB は引いた分を入金額から引いてある）", () => {
+  // 1回目で 425 のうち 175 を引いた完了した注文（入金 250）。2回目の負担 425 は 250 まで引き、残りの 175 は運営
+  const from = order({ id: "c", orderNo: 12, sellerCharge: 425, sellerNet: 0 });
+  const move = boxFeeMove(from, [order({ id: "b", orderNo: 11, status: "completed", sellerCharge: 175, sellerNet: 250 })]);
+  assert.deepEqual([move?.to, move?.charges.length, move?.clawed, move?.waived], [null, 0, 250, 175]);
+});
+
 test("代理配送料の決まりの一言（規約・ヘルプ・購入の流れ・特商法・商品ページで同じ）", () => {
   assert.match(ANONYMOUS_FEE_PER_BOX, /同じ出品者の商品をまとめて買うときは、1つの箱につき1回/);
   assert.doesNotMatch(ANONYMOUS_FEE_PER_BOX, /¥/);

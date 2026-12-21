@@ -5,7 +5,10 @@
    代理配送で届く（費用は出品者の負担）と固定で出す。そうでない商品は「代理配送にする」のチェック（費用は購入者の負担）。
    クール便はやめた。
    ページを開いたあとに出品者が指定を変えたときは、最新の見積もりの負担（anonymousBy）を正にする。出品者の負担だと思って
-   代理配送で聞いたのに購入者の負担が返ってきたら、黙って足さずに「代理配送にする／直接配送にする」を選び直してもらう。 */
+   聞いたのに出品者の負担でない答えが返ってきたら、黙って足さずに「代理配送にする／直接配送にする」を選び直してもらう。
+   出品者の指定と購入者の選択は分けて持つ: 見積もりとカートに「代理配送」の印を付けるのは購入者が選んだときだけ（出品者の指定の
+   商品は、印が無くても DB が代理配送にする）。カートに入れるときも、見せた区分（出品者の負担）をサーバーで最新の見積もりと照らし、
+   外れていれば PROXY_UNSET_TEXT で断って選び直しを出す（2回目の再点検 P2）。 */
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,7 +16,7 @@ import { addToCart } from "@/lib/actions/cart";
 import { quoteListing } from "@/lib/actions/catalogue";
 import { FormMessage, useAction } from "@/components/useAction";
 import { yen } from "@/lib/format";
-import { ANONYMOUS_FEE_PER_BOX, PROXY_FEE_NAME, PROXY_NAME, boxShipFee } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, PROXY_FEE_NAME, PROXY_NAME, PROXY_UNSET_TEXT, boxShipFee } from "@/lib/shipping";
 import { optionLabel, type OptionKey } from "@/lib/listing-options";
 import type { PaidOption } from "@/lib/paid-options";
 import MessageButton from "./MessageButton";
@@ -98,12 +101,13 @@ export default function PurchasePanel(p: Props) {
   // 購入者の負担の代理配送＋レターパックライトの送料（2枚分）
   const proxyLightFee = boxShipFee("letterpack_light", true, "buyer");
 
-  function optionsOf(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean, fixed: boolean): QuoteOptions {
+  function optionsOf(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean): QuoteOptions {
     const o: QuoteOptions = {};
     if (d !== null) o.worn_days = d;
     for (const k of Object.keys(a) as AddKey[]) if (a[k] && p.supports[k]) o[k] = true;
-    // 「代理配送で送る」の商品は、選ばなくても代理配送（カートの箱の分け方を DB と同じにするため、印も付けて渡す）
-    if (px || fixed) o.anonymous = true;
+    // 印は購入者が選んだときだけ。「代理配送で送る」の商品は、印が無くても DB が代理配送（出品者の負担）にする。
+    // 出品者が指定を外したあとに、出品者の指定の印が購入者の選択として残らないようにする
+    if (px) o.anonymous = true;
     // 出品の並びの順で渡す（選んだ順にしない）
     const picked = p.paidOptions.filter((po) => x.includes(po.id)).map((po) => po.id);
     if (picked.length) o.extras = picked;
@@ -122,7 +126,7 @@ export default function PurchasePanel(p: Props) {
     const mine = ++seq.current;
     startQuote(async () => {
       try {
-        const r = await quoteListing(p.listingId, optionsOf(d, a, x, px, fixed));
+        const r = await quoteListing(p.listingId, optionsOf(d, a, x, px));
         if (mine !== seq.current) return;
         if (r.ok && r.data) {
           setQuote(r.data);
@@ -143,8 +147,18 @@ export default function PurchasePanel(p: Props) {
     });
   }
 
-  const opts = optionsOf(days, adds, extras, proxy, fixedProxy);
+  const opts = optionsOf(days, adds, extras, proxy);
   const canOrder = p.mode === "buy" && !!quote && !quoteError && !quoting && !needProxyChoice;
+  /** カートに入れる。見せた区分（出品者の負担）が古ければ、サーバーが PROXY_UNSET_TEXT で断るので、選び直しを出す */
+  async function addChecked() {
+    const r = await addToCart(p.listingId, opts, sellerProxy);
+    if (!r.ok && r.error === PROXY_UNSET_TEXT) {
+      setFixedProxy(false);
+      setNeedProxyChoice(true);
+      requote(days, adds, extras, false, false);
+    }
+    return r;
+  }
   /** 選び直しのボタン（どちらも見積もりを取り直す） */
   function chooseProxy(px: boolean) {
     setNeedProxyChoice(false);
@@ -350,7 +364,7 @@ export default function PurchasePanel(p: Props) {
                 type="button"
                 className="btn-buy"
                 disabled={!canOrder || cart.pending}
-                onClick={() => cart.run(() => addToCart(p.listingId, opts), () => router.push(`/checkout?items=${p.listingId}`))}
+                onClick={() => cart.run(addChecked, () => router.push(`/checkout?items=${p.listingId}`))}
               >
                 💳 今すぐ購入する
               </button>
@@ -359,7 +373,7 @@ export default function PurchasePanel(p: Props) {
                 🛡 本人確認をする
               </Link>
             )}
-            <button type="button" className="btn-cart" disabled={!canOrder || cart.pending} onClick={() => cart.run(() => addToCart(p.listingId, opts))}>
+            <button type="button" className="btn-cart" disabled={!canOrder || cart.pending} onClick={() => cart.run(addChecked)}>
               🛍 カートに入れる
             </button>
             <FormMessage error={cart.error} message={cart.message} />

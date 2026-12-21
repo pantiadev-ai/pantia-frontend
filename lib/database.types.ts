@@ -2726,6 +2726,15 @@ export type Database = {
           same_day: boolean
         }[]
       }
+      seller_order_money: {
+        Args: { p_ids: string[] }
+        Returns: {
+          fee: number
+          fee_rate: number
+          id: string
+          seller_net: number
+        }[]
+      }
       seller_stats: { Args: { p_period?: string }; Returns: Json }
       send_message: {
         Args: {

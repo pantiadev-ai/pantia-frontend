@@ -82,6 +82,7 @@ declare
   r text; g uuid; oa uuid; ob uuid; v_sum integer; v_before integer; v_after integer; v_got text; m text;
   x1 uuid; x2 uuid; x3 uuid; x4 uuid; x5 uuid; x6 uuid; x7 uuid; x8 uuid; x9 uuid; z1 uuid; z2 uuid; zb uuid; zb2 uuid; zs integer;
   y1 uuid; y2 uuid; y3 uuid; y4 uuid; y5 uuid; y6 uuid; y7 uuid; y8 uuid; y9 uuid; y10 uuid; oc uuid; v_bal integer;
+  y11 uuid; y12 uuid; y13 uuid; v_nb integer; v_na integer;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -416,8 +417,9 @@ begin
     pg_temp.is_self(ob, 0, 600, 3000, 450, 1950) and (select o.seller_charge = 0 and o.seller_net = 3400 from public.orders o where o.id = oa),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
 
-  -- 出品者の負担の箱で、ほかの注文が先に完了してから料金の付いた注文を取り消す（Codex の再点検 P1）。移す先が無いので、
-  -- 出品者の台帳に差し引きの行を入れる（次の入金から引く）。差し引くのは、その箱で出品者が受け取った額まで
+  -- 出品者の負担の箱で、ほかの注文が先に完了してから料金の付いた注文を取り消す（Codex の再点検 P1）。取引中の注文が無いので、
+  -- 完了した注文へ負担を移し（入金額を減らす）、その注文の行として台帳に差し引きの行を入れる（次の入金から引く）。
+  -- 引くのは、その注文で出品者が受け取った額まで（2回目の再点検 P2: 月の集計・テスト取引の戻しと合うように、注文の額も直す）
   y1 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
   y2 := pg_temp.listing(s2, 'published', 'price = 3000');
   r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y1, 'letterpack_light', 430), pg_temp.an(y2, 'letterpack_light', 430)));
@@ -428,17 +430,34 @@ begin
   update public.orders set status = 'shipped', shipped_at = now() where id = ob;
   perform public.finish_order(ob, false);
   select coalesce(sum(e.amount), 0) into v_bal from public.ledger_entries e where e.user_id = s2;
+  v_before := pg_temp.fee_month(adm);
+  v_nb := (pg_temp.val(s2, 'authenticated', 'select public.seller_stats() ->> ''net_month''')::integer);
   perform pg_temp.ok('Y01b 出品者が料金の付いた注文を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
-  perform pg_temp.chk('Y01c 同じ箱の残りが完了済みだけなら、出品者の負担 1,030 を台帳から差し引く（次の入金から引く）',
-    exists (select 1 from public.ledger_entries e where e.user_id = s2 and e.order_id = oa and e.kind = 'adjustment' and e.amount = -1030)
+  perform pg_temp.chk('Y01c 同じ箱の残りが完了済みだけなら、出品者の負担 1,030 を完了した注文へ移し（入金 2,550 → 1,520）、台帳から差し引く',
+    exists (select 1 from public.ledger_entries e where e.user_id = s2 and e.order_id = ob and e.kind = 'adjustment' and e.amount = -1030)
+      and not exists (select 1 from public.ledger_entries e where e.order_id = oa)
       and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.user_id = s2) = v_bal - 1030
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 1520
+      and pg_temp.is_self(ob, 0, 1030, 3000, 450, 1520)
       and (select o.seller_charge = 0 and o.status = 'cancelled' from public.orders o where o.id = oa),
-    pg_temp.money(oa) || format(' bal %s → %s', v_bal, (select sum(e.amount) from public.ledger_entries e where e.user_id = s2)));
+    pg_temp.money(oa) || ' / ' || pg_temp.money(ob) || format(' bal %s → %s', v_bal, (select sum(e.amount) from public.ledger_entries e where e.user_id = s2)));
+  v_after := pg_temp.fee_month(adm);
+  v_na := (pg_temp.val(s2, 'authenticated', 'select public.seller_stats() ->> ''net_month''')::integer);
+  perform pg_temp.chk('Y01e 月の集計: 出品者の手数料後は 取り消した 2,800 と差し引いた 1,030 だけ減り、運営の受け取りは取り消した手数料 600 だけ減る',
+    v_na - v_nb = -(2800 + 1030) and v_after - v_before = -600,
+    format('net %s → %s / fee %s → %s', v_nb, v_na, v_before, v_after));
   perform pg_temp.chk('Y01d 監査ログに台帳から引いた額を残し、出品者に知らせる',
     exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
               and (a.detail ->> 'seller_charge')::integer = 0 and (a.detail ->> 'clawed')::integer = 1030 and (a.detail ->> 'waived')::integer = 0)
       and exists (select 1 from public.notifications n where n.user_id = s2 and n.title = '代理配送の費用を売上から差し引きました'
                     and n.body like '%¥1,030%'), '');
+  perform pg_temp.ok('Y01f 差し引いた箱の取り消した注文も、テスト取引として戻せる（台帳の行は完了した注文の側）', null, 'service_role',
+    format('select public.admin_revert_test_order(%L, %L)', adm, oa));
+  perform pg_temp.ok('Y01g 負担を受けた完了した注文も、テスト取引として戻せる（台帳の合計 1,520 ＝ 入金額）', null, 'service_role',
+    format('select public.admin_revert_test_order(%L, %L)', adm, ob));
+  perform pg_temp.chk('Y01h 戻したあと、その注文の台帳の合計は 0',
+    (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 0
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.user_id = s2) = v_bal - 1030 - 1520, '');
   -- 差し引くのは、その箱で出品者が受け取った額まで（超えた分は運営がかぶる。移すときと同じ決まり）
   y3 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
   y4 := pg_temp.listing(s2, 'published', 'price = 500');
@@ -448,10 +467,35 @@ begin
   update public.orders set status = 'shipped', shipped_at = now() where id = ob;
   perform public.finish_order(ob, false);
   perform pg_temp.ok('Y02b 出品者が料金の付いた注文を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
-  perform pg_temp.chk('Y02c 台帳から引くのは、その箱の売上 425 まで（残りの 605 は運営がかぶる）',
-    exists (select 1 from public.ledger_entries e where e.order_id = oa and e.kind = 'adjustment' and e.amount = -425)
+  perform pg_temp.chk('Y02c 台帳から引くのは、完了した注文の売上 425 まで（入金 0。残りの 605 は運営がかぶる）',
+    exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment' and e.amount = -425)
+      and pg_temp.is_self(ob, 0, 425, 500, 75, 0)
       and exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
                     and (a.detail ->> 'clawed')::integer = 425 and (a.detail ->> 'waived')::integer = 605), pg_temp.money(oa));
+
+  -- 続けて取り消すと、2回目に引けるのは完了した注文の残り（425 − 175 ＝ 250）まで（2回目の再点検 P2。確認の文も同じ額）
+  y11 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y12 := pg_temp.listing(s2, 'published', 'price = 500');
+  y13 := pg_temp.listing(s2, 'published', 'price = 500');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y11, 'yupack_cod', 0), pg_temp.an(y12, 'yupack_cod', 0), pg_temp.an(y13, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
+  perform pg_temp.chk('Y05 下ごしらえ（4,000 の「代理配送で送る」・500・500・着払い・入金・2つ目だけ完了）',
+    pg_temp.pay(g) = 'paid' and pg_temp.is_self(oa, 0, 600, 4000, 600, 2800), r);
+  update public.orders set status = 'shipped', shipped_at = now() where id = ob;
+  perform public.finish_order(ob, false);
+  perform pg_temp.ok('Y05b 料金の付いた ¥4,000 を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  perform pg_temp.chk('Y05c 負担 600 は、取引中の ¥500 へ 425、残りの 175 は完了した ¥500 から引く（入金 425 → 250）',
+    pg_temp.is_self(oc, 0, 425, 500, 75, 0) and pg_temp.is_self(ob, 0, 175, 500, 75, 250)
+      and exists (select 1 from public.ledger_entries e where e.order_id = ob and e.kind = 'adjustment' and e.amount = -175),
+    pg_temp.money(ob) || ' / ' || pg_temp.money(oc));
+  perform pg_temp.ok('Y05d 負担を受けた取引中の ¥500 も取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oc, '在庫の都合'));
+  perform pg_temp.chk('Y05e 2回目に引けるのは残りの 250 まで（完了した注文の入金 0）。残りの 175 は運営がかぶる',
+    pg_temp.is_self(ob, 0, 425, 500, 75, 0)
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.order_id = ob) = 0
+      and exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oc::text
+                    and (a.detail ->> 'seller_charge')::integer = 0 and (a.detail ->> 'clawed')::integer = 250
+                    and (a.detail ->> 'waived')::integer = 175),
+    pg_temp.money(ob));
 
   -- 移す先は、引いても入金額が 0 を下回りにくい注文（入金額の大きい方）から（Codex の再点検 P2。前は注文の順で、¥500 に移った）
   y5 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
@@ -622,4 +666,32 @@ begin
   perform pg_temp.chk('T06 新しい購入の注文は、売上が 0 以上・運営の分が出品者の分を超えない',
     not exists (select 1 from public.orders o where o.seller_id in (s1, s2)
                   and (o.seller_net < 0 or (o.shipping_fee > 0 and o.shipping_fee - o.shipping_fee_operator <= 0))), '');
+
+  -- 出品者の手数料・率・入金額は、購入者には見せない（2回目の再点検 P2。率から店舗かが分かるため）。出品者は seller_order_money で読む。
+  -- 列の許可を外すのは、新しいアプリを出したあと（supabase/post-deploy/20_hide_seller_money.sql と同じ文をここで流す）
+  y11 := pg_temp.listing(s2, 'published', 'price = 4000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y11, 'letterpack_light', 430)));
+  oa := pg_temp.oid(r, 0);
+  select o.buyer_id into ob from public.orders o where o.id = oa;
+  perform pg_temp.eq('P01 出品者は seller_order_money で自分の注文の率・手数料・入金額を読める（個人 15%: 4,000−600＋430）', s2, 'authenticated',
+    format('select (select m.fee_rate::text || '','' || m.fee || '','' || m.seller_net from public.seller_order_money(array[%L]::uuid[]) m)', oa), '0.150,600,3830');
+  perform pg_temp.eq('P02 購入者・ほかの出品者は seller_order_money で読めない（0 行）', ob, 'authenticated',
+    format('select count(*)::text from public.seller_order_money(array[%L]::uuid[])', oa), '0');
+  perform pg_temp.eq('P02b ほかの出品者も 0 行', s1, 'authenticated',
+    format('select count(*)::text from public.seller_order_money(array[%L]::uuid[])', oa), '0');
+  perform pg_temp.chk('P03 ログインしていない人は seller_order_money を呼べない',
+    to_regprocedure('public.seller_order_money(uuid[])') is not null
+      and not has_function_privilege('anon', 'public.seller_order_money(uuid[])', 'EXECUTE')
+      and has_function_privilege('authenticated', 'public.seller_order_money(uuid[])', 'EXECUTE')
+      and (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p
+           where p.oid = to_regprocedure('public.seller_order_money(uuid[])')), '');
+  execute 'revoke select (fee_rate, fee, seller_net) on public.orders from authenticated';
+  perform pg_temp.ng('P04 列の許可を外したあと、購入者は注文の率・手数料・入金額を読めない', ob, 'authenticated',
+    format('select fee_rate, fee, seller_net from public.orders where id = %L', oa), 'permission denied');
+  perform pg_temp.ng('P04b 出品者も表からは読めない（seller_order_money だけ）', s2, 'authenticated',
+    format('select seller_net from public.orders where id = %L', oa), 'permission denied');
+  perform pg_temp.eq('P05 列の許可を外したあとも、seller_order_money は読める', s2, 'authenticated',
+    format('select (select m.seller_net::text from public.seller_order_money(array[%L]::uuid[]) m)', oa), '3830');
+  perform pg_temp.eq('P06 購入者は、画面が読むほかの列（合計・送料・代理配送の負担）は今までどおり読める', ob, 'authenticated',
+    format('select total || '','' || shipping_fee || '','' || shipping_fee_operator || '','' || seller_charge from public.orders where id = %L', oa), '4430,430,0,0');
 end $t$;

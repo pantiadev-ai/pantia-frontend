@@ -307,8 +307,10 @@ revoke all on function public.box_fee_target(public.orders) from public, anon, a
 -- waived} を返す。operator は shipping のうち運営の分。出品者の負担は次の順で受ける（同じ箱は同じ出品者）:
 --   1. 移す先（p_to）へ、売上が 0 を下回らない所まで
 --   2. 残りは、同じ箱のほかの取引中の注文へ、入金額の大きい順に、それぞれ売上が 0 を下回らない所まで
---   3. まだ残れば、出品者の台帳から差し引く（clawed。次の入金から引く）。引くのは、その箱の注文で出品者が受け取った額
---      （台帳のその箱の行の合計）まで。同じ箱のほかの注文が先に完了していて、移す先が無いとき（p_to が null）もここで引く
+--   3. まだ残れば、同じ箱の完了した注文へ、入金額の大きい順に移す（clawed）。その注文の出品者の負担を足して入金額を減らし、
+--      その注文の行として台帳に差し引きの行を入れる（次の入金から引く）。1件で引くのは、その注文の入金額と台帳の合計の小さい方まで。
+--      注文の額も直すので、月の集計（seller_stats・admin_dashboard）とテスト取引の戻し（admin_revert_test_order）が台帳と合う。
+--      同じ箱のほかの注文が先に完了していて、移す先が無いとき（p_to が null）もここで引く
 --   4. それでも残る分（waived）は運営がかぶる
 -- 移す元の行は呼ぶ側が直す（trigger は new を書き換え、mark_group_paid は行を書き換える。出品者の負担は 0 にする）
 create or replace function public.box_fee_give(p_actor uuid, p_from public.orders, p_to public.orders, p_via text)
@@ -381,21 +383,33 @@ begin
       v_chg := v_chg + v_add;
       v_left := v_left - v_add;
     end loop;
-    -- 3. まだ残れば、出品者の台帳から差し引く（振込の申請と同じ鍵で、残高の読み書きを1本ずつにする）
+    -- 3. まだ残れば、同じ箱の完了した注文へ移し、台帳から差し引く（振込の申請と同じ鍵で、残高の読み書きを1本ずつにする）
     if v_left > 0 then
       perform pg_advisory_xact_lock(hashtext('pantia.payout:' || p_from.seller_id::text));
-      select greatest(coalesce(sum(e.amount), 0), 0)::integer into v_cap
-      from public.ledger_entries e
-      where e.user_id = p_from.seller_id
-        and e.order_id in (select o.id from public.orders o where o.shipment_id = p_from.shipment_id);
-      v_claw := least(v_left, v_cap);
-      if v_claw > 0 then
+      for v_o in
+        select * from public.orders o
+        where o.shipment_id = p_from.shipment_id and o.id <> p_from.id and o.status = 'completed' and o.seller_net > 0
+        order by o.seller_net desc, o.created_at, o.order_no
+        for update
+      loop
+        exit when v_left <= 0;
+        select greatest(coalesce(sum(e.amount), 0), 0)::integer into v_cap
+        from public.ledger_entries e where e.user_id = p_from.seller_id and e.order_id = v_o.id;
+        v_add := least(v_left, v_o.seller_net, v_cap);
+        continue when v_add <= 0;
+        update public.orders
+        set seller_charge = seller_charge + v_add, seller_net = seller_net - v_add, anonymous_by = 'seller'
+        where id = v_o.id;
         insert into public.ledger_entries (user_id, kind, amount, order_id, note)
-        values (p_from.seller_id, 'adjustment', -v_claw, p_from.id,
+        values (p_from.seller_id, 'adjustment', -v_add, v_o.id,
                 left('注文 #' || p_from.order_no || ' の取り消し: 同じ箱の代理配送の費用', 100));
+        v_claw := v_claw + v_add;
+        v_left := v_left - v_add;
+      end loop;
+      if v_claw > 0 then
         perform public.notify(p_from.seller_id, 'order', '代理配送の費用を売上から差し引きました',
           '注文 #' || p_from.order_no || ' を取り消したので、同じ箱で届いた注文の代理配送の費用 ¥'
-            || to_char(v_claw, 'FM999,999,990') || ' を売上から差し引きました。', '/mypage/sales');
+            || to_char(v_claw, 'FM999,999,990') || ' を、同じ箱の完了した注文の売上から差し引きました。', '/mypage/sales');
       end if;
     end if;
     perform public.audit(p_actor, 'order.seller_charge_moved', 'order', p_from.id::text,
@@ -1263,3 +1277,25 @@ end;
 $$;
 revoke all on function public.ship_order(uuid, text, text) from public, anon;
 grant execute on function public.ship_order(uuid, text, text) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 13. 出品者の手数料・率・入金額を、出品者だけが読む道（2回目の再点検 P2）
+--   注文の fee_rate・fee・seller_net は、0004 から購入者にも読ませていた。店舗の率（0034）で、購入者が出品者が店舗かを知れて
+--   しまう（SECURITY.md「ほかの人が店舗かは、画面の利用者には読ませない」）。購入者の画面はこの3つを使わない。
+--   ・新しいアプリは、この3つを表から読まず、ここから読む（出品者の自分の注文だけ。ほかの人の注文の id を渡しても 0 行）
+--   ・列の許可を外すのは、新しいアプリを出したあと（supabase/post-deploy/20_hide_seller_money.sql）。前のアプリは表から読むため
+-- -----------------------------------------------------------------------------
+create or replace function public.seller_order_money(p_ids uuid[])
+returns table (id uuid, fee_rate numeric, fee integer, seller_net integer)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select o.id, o.fee_rate, o.fee, o.seller_net
+  from public.orders o
+  where o.seller_id = (select auth.uid())
+    and o.id = any ((coalesce(p_ids, '{}'::uuid[]))[1:500]);
+$$;
+revoke all on function public.seller_order_money(uuid[]) from public, anon;
+grant execute on function public.seller_order_money(uuid[]) to authenticated;

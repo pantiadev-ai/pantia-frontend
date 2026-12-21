@@ -598,7 +598,14 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
        when (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%clawed%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%pantia.payout:%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%clawed%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%clawed%' then 'NG'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%clawed%'
+         -- 引く分は完了した注文へ移す（その注文の入金額を減らし、その注文の行として台帳に入れる。集計とテスト取引の戻しが合う）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%o.status = ''completed''%' then 'NG'
+       -- 出品者の手数料の率・手数料・入金額は seller_order_money で出品者だけが読む（列の許可を外すのは post-deploy/20 で、アプリのあと）
+       when to_regprocedure('public.seller_order_money(uuid[])') is null then 'NG'
+       when not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_order_money(uuid[])'))
+         or has_function_privilege('anon', 'public.seller_order_money(uuid[])', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.seller_order_money(uuid[])', 'EXECUTE') then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_operator%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%seller_charge%' then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%anonymous_only%'
