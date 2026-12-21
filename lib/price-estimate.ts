@@ -9,7 +9,7 @@
    出品者が「代理配送で送る」を選んだ商品（listings.anonymous_only）は、代理配送料と運営が再発送に使うライトの1枚分を、受け取り額から
    引く（0035。orders.seller_charge）。売上が 0 を下回る値段は出品の保存で止める（DB の public.proxy_price_ok と同じ式の proxyPriceOk）。 */
 import { yen } from "./format.ts";
-import { LIGHT_FEE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, SELLER_PROXY_COD_NOTE, proxyFeeYen } from "./shipping.ts";
+import { LIGHT_FEE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_FEE_UNREAD, PROXY_NAME, SELLER_PROXY_COD_NOTE, proxyFeeYen } from "./shipping.ts";
 
 /** 送料の行き先。"seller"（出品者の売上に入れ、販売手数料はかけない）に決定（2026-12-20 社長）。
     替えるときは DB の public.shipping_fee_to() も同じ値にする（postcheck 37・tests/unit/price-estimate.test.ts・supabase/tests/22 が見張る）
@@ -158,4 +158,17 @@ export function proxyPriceError(
     `「${PROXY_CHOICE_SELLER}」にすると、${PROXY_FEE_NAME}（${yen(proxyFee)}）を引いた受け取り額が 0 円を下回ります。` +
     `販売価格を ${yen(proxyMinListingPrice(feeRate, proxyFee))} 以上にするか、「${PROXY_CHOICE_BUYER}」にしてください。`
   );
+}
+
+/** 「代理配送で送る」の出品を保存するときの止め（出品の画面と action の1か所）。ほかは null。
+    changed: 新しく作る・値段か印を替えた（DB の trigger が値段を見るとき）。publish: 保存したあと公開の状態（公開へ替える・公開のまま保存）。
+    代理配送料を読めない（null）ときは、公開の状態にする保存と、値段のある変更を止める（前の既定の額で確かめない。値段と印を
+    替えていない下書きをそのまま公開できた。7回目の再点検 P2）。読めれば、替えたときだけ値段を見る（保存してある値のままなら止めない） */
+export function proxySaveError(
+  d: { anonymous_only: boolean; price: number | null },
+  o: { feeRate: number; proxyFee: number | null; changed: boolean; publish: boolean },
+): string | null {
+  if (!d.anonymous_only) return null;
+  if (o.proxyFee === null) return o.publish || (o.changed && d.price !== null) ? PROXY_FEE_UNREAD : null;
+  return o.changed ? proxyPriceError(d, o.feeRate, o.proxyFee) : null;
 }

@@ -19,6 +19,7 @@ import {
   autoCompleteDaysFor,
   boxShipFee,
   proxyFeeYen,
+  PROXY_CANCEL_RULE,
   sellerCharge,
 } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
@@ -278,10 +279,10 @@ export default async function HelpPage() {
               </p>
             ) : null}
             <p>
-              受け取り額が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。手数料の率や{PROXY_FEE_NAME}が変わって受け取り額が0円を下回るようになった商品は、価格を見直すまで購入できません（出品の編集の画面に出ます）。
+              受け取り額が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。手数料の率や{PROXY_FEE_NAME}が変わって受け取り額が0円を下回るようになった商品は、価格を見直すまで購入できません（出品の編集の画面に出ます）。どちらも販売価格で見て、オプション料金は含めません。
             </p>
             <p>
-              「{PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。移す先が無いときは、完了した注文の売上から引き、次の振込から差し引きます。
+              {PROXY_CANCEL_RULE}
             </p>
           </Q>
           <Q q={`${PROXY_NAME}の注文はどう送ればいい？（出品者）`}>
@@ -306,7 +307,7 @@ export default async function HelpPage() {
             <p>{shippingNetNote()}</p>
             <p>
               「{PROXY_NAME}で送る」にした商品は、売上から{PROXY_FEE_NAME}などを引きます（<Link href="#h7">7. {PROXY_NAME}</Link>）。
-              「{PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。移す先が無いときは、完了した注文の売上から引き、次の振込から差し引きます。
+              {PROXY_CANCEL_RULE}
             </p>
             <p>
               {PROXY_NAME}の注文の売上は、運営から購入者へ発送したあと、購入者の受け取りの連絡か、発送から{autoDays}日（郵便局留めは{postOfficeDays}日）で申請できる額に入ります。

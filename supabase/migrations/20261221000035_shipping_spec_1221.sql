@@ -286,9 +286,10 @@ begin
     'extras', v_extras, 'extras_fee', v_xfee,
     'subtotal', v_sub, 'total', v_sub + v_afee,
     -- 「代理配送で送る」の商品で、今の率と代理配送料でも入金額が 0 以上か（出品のあとに率か代理配送料が替わると下回ることがある。
-    -- 下回れば create_checkout が pantia:proxy_net で止めるので、商品ページとカートで先に「今は購入できません」と出す。6回目の再点検 P2）
+    -- 下回れば create_checkout が pantia:proxy_net で止めるので、商品ページとカートで先に「今は購入できません」と出す。6回目の再点検 P2）。
+    -- 見るのは商品の値段だけ（出品の trigger・create_checkout と同じ。有料のオプションを足して買えるようにはしない。7回目の再点検 P2）
     'proxy_ok', not coalesce(p_listing.anonymous_only, false)
-                or public.proxy_price_ok(v_sub, public.seller_fee_rate(p_listing.seller_id), p_anonymous_fee)
+                or public.proxy_price_ok(p_listing.price, public.seller_fee_rate(p_listing.seller_id), p_anonymous_fee)
   );
 end;
 $$;
@@ -642,6 +643,13 @@ begin
     end if;
     -- 「代理配送のみ」の商品は、ここで代理配送になる（listing_quote。0035）
     v_q := public.listing_quote(v_l, v_item -> 'options', v_set.video_fee, v_set.extend_fee_per_day, v_set.anonymous_fee);
+    -- 「代理配送で送る」の商品は、商品の値段だけで、今の率と代理配送料でも入金額が 0 以上のときだけ買える（listing_quote の proxy_ok・
+    -- 出品の trigger と同じ。有料のオプションや同じ箱のほかの商品では救わない）。止めるときは、その商品の名前を detail で返す
+    -- （同じ箱では箱の料金を小計の大きい物に付けるので、前はその物の名前を返し、外す物を取り違えた。7回目の再点検 P2）
+    if (v_q ->> 'anonymous_by') = 'seller'
+       and not public.proxy_price_ok(v_l.price, public.seller_fee_rate(v_l.seller_id), v_set.anonymous_fee) then
+      raise exception 'pantia:proxy_net' using errcode = '22023', detail = coalesce(v_l.title, '');
+    end if;
     v_ship := v_item ->> 'ship';
     v_n := v_n + 1;
     v_sub := (v_q ->> 'subtotal')::integer;
@@ -655,6 +663,10 @@ begin
       -- 出品者が「代理配送で送る」を選んだ商品が1つでもあれば、その箱は出品者の負担
       if (v_q ->> 'anonymous_by') = 'seller' then
         v_boxes := jsonb_set(v_boxes, array[v_k, 'by'], '"seller"'::jsonb);
+        -- 出品者の負担の商品の名前（下の入金額の確かめで止めたときに返す）
+        if not (v_boxes -> v_k ? 'stitle') then
+          v_boxes := jsonb_set(v_boxes, array[v_k, 'stitle'], to_jsonb(coalesce(v_l.title, '')));
+        end if;
       end if;
       if v_sub > (v_boxes -> v_k ->> 'max_sub')::integer then
         v_boxes := jsonb_set(jsonb_set(v_boxes, array[v_k, 'max_i'], to_jsonb(v_n)), array[v_k, 'max_sub'], to_jsonb(v_sub));
@@ -663,7 +675,8 @@ begin
       v_boxes := v_boxes || jsonb_build_object(v_k, jsonb_build_object(
         'id', gen_random_uuid(), 'ship', v_ship, 'ship_fee', v_shown, 'proxy', v_cls,
         'anon', (v_q ->> 'anonymous')::boolean, 'by', v_q -> 'anonymous_by',
-        'first', v_n, 'max_i', v_n, 'max_sub', v_sub));
+        'first', v_n, 'max_i', v_n, 'max_sub', v_sub)
+        || case when (v_q ->> 'anonymous_by') = 'seller' then jsonb_build_object('stitle', coalesce(v_l.title, '')) else '{}'::jsonb end);
     end if;
     v_ls := array_append(v_ls, v_l);
     v_qs := array_append(v_qs, v_q);
@@ -720,8 +733,9 @@ begin
     v_money := public.order_money(v_sub, v_sfee - v_sop, v_rate, public.shipping_fee_to());
     v_net := (v_money ->> 'seller_net')::integer - v_chg;
     if v_net < 0 then
-      -- どの商品かを detail で返す（画面が商品名を出す。ほかの商品と一緒だと、どれが原因か分からなかった。6回目の再点検 P2）
-      raise exception 'pantia:proxy_net' using errcode = '22023', detail = coalesce(v_l.title, '');
+      -- 上の商品ごとの確かめを通れば、ここには来ない（箱の料金を付ける物は、同じ箱の出品者の負担の商品より小計が大きい）。
+      -- 来たときは、箱の出品者の負担の商品の名前を返す（箱の料金を付けた物ではない。7回目の再点検 P2）
+      raise exception 'pantia:proxy_net' using errcode = '22023', detail = coalesce(v_box ->> 'stitle', v_l.title, '');
     end if;
     begin
       insert into public.orders (

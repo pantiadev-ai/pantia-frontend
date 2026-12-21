@@ -680,6 +680,10 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
        when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%anonymous_only%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) like '%anonymous_ok%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) like '%cool_shipping%' then 'NG'
+       -- 「代理配送で送る」の商品が買えるかは、商品の値段だけで見る（見積もり・購入の確定とも。有料のオプションで救わない。7回目の再点検 P2）
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%proxy_price_ok(p_listing.price,%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%proxy_price_ok(v_l.price,%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%stitle%' then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) like '%匿名配送%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) like '%匿名配送%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) not like '%代理配送のため%'

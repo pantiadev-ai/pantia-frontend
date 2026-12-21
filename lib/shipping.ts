@@ -68,6 +68,11 @@ export const PROXY_FEE_NAME = "代理配送料";
 export function proxyFeeYen(fee: number | null | undefined): string {
   return typeof fee === "number" ? yen(fee) : "所定の額";
 }
+/** 取り消しで、出品者の負担（「代理配送で送る」の費用）を移す決まりの文（規約・ヘルプの1か所）。作りは DB の box_fee_give:
+    同じ箱の取引中の注文へ移せる分を移し、移しきれない分は完了した注文の売上から引き、売上を超える分は運営が持つ（7回目の再点検 P2） */
+export const PROXY_CANCEL_RULE =
+  `「${PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。` +
+  "移しきれない分は、完了した注文の売上から引き、次の振込から差し引きます（売上を超える分は運営が負担します）。";
 /** 代理配送料を読めないときに、「代理配送で送る」の出品の保存を止める文（出品の画面と action） */
 export const PROXY_FEE_UNREAD =
   "代理配送料を読み込めませんでした。時間をおいて画面を開き直してから、「代理配送で送る」の出品を保存してください。";

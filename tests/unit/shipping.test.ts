@@ -21,6 +21,7 @@ import {
   PROXY_NET_TEXT,
   proxyNetText,
   proxyFeeYen,
+  PROXY_CANCEL_RULE,
   PROXY_FEE_NAME,
   PROXY_FEE_UNREAD,
   POST_OFFICE_NOTES,
@@ -550,4 +551,13 @@ test("代理配送料を読めないときは額を出さず、送料の文も�
   assert.doesNotMatch(shippingChargeText(null), new RegExp(`${PROXY_FEE_NAME}（¥`));
   assert.match(shippingChargeText(600), new RegExp(`${PROXY_FEE_NAME}（¥600）`));
   assert.match(PROXY_FEE_UNREAD, /読み込めませんでした/);
+});
+
+// 取り消しで出品者の負担を移す決まりの文（規約・ヘルプの1か所）。作りは、取引中の注文へ移せる分を移し、移しきれない分を
+// 完了した注文の売上から引き、売上を超える分は運営が持つ（DB 26 の Y05c。7回目の再点検 P2）
+test("取り消しで出品者の負担を移す文は、移しきれない分と、売上を超える分の扱いを書く", () => {
+  assert.match(PROXY_CANCEL_RULE, /同じ箱の取引中の注文へ移します/);
+  assert.match(PROXY_CANCEL_RULE, /移しきれない分は、完了した注文の売上から引き/);
+  assert.match(PROXY_CANCEL_RULE, /売上を超える分は運営が負担します/);
+  assert.doesNotMatch(PROXY_CANCEL_RULE, /移す先が無いとき/);
 });

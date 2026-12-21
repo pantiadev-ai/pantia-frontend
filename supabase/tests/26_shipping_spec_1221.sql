@@ -85,7 +85,7 @@ declare
   y11 uuid; y12 uuid; y13 uuid; v_nb integer; v_na integer;
   y14 uuid; y15 uuid; y16 uuid; y17 uuid; v_det text;
   y18 uuid; y19 uuid; y20 uuid; y21 uuid; y22 uuid; y23 uuid; y24 uuid; od uuid; v_no integer;
-  s3 uuid; lq uuid; lq2 uuid;
+  s3 uuid; lq uuid; lq2 uuid; lq4 uuid; lq5 uuid;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -679,7 +679,7 @@ begin
   perform pg_temp.ok('Q00 下ごしらえ（s3 を店舗に）', null, 'service_role', format('select public.admin_set_shop(%L, %L, true, %L, %L)', adm, s3,
       (select s.fee_rate from public.site_settings s where s.id), (select s.shop_fee_rate from public.site_settings s where s.id)));
   -- 店舗 10%: ¥700 − 70 − 600 ＝ 30（出品できる）
-  lq := pg_temp.listing(s3, 'published', 'price = 700, anonymous_only = true, title = $q$試験の代理配送の品$q$');
+  lq := pg_temp.listing(s3, 'published', 'price = 700, anonymous_only = true, opt_video = true, title = $q$試験の代理配送の品$q$');
   lq2 := pg_temp.listing(s3, 'published', 'price = 700');
   perform pg_temp.eq('Q01 店舗のあいだは買える（proxy_ok = true）', b1, 'authenticated',
     format('select public.quote_listing(%L, %L::jsonb) ->> %L', lq, '{}', 'proxy_ok'), 'true');
@@ -699,6 +699,31 @@ begin
     v_got := m || '|' || coalesce(v_det, '');
   end;
   perform pg_temp.chk('Q03 購入の確定は pantia:proxy_net で止め、どの商品かを detail で返す', v_got = 'pantia:proxy_net|試験の代理配送の品', v_got);
+  -- 買えるかは商品の値段だけで見る（有料のオプションを足しても救わない。7回目の再点検 P2）。¥700＋動画 ¥800 でも買えない
+  perform pg_temp.eq('Q04 有料のオプションを足しても proxy_ok = false のまま（値段だけで見る）', b1, 'authenticated',
+    format('select public.quote_listing(%L, %L::jsonb) ->> %L', lq, '{"video":true}', 'proxy_ok'), 'false');
+  begin
+    perform public.create_checkout(pg_temp.nb(), jsonb_build_array(pg_temp.it(lq, 'yupack_cod', 0, '{"video":true}'::jsonb)), 'mock', pg_temp.addr());
+    v_got := 'no error|';
+  exception when others then
+    get stacked diagnostics m = message_text, v_det = pg_exception_detail;
+    v_got := m || '|' || coalesce(v_det, '');
+  end;
+  perform pg_temp.chk('Q04b 有料のオプションを足しても、購入の確定は pantia:proxy_net で止める', v_got = 'pantia:proxy_net|試験の代理配送の品', v_got);
+  -- 同じ箱に出品者の負担の品（¥800）と購入者が選んだ品（¥900）。代理配送料が 600 から 900 に上がると、負担を受けられないのは
+  -- 出品者の負担の品（800−120−900）。止めたときに名前を出すのはその品（前は箱の料金を付ける ¥900 の品の名前だった。7回目の再点検 P2）
+  lq4 := pg_temp.listing(s3, 'published', 'price = 800, anonymous_only = true, title = $q$試験の負担の品$q$');
+  lq5 := pg_temp.listing(s3, 'published', 'price = 900, title = $q$試験の選んだ品$q$');
+  update public.site_settings set anonymous_fee = 900 where id;
+  begin
+    perform public.create_checkout(pg_temp.nb(), jsonb_build_array(pg_temp.it(lq4, 'yupack_cod', 0), pg_temp.an(lq5, 'yupack_cod', 0)), 'mock', pg_temp.addr());
+    v_got := 'no error|';
+  exception when others then
+    get stacked diagnostics m = message_text, v_det = pg_exception_detail;
+    v_got := m || '|' || coalesce(v_det, '');
+  end;
+  update public.site_settings set anonymous_fee = 600 where id;
+  perform pg_temp.chk('Q05 同じ箱で止めたときは、負担を受けられない出品者の負担の品の名前を返す', v_got = 'pantia:proxy_net|試験の負担の品', v_got);
 
   -- 移す先は、引いても入金額が 0 を下回りにくい注文（入金額の大きい方）から（Codex の再点検 P2。前は注文の順で、¥500 に移った）
   y5 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');

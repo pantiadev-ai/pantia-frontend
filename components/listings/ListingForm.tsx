@@ -28,7 +28,7 @@ import {
   paidOptionsError,
   type PaidOption,
 } from "@/lib/paid-options";
-import { priceEstimate, proxyChargeNote, proxyPriceError, rangeText, shippingNetNote } from "@/lib/price-estimate";
+import { priceEstimate, proxyChargeNote, proxyPriceError, proxySaveError, rangeText, shippingNetNote } from "@/lib/price-estimate";
 import { LIGHT_FEE, PROXY_BURDEN_RULE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, PROXY_NET_OWN_TEXT, PROXY_FEE_UNREAD, boxShipFee, proxyFeeYen } from "@/lib/shipping";
 
 export type ListingFormValues = Omit<ListingInput, "image_paths">;
@@ -229,12 +229,12 @@ export default function ListingForm({
     : null;
   // 「代理配送で送る」で受け取り額が 0 円を下回る価格（保存の前に止める。文は action と同じ）。保存してある値段と印のままなら見ない
   const proxyChanged = saved === null || price !== saved.price || !saved.anonymousOnly;
-  const proxyError =
-    proxyFeeUnknown && proxyChanged && priceOk(price)
-      ? PROXY_FEE_UNREAD
-      : priceOk(price) && proxyChanged && anonymousFee !== null
-        ? proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee)
-        : null;
+  // 欄の下に出す一言。代理配送料を読めないまま「代理配送で送る」なら、いつも出す（公開の状態にする保存は止まる）
+  const proxyError = proxyFeeUnknown
+    ? PROXY_FEE_UNREAD
+    : priceOk(price)
+      ? proxySaveError({ anonymous_only: f.anonymous_only, price }, { feeRate, proxyFee: anonymousFee, changed: proxyChanged, publish: false })
+      : null;
   // 保存してある値段と印のままでも、率か代理配送料が変わって受け取り額が 0 円を下回るなら、今は買えない（DB の listing_quote の
   // proxy_ok）。保存は止めずに知らせる（6回目の再点検 P2）
   const proxyStale =
@@ -281,8 +281,15 @@ export default function ListingForm({
       setError(extrasError);
       return;
     }
-    if (proxyError) {
-      setError(proxyError);
+    // 保存の止め（action と同じ部品）。代理配送料を読めないときは、値段と印を替えていなくても公開の状態にする保存を止める（7回目の再点検 P2）
+    const proxySave = priceOk(price) || price === null
+      ? proxySaveError(
+          { anonymous_only: f.anonymous_only, price },
+          { feeRate, proxyFee: anonymousFee, changed: proxyChanged, publish: intent === "publish" || (intent === "keep" && status === "published") },
+        )
+      : null;
+    if (proxySave) {
+      setError(proxySave);
       return;
     }
 

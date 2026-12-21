@@ -985,7 +985,7 @@ test.describe("対応オプションの見え方", () => {
     try {
       await sql(`update public.site_settings set anonymous_fee = ${fee} where id`);
       await setShop(true);
-      id = await seedListing(seller, { title, price, set: `${none}, anonymous_only = true` });
+      id = await seedListing(seller, { title, price, set: `${none}, opt_video = true, anonymous_only = true` });
       // 店舗のあいだは買える（カートに入れておく）
       await loginAs(context, buyer);
       await page.goto(`/items/${id}`);
@@ -997,6 +997,12 @@ test.describe("対応オプションの見え方", () => {
       // 店舗の印を外す（15% になり、受け取り額が 0 円を下回る）
       await setShop(false);
       await page.goto(`/items/${id}`);
+      await expect(page.getByTestId("proxy-net-blocked")).toContainText("この商品は今は購入できません");
+      await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeDisabled();
+      // 有料のオプション（動画）を足しても買えないまま（買えるかは商品の値段だけで見る。7回目の再点検 P2）
+      const video = page.getByRole("group", { name: "追加オプション" }).getByRole("button", { name: /着用動画/ });
+      await video.click();
+      await expect(video).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("proxy-net-blocked")).toContainText("この商品は今は購入できません");
       await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeDisabled();
       await page.goto("/cart");

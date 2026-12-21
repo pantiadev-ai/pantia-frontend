@@ -8,10 +8,12 @@ import {
   proxyChargeNote,
   proxyMinPrice,
   proxyPriceOk,
+  proxySaveError,
   rangeText,
   SHIPPING_FEE_TO,
   shippingNetNote,
 } from "../../lib/price-estimate.ts";
+import { PROXY_FEE_UNREAD } from "../../lib/shipping.ts";
 
 const base = { price: 1800, feeRate: 0.15, videoFee: null, extend: null, extras: [] };
 
@@ -120,4 +122,19 @@ test("出品の画面の代理配送の一言は、代理配送料を読めな�
   const t = proxyChargeNote(null);
   assert.match(t, /所定の額/);
   assert.doesNotMatch(t, /代理配送料（¥/);
+});
+
+// 「代理配送で送る」の出品の保存の止め（画面と action の1か所）。代理配送料を読めないときは、値段と印を替えていなくても、
+// 公開の状態にする（公開へ替える・公開のまま保存）なら止める（7回目の再点検 P2。前は保存済みの下書きをそのまま公開できた）
+test("代理配送料を読めないときは、「代理配送で送る」の出品を公開の状態にする保存を止める", () => {
+  const d = { anonymous_only: true, price: 3000 };
+  assert.equal(proxySaveError(d, { feeRate: 0.15, proxyFee: null, changed: false, publish: true }), PROXY_FEE_UNREAD);
+  assert.equal(proxySaveError(d, { feeRate: 0.15, proxyFee: null, changed: true, publish: false }), PROXY_FEE_UNREAD);
+  assert.equal(proxySaveError(d, { feeRate: 0.15, proxyFee: null, changed: false, publish: false }), null);
+  assert.equal(proxySaveError({ anonymous_only: true, price: null }, { feeRate: 0.15, proxyFee: null, changed: true, publish: false }), null);
+  assert.equal(proxySaveError({ anonymous_only: false, price: 3000 }, { feeRate: 0.15, proxyFee: null, changed: true, publish: true }), null);
+  // 読めれば、値段か印を替えたときだけ値段を見る（DB の trigger と同じ。保存してある値のままなら止めない）
+  assert.equal(proxySaveError({ anonymous_only: true, price: 700 }, { feeRate: 0.15, proxyFee: 600, changed: false, publish: true }), null);
+  assert.match(proxySaveError({ anonymous_only: true, price: 700 }, { feeRate: 0.15, proxyFee: 600, changed: true, publish: true }) ?? "", /0 円を下回ります/);
+  assert.equal(proxySaveError({ anonymous_only: true, price: 3000 }, { feeRate: 0.15, proxyFee: 600, changed: true, publish: true }), null);
 });

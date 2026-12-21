@@ -16,13 +16,12 @@ import {
   isComplete,
   listingRow,
   listingRowError,
-  proxyPriceError,
+  proxySaveError,
   type ParsedListing,
 } from "@/lib/listing-input";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
-import { PROXY_FEE_UNREAD } from "@/lib/shipping";
 import { createClient } from "@/lib/supabase/server";
 
 /* 入力の確かめ方と DB に渡す列は lib/listing-input.ts（キャラの出品と同じ物を使う） */
@@ -98,13 +97,18 @@ export async function saveListing(
     if (status === "published" && current?.status !== "published") assertKyc(v);
     if (status !== "draft" && !isComplete(d)) throw new ActionError(INCOMPLETE);
 
-    // 「代理配送で送る」: 受け取り額が 0 円を下回る価格は止める（DB の trigger と同じく、新しく作る・価格か印を替えたときだけ）
+    // 「代理配送で送る」: 受け取り額が 0 円を下回る価格は止める（DB の trigger と同じく、新しく作る・価格か印を替えたときだけ）。
+    // 代理配送料を読めないときは、前の既定の額で確かめずに止める。値段と印を替えていなくても、公開の状態にする保存は止める
+    // （画面と同じ部品 proxySaveError。6回目・7回目の再点検 P2）
     const proxyChanged = !current || d.price !== current.price || !current.anonymous_only;
-    if (d.anonymous_only && d.price !== null && proxyChanged) {
+    if (d.anonymous_only && (proxyChanged || status === "published")) {
       const [settings, me] = await Promise.all([getSettings(), getMyProfile()]);
-      // 代理配送料を読めないときは、前の既定の額で確かめずに止める（DB の trigger も今の額で確かめる。6回目の再点検 P2）
-      if (settings.anonymousFee === null) throw new ActionError(PROXY_FEE_UNREAD);
-      const proxyError = proxyPriceError(d, feeRateFor(me?.is_shop, settings), settings.anonymousFee);
+      const proxyError = proxySaveError(d, {
+        feeRate: feeRateFor(me?.is_shop, settings),
+        proxyFee: settings.anonymousFee,
+        changed: proxyChanged,
+        publish: status === "published",
+      });
       if (proxyError) throw new ActionError(proxyError);
     }
 

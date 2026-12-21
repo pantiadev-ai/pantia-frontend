@@ -19,6 +19,7 @@ import {
   ANONYMOUS_FEE_PER_BOX,
   ANONYMOUS_FEE_PER_BOX_SHORT,
   proxyFeeYen,
+  PROXY_CANCEL_RULE,
   LIGHT_FEE,
   PROXY_BURDEN_RULE,
   PROXY_CHOICE_BUYER,
@@ -313,10 +314,10 @@ export default async function TermsPage() {
             <p>
               出品者が「{PROXY_CHOICE_SELLER}」を選んだ商品は、売上から{PROXY_FEE_NAME}（{proxyFeeYen(s.anonymousFee)}）を引きます。購入者がレターパックライトを選んだときは、出品者が使う1枚分の
               {yen(LIGHT_FEE)}を売上に足し、運営がお届け先へ送る1枚分の{yen(LIGHT_FEE)}を引きます。売上が0円を下回る価格では、「{PROXY_NAME}で送る」にできません。
-              サービス手数料の率や{PROXY_FEE_NAME}が変わって売上が0円を下回るようになった商品は、価格を見直すまで購入できません。
+              サービス手数料の率や{PROXY_FEE_NAME}が変わって売上が0円を下回るようになった商品は、価格を見直すまで購入できません（どちらも販売価格で見て、オプション料金は含めません）。
             </p>
             <p>
-              「{PROXY_NAME}で送る」の箱の一部を取り消したときは、費用を同じ箱の取引中の注文へ移します。移す先が無いときは、完了した注文の売上から引き、次の振込から差し引きます。
+              {PROXY_CANCEL_RULE}
             </p>
             <p>
               残高が{yen(s.minPayout)}以上になると振込を申請できます。申請のあと、運営が確認してご登録の口座へ振り込みます（目安：数営業日）。

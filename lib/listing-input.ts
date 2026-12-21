@@ -110,8 +110,8 @@ export function listingRowError(d: ParsedListing, ownerId: string): string | nul
   return paidOptionsError(d.paid_options) || null;
 }
 
-/* proxyMinListingPrice・proxyPriceError は lib/price-estimate.ts（出品の画面からも読むので zod を入れない所）に置いた */
-export { proxyMinListingPrice, proxyPriceError } from "./price-estimate.ts";
+/* proxyMinListingPrice・proxyPriceError・proxySaveError は lib/price-estimate.ts（出品の画面からも読むので zod を入れない所）に置いた */
+export { proxyMinListingPrice, proxyPriceError, proxySaveError } from "./price-estimate.ts";
 
 /** DB に渡す27列。列を1つずつ選んで渡す（受け取った object をそのまま DB に渡さない）。名義と状態は含めない。
     cool_shipping はクール便をやめたので、いつも false */
