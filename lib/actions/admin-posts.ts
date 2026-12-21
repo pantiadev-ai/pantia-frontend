@@ -126,7 +126,8 @@ export async function createCharacterPost(input: PostInput, actAs: unknown): Pro
   });
 }
 
-/** キャラのつぶやきを消す（理由は任意・200字まで）。写真・動画・最初のコマの絵も置き場から消す */
+/** キャラのつぶやきを消す（理由は任意・200字まで）。写真・動画・最初のコマの絵は、ほかのつぶやきが使っていない物だけ
+   置き場から消す（どれが使われていないかは DB の admin_delete_character_post が返す） */
 export async function deleteCharacterPost(postId: unknown, reason: unknown): Promise<ActionResult> {
   return runAction(async () => {
     const v = await begin();

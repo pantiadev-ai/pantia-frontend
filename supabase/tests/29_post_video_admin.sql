@@ -20,8 +20,8 @@ $f$;
 do $t$
 declare
   adm uuid; s1 uuid; s2 uuid; c1 uuid; c2 uuid;
-  v1 text; v2 text; v3 text; vin text; pst text; pst2 text; img text;
-  p1 uuid; p2 uuid; cp uuid; cp2 uuid; lst uuid; lst2 uuid;
+  v1 text; v2 text; v3 text; v4 text; vin text; pst text; pst2 text; pst3 text; img text; img2 text;
+  p1 uuid; p2 uuid; cp uuid; cp2 uuid; cp3 uuid; cp4 uuid; cp5 uuid; cp6 uuid; lst uuid; lst2 uuid;
   res text; j jsonb;
   o_in_old text; o_in_new text; o_vid_used text; o_vid_old text; o_vid_new text; o_img_used text; o_img_poster text; o_img_old text;
 begin
@@ -37,6 +37,9 @@ begin
   v1 := pg_temp.vpath(s1, 'mp4');
   v2 := pg_temp.vpath(s1, 'mov');
   v3 := pg_temp.vpath(c1, 'webm');
+  v4 := pg_temp.vpath(c1, 'mp4');
+  pst3 := c1::text || '/' || gen_random_uuid()::text || '.webp';
+  img2 := c1::text || '/' || gen_random_uuid()::text || '.webp';
   vin := pg_temp.vpath(s1, 'mp4');
   pst := s1::text || '/' || gen_random_uuid()::text || '.webp';
   pst2 := s2::text || '/' || gen_random_uuid()::text || '.webp';
@@ -44,6 +47,7 @@ begin
   perform pg_temp.stored('post-videos', v1);
   perform pg_temp.stored('post-videos', v2);
   perform pg_temp.stored('post-videos', v3);
+  perform pg_temp.stored('post-videos', v4);
   perform pg_temp.stored('post-videos-incoming', vin);
 
   -- V01 箱の設定 -------------------------------------------------------------------
@@ -131,9 +135,12 @@ begin
     'true/' || c1::text || '/true');
   perform pg_temp.eq('A01j ほかの人にも公開のつぶやきとして見える', s2, 'authenticated',
     format('select count(*)::text from public.posts where id = %L', cp), '1');
-  res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, '写真だけ', p_images => array[c1::text || '/' || gen_random_uuid()::text || '.webp']));
+  res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, '写真だけ', p_images => array[img2]));
   perform pg_temp.chk('A01k 写真だけのつぶやきもできる', res !~ '^ERR', res);
   cp2 := case when res ~ '^ERR' then null else res::uuid end;
+  res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, '動画と絵', p_video => v4, p_poster => pst3));
+  perform pg_temp.chk('A01l 動画と最初のコマの絵でつぶやける', res !~ '^ERR', res);
+  cp6 := case when res ~ '^ERR' then null else res::uuid end;
 
   -- D01 管理画面から消す -------------------------------------------------------------
   perform pg_temp.ng('D01 管理者でない id は断る', null, 'service_role', pg_temp.rmpost(s1, cp), 'not_admin');
@@ -143,9 +150,32 @@ begin
   perform pg_temp.ng('D01c 本物の売手のつぶやきは、ここからは消せない（非表示はモデレーション）', null, 'service_role', pg_temp.rmpost(adm, p2), 'pantia:bad_state');
   perform pg_temp.ng('D01d 理由は200字まで', null, 'service_role', pg_temp.rmpost(adm, cp, repeat('あ', 201)), 'pantia:bad_request');
   perform pg_temp.ng('D01e 無いつぶやきは not_found', null, 'service_role', pg_temp.rmpost(adm, gen_random_uuid()), 'pantia:not_found');
+  -- 同じ動画・写真を、ほかのつぶやきも使っている（送り直しで2つできた、など）
+  res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, '同じ動画', p_video => v3));
+  cp3 := case when res ~ '^ERR' then null else res::uuid end;
+  res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, '同じ写真', p_images => array[img2]));
+  cp4 := case when res ~ '^ERR' then null else res::uuid end;
+  res := pg_temp.val(null, 'service_role', pg_temp.mkpost(adm, c1, '絵を写真に', p_images => array[pst3]));
+  cp5 := case when res ~ '^ERR' then null else res::uuid end;
+  perform pg_temp.chk('D01x （下ごしらえ）同じパスを使うつぶやき', cp3 is not null and cp4 is not null and cp5 is not null, res);
   res := pg_temp.val(null, 'service_role', pg_temp.rmpost(adm, cp, 'テストの片づけ'));
   j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
-  perform pg_temp.chk('D01f キャラのつぶやきを消すと、Storage から消すパスが返る', j ->> 'video' = v3 and j -> 'images' = '[]'::jsonb, res);
+  perform pg_temp.chk('D01f ほかのつぶやきが使っている動画は、Storage から消すパスに入れない', res !~ '^ERR' and j -> 'video' = 'null'::jsonb and j -> 'images' = '[]'::jsonb, res);
+  res := pg_temp.val(null, 'service_role', pg_temp.rmpost(adm, cp3));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('D02 最後の1つを消すと、動画のパスが返る', j ->> 'video' = v3, res);
+  res := pg_temp.val(null, 'service_role', pg_temp.rmpost(adm, cp2));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('D02b ほかのつぶやきが使っている写真は返さない', res !~ '^ERR' and j -> 'images' = '[]'::jsonb, res);
+  res := pg_temp.val(null, 'service_role', pg_temp.rmpost(adm, cp4));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('D02c 最後の1つを消すと、写真のパスが返る', j -> 'images' = jsonb_build_array(img2), res);
+  res := pg_temp.val(null, 'service_role', pg_temp.rmpost(adm, cp6));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('D02d ほかのつぶやきが写真として使っている poster は返さない', res !~ '^ERR' and j -> 'poster' = 'null'::jsonb and j ->> 'video' = v4, res);
+  res := pg_temp.val(null, 'service_role', pg_temp.rmpost(adm, cp5));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('D02e 写真として使っていた最後の1つを消すと、そのパスが返る', j -> 'images' = jsonb_build_array(pst3), res);
   perform pg_temp.eq('D01g 行が消え、監査ログに理由と管理者が残る', null, 'postgres',
     format('select (select count(*) from public.posts where id = %L)::text || %L || (select (actor_id = %L)::text || %L || (detail ->> %L) from public.audit_logs where action = %L and target_id = %L)',
       cp, '/', adm, '/', 'reason', 'post.character_delete', cp::text),

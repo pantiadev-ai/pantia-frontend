@@ -152,7 +152,21 @@ begin
   perform public.audit(p_admin, 'post.character_delete', 'post', p_post::text,
     jsonb_build_object('author_id', v_p.author_id, 'body', left(v_p.body, 60), 'reason', v_reason,
                        'images', cardinality(v_p.image_paths), 'video', v_p.video_path is not null));
-  return jsonb_build_object('images', to_jsonb(v_p.image_paths), 'video', v_p.video_path, 'poster', v_p.video_poster_path);
+  -- Storage から消すのは、ほかのつぶやきが使っていない物だけ（送り直しで同じ動画・写真のつぶやきが2つある、など）。
+  -- パスは作者のフォルダにしか置けない（paths_ok・posts_video_path_ok・posts_video_poster_ok）ので、照らすのは作者のつぶやきだけ
+  return jsonb_build_object(
+    'images', coalesce((
+      select jsonb_agg(x) from unnest(v_p.image_paths) x
+      where not exists (select 1 from public.posts p
+                        where p.author_id = v_p.author_id and (x = any (p.image_paths) or p.video_poster_path = x))), '[]'::jsonb),
+    'video', case when v_p.video_path is not null
+                   and not exists (select 1 from public.posts p where p.author_id = v_p.author_id and p.video_path = v_p.video_path)
+                  then v_p.video_path end,
+    'poster', case when v_p.video_poster_path is not null
+                    and not exists (select 1 from public.posts p
+                                    where p.author_id = v_p.author_id
+                                      and (p.video_poster_path = v_p.video_poster_path or v_p.video_poster_path = any (p.image_paths)))
+                   then v_p.video_poster_path end);
 end;
 $$;
 revoke all on function public.admin_delete_character_post(uuid, uuid, text) from public, anon, authenticated;
@@ -170,24 +184,33 @@ stable
 security definer
 set search_path = ''
 as $$
+  -- 使っているパスを先に1回だけまとめて集め（つぶやきの数×写真の数を1回なめる）、置き場の物と照らす（hash の anti join）。
+  -- 「画像ごとに全部のつぶやきの配列を探す」形にしない（使っている写真が増えるほど重くなる）
+  with lim as (select greatest(least(coalesce(p_limit, 500), 1000), 1) as n),
+  used_videos as materialized (
+    select distinct p.video_path as name from public.posts p where p.video_path is not null),
+  used_images as materialized (
+    select x as name from public.posts p, unnest(p.image_paths) x
+    union
+    select p.video_poster_path from public.posts p where p.video_poster_path is not null)
   select jsonb_build_object(
     'post-videos-incoming', coalesce((
-      select jsonb_agg(o.name) from (
+      select jsonb_agg(s.name) from (
         select o.name from storage.objects o
         where o.bucket_id = 'post-videos-incoming' and o.created_at < now() - interval '1 day'
-        order by o.created_at limit greatest(least(coalesce(p_limit, 500), 1000), 1)) o), '[]'::jsonb),
+        order by o.created_at limit (select n from lim)) s), '[]'::jsonb),
     'post-videos', coalesce((
-      select jsonb_agg(o.name) from (
+      select jsonb_agg(s.name) from (
         select o.name from storage.objects o
         where o.bucket_id = 'post-videos' and o.created_at < now() - interval '1 day'
-          and not exists (select 1 from public.posts p where p.video_path = o.name)
-        order by o.created_at limit greatest(least(coalesce(p_limit, 500), 1000), 1)) o), '[]'::jsonb),
+          and not exists (select 1 from used_videos u where u.name = o.name)
+        order by o.created_at limit (select n from lim)) s), '[]'::jsonb),
     'post-images', coalesce((
-      select jsonb_agg(o.name) from (
+      select jsonb_agg(s.name) from (
         select o.name from storage.objects o
         where o.bucket_id = 'post-images' and o.created_at < now() - interval '1 day'
-          and not exists (select 1 from public.posts p where o.name = any (p.image_paths) or p.video_poster_path = o.name)
-        order by o.created_at limit greatest(least(coalesce(p_limit, 500), 1000), 1)) o), '[]'::jsonb));
+          and not exists (select 1 from used_images u where u.name = o.name)
+        order by o.created_at limit (select n from lim)) s), '[]'::jsonb));
 $$;
 revoke all on function public.post_media_orphans(integer) from public, anon, authenticated;
 grant execute on function public.post_media_orphans(integer) to service_role;

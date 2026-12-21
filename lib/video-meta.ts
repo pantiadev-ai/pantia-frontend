@@ -208,6 +208,45 @@ function handlerOf(trak: Node): string {
   return latin1(hdlr.bytes, 16, 20);
 }
 
+/** mvhd・mdhd の timescale（どちらも v0 は 20 バイト目、v1 は 28 バイト目） */
+function timescaleOf(n: Node): number {
+  const b = n.bytes;
+  return b[8] === 1 ? u32(b, 28) : u32(b, 20);
+}
+
+/** トラックの中身の並び（stts）の長さ（秒）。申告（mvhd の duration）とは別に、映像と音の実際の長さを見る */
+function sttsSeconds(trak: Node): number {
+  const mdhd = path(trak, "mdia", "mdhd");
+  const stts = path(trak, "mdia", "minf", "stbl", "stts");
+  if (!mdhd || !stts) return 0;
+  const scale = timescaleOf(mdhd);
+  if (!scale) throw new VideoError("broken", "mdhd timescale 0");
+  const b = stts.bytes;
+  const count = u32(b, 12);
+  if (16 + count * 8 > b.length) throw new VideoError("broken", "stts");
+  let total = 0;
+  for (let i = 0; i < count; i++) total += u32(b, 16 + i * 8) * u32(b, 20 + i * 8);
+  return total / scale;
+}
+
+/** 映像と音のトラックの中身が、どれも mdat の中にあり、映像の中身が1つ以上あるかを確かめて、中身の並びの長さ（秒）を返す */
+function checkMedia(top: Box[], traks: Node[]): number {
+  const mdats = top.filter((x) => x.type === "mdat");
+  let videoBytes = 0;
+  let longest = 0;
+  for (const t of traks) {
+    const h = handlerOf(t);
+    for (const [off, len] of chunkRanges(t)) {
+      if (len === 0) continue;
+      if (!mdats.some((m) => off >= m.start + m.header && off + len <= m.end)) throw new VideoError("broken", `${h} chunk outside mdat`);
+      if (h === "vide") videoBytes += len;
+    }
+    longest = Math.max(longest, sttsSeconds(t));
+  }
+  if (videoBytes === 0) throw new VideoError("novideo", "no video samples");
+  return longest;
+}
+
 /** mvhd の長さ（秒） */
 function mvhdSeconds(mvhd: Node): number {
   const b = mvhd.bytes;
@@ -350,8 +389,15 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
   const moov = pruneMoov(parseNode(b, moovs[0]!), removed, dropTracks);
   const mvhd = kid(moov, "mvhd");
   if (!mvhd) throw new VideoError("broken", "mvhd");
-  const seconds = mvhdSeconds(mvhd);
   if (!moov.kids!.some((k) => k.type === "trak" && handlerOf(k) === "vide")) throw new VideoError("novideo");
+  // 長さは、申告（mvhd）と中身の並び（stts）の長い方。中身が mdat の外を指す・映像の中身が無い動画は断る
+  const seconds = Math.max(
+    mvhdSeconds(mvhd),
+    checkMedia(
+      top,
+      moov.kids!.filter((k) => k.type === "trak"),
+    ),
+  );
 
   // 消すトラックの中身（mdat の中）は 0 で埋める（場所は動かさない）
   const zero: [number, number][] = dropTracks.flatMap(chunkRanges).filter(([, len]) => len > 0);
@@ -455,7 +501,13 @@ function inspectMp4(b: Uint8Array): number {
   if (!video) throw new VideoError("novideo");
   const mvhd = kid(moov, "mvhd");
   if (!mvhd) throw new VideoError("broken", "mvhd");
-  return mvhdSeconds(mvhd);
+  return Math.max(
+    mvhdSeconds(mvhd),
+    checkMedia(
+      top,
+      (moov.kids ?? []).filter((k) => k.type === "trak"),
+    ),
+  );
 }
 
 /* ───────────── WebM（EBML） ───────────── */
@@ -483,9 +535,15 @@ const ID = {
   SimpleBlock: 0xa3,
   BlockGroup: 0xa0,
   Block: 0xa1,
+  TrackNumber: 0xd7,
+  CRC32: 0xbf,
 } as const;
 const LEVEL1 = new Set<number>([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, ID.Tags, ID.Attachments, ID.Chapters]);
 const WEBM_DROP = new Set<number>([ID.Tags, ID.Attachments, ID.Chapters]);
+/** Segment の直下で残す要素。これ以外（Tags などと、知らない要素）は、ブラウザで Void にし、サーバーは断る */
+const WEBM_KEEP = new Set<number>([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, ID.Void, ID.CRC32]);
+/** Cluster の中に来る要素（Timecode・SilentTracks・Position・PrevSize・SimpleBlock・BlockGroup・EncryptedBlock・Void・CRC-32） */
+const CLUSTER_KIDS = new Set<number>([ID.Timecode, 0x5854, 0xa7, 0xab, ID.SimpleBlock, ID.BlockGroup, 0xaf, ID.Void, ID.CRC32]);
 
 type El = { id: number; start: number; data: number; end: number; unknown: boolean };
 
@@ -543,11 +601,13 @@ function ebmlDocType(b: Uint8Array): string {
   return doc ? latin1(b, doc.data, doc.end).replace(/\0+$/, "") : "";
 }
 
-/** Segment の直下の要素を並べる。長さの分からない Cluster は、次の上の段の要素の手前までとする */
+/** Segment の直下の要素を並べる。長さの分からない Cluster は、Cluster の中に来ない要素の手前までとする。
+   Segment は1つだけ。そのあとに 0 の詰め物でない中身（2つ目の Segment など）があれば断る（読まずに写す所を残さない） */
 function segmentChildren(b: Uint8Array): { seg: El; kids: El[] } {
   const head = elAt(b, 0, b.length);
   const seg = elAt(b, head.end, b.length);
   if (seg.id !== ID.Segment) throw new VideoError("broken", "segment");
+  if (!b.subarray(seg.end).every((x) => x === 0)) throw new VideoError("unsupported", "data after segment");
   const kids: El[] = [];
   let off = seg.data;
   while (off < seg.end) {
@@ -559,7 +619,7 @@ function segmentChildren(b: Uint8Array): { seg: El; kids: El[] } {
       let p = el.data;
       while (p < seg.end) {
         const c = elAt(b, p, seg.end);
-        if (LEVEL1.has(c.id)) break;
+        if (LEVEL1.has(c.id) || !CLUSTER_KIDS.has(c.id)) break;
         if (c.unknown) throw new VideoError("unsupported", "unknown-size child");
         p = c.end;
       }
@@ -571,18 +631,44 @@ function segmentChildren(b: Uint8Array): { seg: El; kids: El[] } {
   return { seg, kids };
 }
 
-/** 長さ（秒）。Info の Duration が無ければ（ブラウザの録画）、最後のブロックの時刻から求める */
+/** EBML の vint の値（Block の頭のトラック番号） */
+function vintAt(b: Uint8Array, off: number, limit: number): { value: number; length: number } | null {
+  const first = b[off];
+  if (first === undefined || first === 0) return null;
+  const length = Math.clz32(first) - 23;
+  if (off + length > limit) return null;
+  let value = first & (0xff >> length);
+  for (let i = 1; i < length; i++) value = value * 256 + b[off + i]!;
+  return { value, length };
+}
+
+/** 映像のトラックの番号 */
+function webmVideoTracks(b: Uint8Array, kids: El[]): Set<number> {
+  const out = new Set<number>();
+  for (const tracks of kids.filter((k) => k.id === ID.Tracks)) {
+    for (const t of elsIn(b, tracks.data, tracks.end).filter((e) => e.id === ID.TrackEntry)) {
+      const parts = elsIn(b, t.data, t.end);
+      const type = parts.find((e) => e.id === ID.TrackType);
+      const num = parts.find((e) => e.id === ID.TrackNumber);
+      if (type && num && uint(b, type) === 1) out.add(uint(b, num));
+    }
+  }
+  return out;
+}
+
+/** 長さ（秒）。申告（Info の Duration）と、ブロックの実際の時刻の長い方。映像のブロックが1つも無ければ断る */
 function webmSeconds(b: Uint8Array, kids: El[]): number {
   const info = kids.find((k) => k.id === ID.Info);
   const infoKids = info ? elsIn(b, info.data, info.end) : [];
   const scaleEl = infoKids.find((e) => e.id === ID.TimecodeScale);
   const scale = scaleEl ? uint(b, scaleEl) : 1_000_000;
   const durEl = infoKids.find((e) => e.id === ID.Duration);
-  if (durEl) {
-    const d = float(b, durEl);
-    if (Number.isFinite(d) && d > 0) return (d * scale) / 1e9;
-  }
+  const d = durEl ? float(b, durEl) : NaN;
+  const declared = Number.isFinite(d) && d > 0 ? d : 0;
+  const video = webmVideoTracks(b, kids);
+  if (video.size === 0) throw new VideoError("novideo");
   let max = -1;
+  let frames = 0;
   for (const c of kids) {
     if (c.id !== ID.Cluster) continue;
     const parts = elsIn(b, c.data, c.end);
@@ -591,24 +677,18 @@ function webmSeconds(b: Uint8Array, kids: El[]): number {
     for (const p of parts) {
       const block = p.id === ID.SimpleBlock ? p : p.id === ID.BlockGroup ? elsIn(b, p.data, p.end).find((e) => e.id === ID.Block) : undefined;
       if (!block) continue;
-      const tn = b[block.data]!;
-      const tnLen = Math.clz32(tn) - 23;
-      const o = block.data + tnLen;
+      const tn = vintAt(b, block.data, block.end);
+      if (!tn) continue;
+      const o = block.data + tn.length;
       if (o + 2 > block.end) continue;
       const rel = ((b[o]! << 24) >> 16) | b[o + 1]!;
       max = Math.max(max, tc + rel);
+      // 時刻（2バイト）とフラグ（1バイト）のあとに中身があるブロックだけを、映像のコマとして数える
+      if (video.has(tn.value) && o + 3 < block.end) frames++;
     }
   }
-  if (max < 0) throw new VideoError("broken", "no duration");
-  return (max * scale) / 1e9;
-}
-
-function webmHasVideo(b: Uint8Array, kids: El[]): boolean {
-  const tracks = kids.find((k) => k.id === ID.Tracks);
-  if (!tracks) return false;
-  return elsIn(b, tracks.data, tracks.end)
-    .filter((e) => e.id === ID.TrackEntry)
-    .some((t) => elsIn(b, t.data, t.end).some((e) => e.id === ID.TrackType && uint(b, e) === 1));
+  if (frames === 0) throw new VideoError("novideo", "no video frames");
+  return (Math.max(declared, max) * scale) / 1e9;
 }
 
 /** 長さ L の Void 要素（中身は 0） */
@@ -629,11 +709,11 @@ function voidOf(length: number): Uint8Array {
 function cleanWebm(b: Uint8Array): CleanedVideo {
   const { kids } = segmentChildren(b);
   const seconds = webmSeconds(b, kids);
-  if (!webmHasVideo(b, kids)) throw new VideoError("novideo");
   const removed: string[] = [];
   const voids: [number, number][] = [];
   for (const k of kids) {
-    if (WEBM_DROP.has(k.id)) {
+    // Tags・Attachments・Chapters と、知らない要素は Void にする（Void はそのまま）
+    if (!WEBM_KEEP.has(k.id)) {
       removed.push(`0x${k.id.toString(16)}`);
       voids.push([k.start, k.end]);
     }
@@ -660,12 +740,12 @@ function cleanWebm(b: Uint8Array): CleanedVideo {
 
 function inspectWebm(b: Uint8Array): number {
   const { kids } = segmentChildren(b);
-  const drop = kids.find((k) => WEBM_DROP.has(k.id));
+  const drop = kids.find((k) => !WEBM_KEEP.has(k.id));
   if (drop) {
     const loc = ascii("LOCATION");
-    throw new VideoError(hasBytes(b, loc, drop.start, drop.end) ? "location" : "metadata", `0x${drop.id.toString(16)}`);
+    const tagged = WEBM_DROP.has(drop.id) && hasBytes(b, loc, drop.start, drop.end);
+    throw new VideoError(tagged ? "location" : "metadata", `0x${drop.id.toString(16)}`);
   }
-  if (!webmHasVideo(b, kids)) throw new VideoError("novideo");
   return webmSeconds(b, kids);
 }
 

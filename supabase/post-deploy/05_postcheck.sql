@@ -490,7 +490,11 @@ select 46, 'つぶやきの動画と、管理画面のキャラとしてのつ�
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%assert_admin(p_admin)%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%character_accounts%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%post.character_create%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%post.character_delete%' then 'NG'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%post.character_delete%'
+         -- 消すパスは、ほかのつぶやきが使っていない物だけ返す（PR #47 の点検 P1-2）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%p.author_id = v_p.author_id%'
+         -- 使っているパスはまとめて集めて照らす（P2-7）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_orphans(integer)')) not like '%used_images as materialized%' then 'NG'
        when has_function_privilege('anon', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_delete_character_post(uuid,uuid,text)', 'EXECUTE')

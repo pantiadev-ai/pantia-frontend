@@ -53,7 +53,7 @@ const tkhd = () => full("tkhd", 0, u32b(3_600_000_000), u32b(3_600_000_001), zer
 const mdhd = () => full("mdhd", 0, u32b(3_600_000_000), u32b(3_600_000_001), u32b(1000), u32b(2000), zeros(4));
 const hdlr = (h: string) => full("hdlr", 0, zeros(4), Buffer.from(h, "latin1"), zeros(12), Buffer.from("x\0"));
 
-type Track = { handler: string; per: number; sizes: number[]; wide: boolean; data: Buffer[]; udta?: boolean };
+type Track = { handler: string; per: number; sizes: number[]; wide: boolean; data: Buffer[]; udta?: boolean; stts?: [number, number][] };
 
 /** 手で組む MP4。moov を mdat より前に置き、トラックの中身の場所（stco・co64）を埋める */
 function mkMp4(opts: { seconds?: number; tracks: Track[]; extraMoov?: Buffer[]; top?: Buffer[] }): Uint8Array {
@@ -68,7 +68,7 @@ function mkMp4(opts: { seconds?: number; tracks: Track[]; extraMoov?: Buffer[]; 
         const stbl = box(
           "stbl",
           full("stsd", 0, u32b(0)),
-          full("stts", 0, u32b(0)),
+          full("stts", 0, u32b((t.stts ?? []).length), ...(t.stts ?? []).flatMap(([n, d]) => [u32b(n), u32b(d)])),
           full("stsc", 0, u32b(1), u32b(1), u32b(t.per), u32b(1)),
           full("stsz", 0, u32b(0), u32b(t.sizes.length), ...t.sizes.map(u32b)),
           stco,
@@ -271,4 +271,83 @@ test("サーバーの確かめ: 残った位置情報・メタデータ・形式
   assert.equal(code(() => inspectVideo(new Uint8Array(VIDEO_MAX_BYTES + 1), "mp4")), "big");
   assert.equal(code(() => cleanVideo(new Uint8Array(VIDEO_MAX_BYTES + 1))), "big");
   assert.equal(code(() => cleanVideo(plain.subarray(0, 900))), "broken", "途中で切れた動画");
+});
+
+/* ── WebM を手で組む（EBML。長さは 8 バイトの vint） ── */
+const ebml = (id: number[], ...body: (Uint8Array | Buffer)[]) => {
+  const payload = Buffer.concat(body.map((x) => Buffer.from(x)));
+  const size = Buffer.alloc(8);
+  size[0] = 0x01;
+  size.writeUIntBE(payload.length, 2, 6);
+  return Buffer.concat([Buffer.from(id), size, payload]);
+};
+const ebUint = (id: number[], v: number) => ebml(id, Buffer.from([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]));
+const ebFloat = (id: number[], v: number) => {
+  const b = Buffer.alloc(8);
+  b.writeDoubleBE(v);
+  return ebml(id, b);
+};
+/** 映像1本の WebM。durationMs は Info の Duration（申告の長さ）、blocks は [Cluster の時刻, そのブロックの相対の時刻] の並び */
+function mkWebm(opts: { durationMs?: number; blocks: [number, number][]; trackType?: number }): Uint8Array {
+  const head = ebml([0x1a, 0x45, 0xdf, 0xa3], ebml([0x42, 0x82], Buffer.from("webm")));
+  const info = ebml([0x15, 0x49, 0xa9, 0x66], ebUint([0x2a, 0xd7, 0xb1], 1_000_000), ...(opts.durationMs ? [ebFloat([0x44, 0x89], opts.durationMs)] : []));
+  const tracks = ebml([0x16, 0x54, 0xae, 0x6b], ebml([0xae], ebUint([0xd7], 1), ebUint([0x83], opts.trackType ?? 1)));
+  const clusters = opts.blocks.map(([tc, rel]) =>
+    ebml([0x1f, 0x43, 0xb6, 0x75], ebUint([0xe7], tc), ebml([0xa3], Buffer.from([0x81, (rel >> 8) & 0xff, rel & 0xff, 0x80]), Buffer.from("FRAME"))),
+  );
+  return new Uint8Array(Buffer.concat([head, ebml([0x18, 0x53, 0x80, 0x67], info, tracks, ...clusters)]));
+}
+
+test("WebM: 2本をつないだ動画（2つ目の Segment）は、ブラウザでもサーバーでも断る", () => {
+  const src = fixture("loc.webm");
+  const twice = new Uint8Array(Buffer.concat([Buffer.from(src), Buffer.from(src)]));
+  assert.equal(code(() => cleanVideo(twice)), "unsupported", "読まずに写す所を残さない");
+  // ブラウザの処理を飛ばし、1本目だけ消して2本目を位置情報つきのまま付けた形
+  const half = new Uint8Array(Buffer.concat([Buffer.from(cleaned(src).out), Buffer.from(src)]));
+  assert.ok(hasBytes(half, LAT), "試験の形: 2本目に位置が残っている");
+  assert.notEqual(code(() => inspectVideo(half, "webm")), "ok", "サーバーも通さない");
+  // 末尾の 0 の詰め物だけなら受ける
+  const padded = new Uint8Array(Buffer.concat([Buffer.from(cleaned(src).out), zeros(64)]));
+  assert.equal(code(() => inspectVideo(padded, "webm")), "ok");
+});
+
+test("WebM: Segment の直下の知らない要素は、ブラウザで Void にし、サーバーは断る", () => {
+  const { out } = cleaned(fixture("loc.webm"));
+  // 消したあとの Void（0xEC）の名前を、知らない要素（0xFB）に替える。中身は同じ長さの 0
+  const at = Buffer.from(out).indexOf(Buffer.from([0xec, 0x01]));
+  assert.ok(at > 0, "試験の形: Void がある");
+  const odd = Uint8Array.from(out);
+  odd[at] = 0xfb;
+  assert.equal(code(() => inspectVideo(odd, "webm")), "metadata");
+  const again = cleaned(odd).out;
+  assert.equal(again[at], 0xec, "ブラウザは Void に戻す");
+  assert.equal(code(() => inspectVideo(again, "webm")), "ok");
+});
+
+test("中身の無い動画・申告より長い中身は断る（MP4・MOV・WebM）", () => {
+  // moov が先の MOV から mdat を取り除く → 映像の中身が無い
+  const fast = cleaned(fixture("loc-fast.mov")).out;
+  const b = Buffer.from(fast);
+  let o = 0;
+  let noMdat: Uint8Array | null = null;
+  while (o < b.length) {
+    const size = b.readUInt32BE(o);
+    if (b.toString("latin1", o + 4, o + 8) === "mdat") noMdat = new Uint8Array(Buffer.concat([b.subarray(0, o), b.subarray(o + size)]));
+    o += size;
+  }
+  assert.ok(noMdat, "試験の形: mdat を取り除けた");
+  assert.notEqual(code(() => inspectVideo(noMdat!, "mov")), "ok", "サーバーは中身の無い動画を通さない");
+  assert.notEqual(code(() => cleanVideo(noMdat!)), "ok");
+  // mvhd では1秒と申告し、映像の並び（stts）は 120 秒ぶん
+  const liar = mkMp4({ seconds: 1, tracks: [{ ...VIDEO(false), stts: [[4, 30_000]] }] });
+  assert.equal(code(() => inspectVideo(liar, "mp4")), "long", "長さは申告だけで決めない");
+  assert.equal(code(() => cleanVideo(liar)), "long");
+  assert.equal(code(() => inspectVideo(mkMp4({ seconds: 2, tracks: [{ ...VIDEO(false), stts: [[4, 500]] }] }), "mp4")), "ok", "並びが2秒なら通る");
+  // WebM: Duration は1秒、ブロックは 120 秒の所にある
+  assert.equal(code(() => inspectVideo(mkWebm({ durationMs: 1000, blocks: [[0, 0], [120_000, 0]] }), "webm")), "long");
+  assert.equal(code(() => cleanVideo(mkWebm({ durationMs: 1000, blocks: [[0, 0], [120_000, 0]] }))), "long");
+  assert.equal(code(() => inspectVideo(mkWebm({ durationMs: 1000, blocks: [[0, 0], [0, 900]] }), "webm")), "ok");
+  // WebM: 映像のトラックはあるが、ブロックが1つも無い
+  assert.equal(code(() => inspectVideo(mkWebm({ durationMs: 1000, blocks: [] }), "webm")), "novideo");
+  assert.equal(code(() => cleanVideo(mkWebm({ durationMs: 1000, blocks: [] }))), "novideo");
 });

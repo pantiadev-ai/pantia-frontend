@@ -3,7 +3,7 @@
    ① この端末で、撮った場所などのメタデータを消す（lib/video-client.ts）・最初のコマの絵を作る
    ② 送り先に署名つきの URL を頼み、直接上げる → ③ サーバーが確かめて公開の箱へ移す → ④ 絵を写真と同じ道で上げる
    どこかで断られたら、その文を出す（サーバーの文はそのまま、通信の失敗は言い換える）。 */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { VIDEO_MAX_BYTES, VIDEO_MAX_SECONDS, VideoError } from "@/lib/video-meta";
 import { posterOf, prepareVideoFile, uploadVideoBlob } from "@/lib/video-client";
 import type { PostComposerApi } from "./composer-api";
@@ -36,8 +36,18 @@ export default function VideoPicker({
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusyText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 欄が消えたあと（編集をやめた・キャラを替えた）に上げ終わっても、その結果は親に渡さない。上げた物は使われないので、毎日の cleanup が消す
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      onBusy?.(false);
+    };
+  }, [onBusy]);
 
   function setBusy(text: string | null) {
+    if (!alive.current) return;
     setBusyText(text);
     onBusy?.(text !== null);
   }
@@ -73,9 +83,9 @@ export default function VideoPicker({
           posterUrl = r.data.url;
         }
       }
-      onChange({ path: fin.data.path, url: fin.data.url, posterPath, posterUrl });
+      if (alive.current) onChange({ path: fin.data.path, url: fin.data.url, posterPath, posterUrl });
     } catch (e) {
-      setError(e instanceof VideoError || e instanceof Refused ? e.message : "動画を読み込めませんでした。別の動画でお試しください。");
+      if (alive.current) setError(e instanceof VideoError || e instanceof Refused ? e.message : "動画を読み込めませんでした。別の動画でお試しください。");
     } finally {
       setBusy(null);
       if (input.current) input.current.value = "";

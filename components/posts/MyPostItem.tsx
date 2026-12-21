@@ -48,6 +48,7 @@ export default function MyPostItem({
   const [listingId, setListingId] = useState(post.listingId ?? "");
   const [video, setVideo] = useState<PostVideoValue | null>(post.video);
   const [videoBusy, setVideoBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
 
   const count = Array.from(text).length;
   const over = count > MAX;
@@ -58,7 +59,7 @@ export default function MyPostItem({
       : listings;
 
   function save() {
-    if (text.trim() === "" || over || videoBusy) return;
+    if (text.trim() === "" || over || videoBusy || imageBusy) return;
     run(
       () =>
         updatePost(post.id, {
@@ -130,8 +131,10 @@ export default function MyPostItem({
               {count}/{MAX}
             </span>
           </div>
-          {!video && <ImageUploader kind="post" value={images} onChange={setImages} max={4} disabled={pending} label="写真を追加" />}
-          {images.length === 0 && <VideoPicker value={video} onChange={setVideo} api={SELLER_API} disabled={pending} onBusy={setVideoBusy} />}
+          {!video && (
+            <ImageUploader kind="post" value={images} onChange={setImages} max={4} disabled={pending || videoBusy} onBusy={setImageBusy} label="写真を追加" />
+          )}
+          {images.length === 0 && <VideoPicker value={video} onChange={setVideo} api={SELLER_API} disabled={pending || imageBusy} onBusy={setVideoBusy} />}
           <select className="pp-select" value={listingId} onChange={(e) => setListingId(e.target.value)} aria-label="紐づける商品" disabled={pending}>
             <option value="">商品を紐づけない</option>
             {options.map((l) => (
@@ -144,7 +147,7 @@ export default function MyPostItem({
             <button type="button" className="tweet-act-btn" onClick={cancel} disabled={pending}>
               やめる
             </button>
-            <button type="button" className="pt-btn primary" onClick={save} disabled={pending || videoBusy || over || text.trim() === ""}>
+            <button type="button" className="pt-btn primary" onClick={save} disabled={pending || videoBusy || imageBusy || over || text.trim() === ""}>
               {pending ? "保存中…" : "保存する"}
             </button>
           </div>

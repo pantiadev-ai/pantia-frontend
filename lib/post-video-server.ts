@@ -12,6 +12,7 @@ import "server-only";
 import { z } from "zod";
 import { ActionError } from "@/lib/auth";
 import { postVideo, VIDEO_PATH_RE } from "@/lib/storage";
+import { removeImages } from "@/lib/storage-server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { VIDEO_EXTS, VIDEO_MAX_BYTES, VIDEO_MESSAGES, VIDEO_MIME, VideoError, inspectVideo, type VideoExt } from "@/lib/video-meta";
 
@@ -87,7 +88,44 @@ export async function verifyVideoUpload(owner: string, rawPath: unknown): Promis
   return { path, url: postVideo(path) ?? "" };
 }
 
-/** 公開の箱の動画を消す（つぶやきを消した・動画を替えた）。消せなくても、毎日の cleanup がもう一度拾う */
+/** つぶやきから外れた写真・最初のコマの絵（post-images）と動画（post-videos）のうち、その人のどのつぶやきも使っていない物だけを
+   置き場から消す。同じパスを2つのつぶやきが使っていても（送り直しで2つできた、など）、片方を消したときにもう片方を壊さない。
+   パスは作者のフォルダにしか置けない（posts の check）ので、照らすのは作者のつぶやきだけ。行を消した・書き換えたあとに呼ぶ。
+   確かめられないときは消さない（毎日の cleanup の post_media_orphans が、どこにも使われていない物を拾う） */
+export async function dropUnusedPostMedia(
+  authorId: string,
+  media: { images?: (string | null | undefined)[]; videos?: (string | null | undefined)[] },
+): Promise<void> {
+  const mine = (xs: (string | null | undefined)[] = []) => [...new Set(xs.filter((p): p is string => !!p && p.startsWith(`${authorId}/`)))];
+  const images = mine(media.images);
+  const videos = mine(media.videos).filter((p) => VIDEO_PATH_RE.test(p));
+  if (images.length === 0 && videos.length === 0) return;
+  const db = createServiceClient();
+  const pick = "image_paths, video_path, video_poster_path";
+  const [asImage, asPoster, asVideo] = await Promise.all([
+    images.length ? db.from("posts").select(pick).eq("author_id", authorId).overlaps("image_paths", images) : null,
+    images.length ? db.from("posts").select(pick).eq("author_id", authorId).in("video_poster_path", images) : null,
+    videos.length ? db.from("posts").select(pick).eq("author_id", authorId).in("video_path", videos) : null,
+  ]);
+  if (asImage?.error || asPoster?.error || asVideo?.error) {
+    console.error("[video] 使っているかを確かめられないので、置き場の物を残します");
+    return;
+  }
+  const used = new Set<string>();
+  for (const r of [...(asImage?.data ?? []), ...(asPoster?.data ?? []), ...(asVideo?.data ?? [])]) {
+    for (const p of r.image_paths) used.add(p);
+    if (r.video_path) used.add(r.video_path);
+    if (r.video_poster_path) used.add(r.video_poster_path);
+  }
+  const dropImages = images.filter((p) => !used.has(p));
+  if (dropImages.length) {
+    const r = await removeImages("post-images", dropImages);
+    if (r.error) console.error("[video] 写真・最初のコマの絵を消せませんでした", r.error);
+  }
+  await removeVideos(videos.filter((p) => !used.has(p)));
+}
+
+/** 公開の箱の動画を消す（使っていないと確かめた物だけを渡す）。消せなくても、毎日の cleanup がもう一度拾う */
 export async function removeVideos(paths: (string | null | undefined)[]): Promise<void> {
   const ok = paths.filter((p): p is string => !!p && VIDEO_PATH_RE.test(p));
   if (ok.length === 0) return;

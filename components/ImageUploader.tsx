@@ -53,6 +53,8 @@ type Props = {
   disabled?: boolean;
   /** 上げ口を替えるとき（管理画面で、本人の代わりに本人のフォルダへ上げる）。既定は本人の上げ口 */
   upload?: typeof uploadImage;
+  /** 上げている最中かを親に知らせる（つぶやきで、写真と動画を同時に上げないため） */
+  onBusy?: (busy: boolean) => void;
 };
 
 export default function ImageUploader({
@@ -65,6 +67,7 @@ export default function ImageUploader({
   label = "画像を追加",
   disabled,
   upload = uploadImage,
+  onBusy,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -74,6 +77,7 @@ export default function ImageUploader({
     if (!files || files.length === 0) return;
     setError(null);
     setBusy(true);
+    onBusy?.(true);
     let next = [...value];
     try {
       for (const f of Array.from(files).slice(0, Math.max(0, max - next.length))) {
@@ -105,6 +109,7 @@ export default function ImageUploader({
       setError("画像を送れませんでした。電波の良い所で、もう一度お試しください。");
     } finally {
       setBusy(false);
+      onBusy?.(false);
       if (input.current) input.current.value = "";
     }
   }

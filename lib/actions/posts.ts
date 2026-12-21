@@ -12,9 +12,8 @@ import { dbCode, throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
 import { COMMENT_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo, IMAGE_MAX } from "@/lib/post-input";
-import { removeVideos } from "@/lib/post-video-server";
+import { dropUnusedPostMedia } from "@/lib/post-video-server";
 import { isUuid } from "@/lib/search";
-import { removeImages } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
 
 /** 紐づけてよい商品の状態（RLS の posts_insert_own と同じ） */
@@ -49,19 +48,6 @@ async function checkListing(supabase: Awaited<ReturnType<typeof createClient>>, 
   throwDb(error);
   if (!data) throw new ActionError("紐づける商品が見つかりません。");
   return id;
-}
-
-/** 使われなくなった画像を置き場から消す。自分のほかの投稿がまだ使っている物は残す */
-async function dropUnusedImages(supabase: Awaited<ReturnType<typeof createClient>>, paths: string[], userId: string) {
-  const mine = paths.filter((p) => p.startsWith(`${userId}/`));
-  if (mine.length === 0) return;
-  const { data, error } = await supabase.from("posts").select("image_paths").eq("author_id", userId).overlaps("image_paths", mine);
-  if (error) return; // 確かめられないときは消さない（残っても害は小さい）
-  const used = new Set((data ?? []).flatMap((r) => r.image_paths));
-  const drop = mine.filter((p) => !used.has(p));
-  if (drop.length === 0) return;
-  const r = await removeImages("post-images", drop);
-  if (r.error) console.error("[posts] 画像を消せませんでした", r.error);
 }
 
 function revalidateFeeds(postId?: string) {
@@ -156,10 +142,11 @@ export async function updatePost(postId: string, input: PostInput): Promise<Acti
     throwDb(error, "保存できませんでした。時間をおいて、もう一度お試しください。");
     if (!data) throw new ActionError("見つかりませんでした。");
 
-    const removed = before.image_paths.filter((p) => !imagePaths.includes(p));
-    if (before.video_poster_path && before.video_poster_path !== media.poster) removed.push(before.video_poster_path);
-    await dropUnusedImages(supabase, removed, v.id);
-    if (before.video_path && before.video_path !== media.video) await removeVideos([before.video_path]);
+    // 外した写真・絵・動画は、ほかのつぶやきが使っていなければ置き場から消す
+    await dropUnusedPostMedia(v.id, {
+      images: [...before.image_paths.filter((p) => !imagePaths.includes(p)), before.video_poster_path !== media.poster ? before.video_poster_path : null],
+      videos: [before.video_path !== media.video ? before.video_path : null],
+    });
 
     revalidateFeeds(id);
     const held = data.status === "held";
@@ -183,8 +170,7 @@ export async function deletePost(postId: string): Promise<ActionResult> {
     throwDb(error, "削除できませんでした。時間をおいて、もう一度お試しください。");
     const row = data?.[0];
     if (!row) throw new ActionError("見つかりませんでした。");
-    await dropUnusedImages(supabase, [...row.image_paths, ...(row.video_poster_path ? [row.video_poster_path] : [])], v.id);
-    await removeVideos([row.video_path]);
+    await dropUnusedPostMedia(v.id, { images: [...row.image_paths, row.video_poster_path], videos: [row.video_path] });
     revalidateFeeds(id);
     return { ok: true, message: "削除しました。" };
   });

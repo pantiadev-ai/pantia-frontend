@@ -35,6 +35,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
   const [video, setVideo] = useState<PostVideoValue | null>(null);
   const [showVideo, setShowVideo] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
 
   const count = Array.from(text).length;
@@ -47,7 +48,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
   }
 
   function submit() {
-    if (empty || over || pending || videoBusy) return;
+    if (empty || over || pending || videoBusy || imageBusy) return;
     run(
       () =>
         api.create(
@@ -100,7 +101,8 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
             value={images}
             onChange={setImages}
             max={4}
-            disabled={pending || !!video}
+            disabled={pending || !!video || videoBusy}
+            onBusy={setImageBusy}
             label="写真を追加"
             upload={(fd) => {
               if (actAs) fd.set("actAs", actAs);
@@ -116,7 +118,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
           onChange={setVideo}
           api={api}
           actAs={actAs}
-          disabled={pending}
+          disabled={pending || imageBusy}
           blockedReason={images.length > 0 ? "写真と動画は一緒に付けられません。動画にするときは、先に写真を外してください。" : null}
           onBusy={setVideoBusy}
         />
@@ -153,7 +155,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
             title="画像を追加"
             aria-label="画像を追加"
             onClick={() => setShowImages((s) => !s || images.length > 0)}
-            disabled={!!video}
+            disabled={!!video || videoBusy}
           >
             🖼
           </button>
@@ -163,7 +165,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
             title="動画を追加"
             aria-label="動画を追加"
             onClick={() => setShowVideo((s) => !s || !!video || videoBusy)}
-            disabled={images.length > 0}
+            disabled={images.length > 0 || imageBusy}
           >
             🎬
           </button>
@@ -184,7 +186,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
           <span className={`comp-count${over ? " over" : count > WARN ? " warn" : ""}`} aria-live="polite">
             {count}/{MAX}
           </span>
-          <button type="button" className="btn-post" onClick={submit} disabled={empty || over || pending || videoBusy}>
+          <button type="button" className="btn-post" onClick={submit} disabled={empty || over || pending || videoBusy || imageBusy}>
             {pending ? "送信中…" : "つぶやく"}
           </button>
         </div>

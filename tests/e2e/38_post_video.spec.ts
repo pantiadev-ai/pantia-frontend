@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { admin, lit, loginAs, sql } from "./_db";
 import { e2eEnv } from "./_env";
-import { acceptDialogs, freshSeller, rnd } from "./_c";
+import { acceptDialogs, freshSeller, rnd, seedPost } from "./_c";
 import { act, asAdmin, auditOf } from "./_d";
 import { expect, test } from "./_fixtures";
 
@@ -30,7 +30,7 @@ async function postOf(authorId: string, body: string) {
 const publicVideo = (path: string) => `${e2eEnv().url}/storage/v1/object/public/post-videos/${path}`;
 
 /** 置き場の箱の、その人のフォルダの中身の数 */
-async function stored(bucket: "post-videos" | "post-videos-incoming", ownerId: string): Promise<number> {
+async function stored(bucket: "post-videos" | "post-videos-incoming" | "post-images", ownerId: string): Promise<number> {
   const { data, error } = await admin().storage.from(bucket).list(ownerId);
   if (error) throw new Error(error.message);
   return (data ?? []).filter((x) => x.name && !x.name.startsWith(".")).length;
@@ -114,6 +114,64 @@ test.describe("つぶやきの動画", () => {
     expect(await stored("post-videos-incoming", seller.id), "断った動画は incoming から消える").toBe(0);
     expect(await stored("post-videos", seller.id), "公開の箱には移らない").toBe(0);
   });
+
+  test("同じ動画を2つのつぶやきが使っているとき、片方を消しても、もう片方の動画と絵は置き場に残る", async ({ page, context, request }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-dup");
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    const body = `送り直しの1つ目 ${rnd()}`;
+    await page.getByRole("textbox", { name: "つぶやきの本文" }).fill(body);
+    await pickVideo(page, { name: "IMG_0004.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
+    await page.getByRole("button", { name: "つぶやく" }).click();
+    await expect(page.locator(".pt-msg.ok")).toContainText("つぶやきました。");
+    const first = await postOf(seller.id, body);
+    // 送り直しで、同じ動画と絵のつぶやきがもう1つできた形
+    const body2 = `送り直しの2つ目 ${rnd()}`;
+    await sql(
+      `insert into public.posts (author_id, body, video_path, video_poster_path) values (${lit(seller.id)}, ${lit(body2)}, ${lit(first.video_path!)}, ${lit(first.video_poster_path!)})`,
+    );
+    acceptDialogs(page);
+    await page.goto("/mypage/tweets");
+    await page.locator(".tweet-log-item", { hasText: body }).getByRole("button", { name: "削除" }).click();
+    await expect(page.locator(".tweet-log-item", { hasText: body })).toHaveCount(0);
+    expect((await request.get(publicVideo(first.video_path!))).status(), "2つ目の動画はまだ見られる").toBe(200);
+    expect((await request.get(`${e2eEnv().url}/storage/v1/object/public/post-images/${first.video_poster_path}`)).status(), "2つ目の絵も残る").toBe(200);
+    // 最後の1つを消すと、置き場からも消える
+    await page.locator(".tweet-log-item", { hasText: body2 }).getByRole("button", { name: "削除" }).click();
+    await expect(page.locator(".tweet-log-item", { hasText: body2 })).toHaveCount(0);
+    await expect.poll(() => stored("post-videos", seller.id)).toBe(0);
+  });
+
+  test("編集で動画を上げている最中に「やめる」を押すと、あとで上げ終わっても、その動画は付かない", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-cancel");
+    const body = `編集をやめる ${rnd()}`;
+    const id = await seedPost(seller, body);
+    await loginAs(context, seller);
+    // 動画の上げを3秒遅らせて、その間に「やめる」を押す
+    await page.route("**/storage/v1/object/upload/sign/post-videos-incoming/**", async (route) => {
+      await new Promise((r) => setTimeout(r, 3_000));
+      await route.continue();
+    });
+    await page.goto("/mypage/tweets");
+    const item = page.locator(".tweet-log-item", { hasText: body });
+    await item.getByRole("button", { name: "編集" }).click();
+    await item.getByLabel("動画を選ぶ").setInputFiles({ name: "IMG_0005.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
+    await expect(item.locator(".pp-vpick-busy")).toBeVisible();
+    await expect(item.locator(".pt-uploader-add"), "動画を上げている間は写真を足せない").toBeDisabled();
+    await item.getByRole("button", { name: "やめる" }).click();
+    // 裏で上げ終わる（確かめを通って公開の箱へ移り、最初のコマの絵も上がる）まで待つ。直す前は、ここで親に動画が戻っていた
+    await expect.poll(() => stored("post-videos", seller.id), { timeout: 45_000 }).toBe(1);
+    await expect.poll(() => stored("post-images", seller.id), { timeout: 30_000 }).toBe(1);
+    await page.waitForTimeout(6_000);
+    await item.getByRole("button", { name: "編集" }).click();
+    await expect(item.locator(".pp-vpick video"), "やめた動画は編集の欄に戻ってこない").toHaveCount(0);
+    await item.getByRole("button", { name: "保存する" }).click();
+    await expect(item.getByRole("button", { name: "編集" })).toBeVisible();
+    const [row] = await sql<{ video_path: string | null }>(`select video_path from public.posts where id = ${lit(id)}`);
+    expect(row?.video_path ?? null, "保存しても動画は付かない").toBeNull();
+  });
 });
 
 test.describe("管理画面からキャラとしてつぶやく", () => {
@@ -160,5 +218,42 @@ test.describe("管理画面からキャラとしてつぶやく", () => {
     expect(await sql(`select 1 from public.posts where id = ${lit(post.id)}`)).toHaveLength(0);
     await expect.poll(() => stored("post-videos", chara.id)).toBe(0);
     expect(await auditOf(post.id)).toContainEqual({ action: "post.character_delete", actor_id: adm.id });
+  });
+});
+
+test.describe("管理画面のつぶやきの一覧", () => {
+  test("一覧でほかのキャラの名前を押すと、つぶやくキャラもそのキャラに替わる。一覧はキャラのつぶやきだけ", async ({ page, context }) => {
+    const adm = await asAdmin(context);
+    const a = await freshSeller("pv-chara-a");
+    const b = await freshSeller("pv-chara-b");
+    const real = await freshSeller("pv-real2");
+    for (const c of [a, b]) {
+      const r = await admin().rpc("admin_mark_character", { p_admin: adm.id, p_user: c.id, p_note: "E2E のキャラ" });
+      if (r.error) throw new Error(`キャラの印を付けられませんでした: ${r.error.message}`);
+    }
+    const tag = rnd();
+    await seedPost(a, `Aのつぶやき ${tag}`);
+    await seedPost(b, `Bのつぶやき ${tag}`);
+    await seedPost(real, `本物の売手のつぶやき ${tag}`);
+
+    await page.goto(`/admin/tweets?as=${a.id}`);
+    const picker = page.getByLabel("つぶやくキャラ");
+    await expect(picker).toHaveValue(a.id);
+    await page.getByRole("link", { name: "すべてのキャラ" }).click();
+    await expect(page).toHaveURL(/\/admin\/tweets$/);
+    // すべてのキャラの一覧: キャラのつぶやきは出て、本物の売手のつぶやきは出ない
+    await expect(page.getByRole("row").filter({ hasText: `Aのつぶやき ${tag}` })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: `Bのつぶやき ${tag}` })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: `本物の売手のつぶやき ${tag}` })).toHaveCount(0);
+    // B の名前を押すと、B だけの一覧になり、つぶやくキャラも B になる（前に選んだ A のままにならない）
+    await page.getByRole("row").filter({ hasText: `Bのつぶやき ${tag}` }).getByRole("link", { name: b.nickname }).click();
+    await expect(page).toHaveURL(new RegExp(`/admin/tweets\\?as=${b.id}$`));
+    await expect(picker).toHaveValue(b.id);
+    await expect(page.getByText(`「${b.nickname}」としてつぶやきます。`)).toBeVisible();
+    // 選ぶ欄で A に替えると、URL も A になる
+    await picker.selectOption(a.id);
+    await expect(page).toHaveURL(new RegExp(`/admin/tweets\\?as=${a.id}$`));
+    await expect(page.getByRole("row").filter({ hasText: `Aのつぶやき ${tag}` })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: `Bのつぶやき ${tag}` })).toHaveCount(0);
   });
 });
