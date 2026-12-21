@@ -16,7 +16,16 @@ const ADDRESS = {
 };
 
 function input(address: Record<string, unknown>, rest: Record<string, unknown> = {}) {
-  return { listingIds: [ID], method: "transfer", ships: { [ID]: "letterpack_plus" }, address: { ...ADDRESS, ...address }, ...rest };
+  // 画面に出した箱の送料は、買う物ごとに付ける（rest で買う物を替えたら、その物の分）
+  const ids = Array.isArray(rest.listingIds) ? (rest.listingIds as string[]) : [ID];
+  return {
+    listingIds: [ID],
+    method: "transfer",
+    ships: { [ID]: "letterpack_light" },
+    shipFees: Object.fromEntries(ids.map((id) => [id, 0])),
+    address: { ...ADDRESS, ...address },
+    ...rest,
+  };
 }
 
 function okOf(r: ReturnType<typeof parsePlaceInput>) {
@@ -86,34 +95,44 @@ const POST_OFFICE = {
 };
 
 function poInput(address: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) {
-  return { listingIds: [ID], method: "transfer", ships: { [ID]: "letterpack_plus" }, address: { ...POST_OFFICE, ...address }, ...rest };
+  return { listingIds: [ID], method: "transfer", ships: { [ID]: "letterpack_light" }, shipFees: { [ID]: 430 }, address: { ...POST_OFFICE, ...address }, ...rest };
 }
 
-test("配送方法は必須。知らない値は配送方法の欄だと分かる文を返す", () => {
+test("配送方法は必須。知らない値・選べなくなった値（レターパックプラス・ヤマト）は配送方法の欄だと分かる文を返す", () => {
   const noShip: Record<string, unknown> = input({});
   delete noShip.ships;
   assert.equal(messageOf(parsePlaceInput(noShip)), "配送方法を選んでください。");
   assert.equal(messageOf(parsePlaceInput(input({}, { ships: { [ID]: "sagawa" } }))), "配送方法を選んでください。");
   assert.equal(messageOf(parsePlaceInput(input({}, { ships: { [ID]: "" } }))), "配送方法を選んでください。");
+  for (const ship of ["letterpack_plus", "yamato_cod", "yamato_cool_cod"]) {
+    assert.equal(messageOf(parsePlaceInput(input({}, { ships: { [ID]: ship } }))), "配送方法を選んでください。");
+  }
+});
+
+test("画面に出した箱の送料（shipFees）も買う物ごとに必須。0 以上の整数だけ", () => {
+  assert.equal(messageOf(parsePlaceInput(input({}, { shipFees: {} }))), "配送方法を選んでください。");
+  assert.equal(messageOf(parsePlaceInput(input({}, { shipFees: { [ID]: -1 } }))), "配送方法を選んでください。");
+  assert.equal(messageOf(parsePlaceInput(input({}, { shipFees: { [ID]: 1.5 } }))), "配送方法を選んでください。");
+  assert.equal(okOf(parsePlaceInput(input({}, { shipFees: { [ID]: 860 } }))).shipFees[ID], 860);
 });
 
 test("配送方法は買う物ごと。1つでも欠けたら配送方法の文を返す", () => {
   const two = { listingIds: [ID, ID2] };
-  assert.equal(messageOf(parsePlaceInput(input({}, { ...two, ships: { [ID]: "letterpack_plus" } }))), "配送方法を選んでください。");
-  const d = okOf(parsePlaceInput(input({}, { ...two, ships: { [ID]: "letterpack_plus", [ID2]: "yamato_cod" } })));
-  assert.deepEqual(d.ships, { [ID]: "letterpack_plus", [ID2]: "yamato_cod" });
+  assert.equal(messageOf(parsePlaceInput(input({}, { ...two, ships: { [ID]: "letterpack_light" } }))), "配送方法を選んでください。");
+  const d = okOf(parsePlaceInput(input({}, { ...two, ships: { [ID]: "letterpack_light", [ID2]: "yupack_cod" } })));
+  assert.deepEqual(d.ships, { [ID]: "letterpack_light", [ID2]: "yupack_cod" });
 });
 
 test("買わない物の配送方法が混ざっていたら止める", () => {
   assert.equal(
-    messageOf(parsePlaceInput(input({}, { ships: { [ID]: "letterpack_plus", [ID2]: "letterpack_plus" } }))),
+    messageOf(parsePlaceInput(input({}, { ships: { [ID]: "letterpack_light", [ID2]: "letterpack_light" } }))),
     "カートの中身と支払い方法を確かめてください。",
   );
 });
 
 test("受け取り方を書かないお届け先は、自宅などに届ける（今までの画面と同じ）", () => {
   const d = okOf(parsePlaceInput(input({})));
-  assert.equal(d.ships[ID], "letterpack_plus");
+  assert.equal(d.ships[ID], "letterpack_light");
   assert.equal(d.address.delivery, "home");
   assert.equal(d.address.postOffice, "");
 });
@@ -140,16 +159,15 @@ test("郵便局留めの誤りは、郵便局留めの欄の名前で返す", ()
   assert.equal(messageOf(parsePlaceInput(poInput({ address1: "" }))), "郵便局の住所（市区町村・番地）を入れてください（100字まで）。");
 });
 
-test("郵便局留めで選べるのはレターパックだけ", () => {
-  assert.equal(messageOf(parsePlaceInput(poInput({}, { ships: { [ID]: "yamato_cod" } }))), "郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。");
+test("郵便局留めで選べるのはレターパックライトだけ", () => {
+  assert.equal(messageOf(parsePlaceInput(poInput({}, { ships: { [ID]: "yupack_cod" } }))), "郵便局留めで選べるのは、レターパックライトだけです。");
   assert.equal(
-    messageOf(parsePlaceInput(poInput({}, { listingIds: [ID, ID2], ships: { [ID]: "letterpack_plus", [ID2]: "yamato_cool_cod" } }))),
-    "郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。",
+    messageOf(
+      parsePlaceInput(poInput({}, { listingIds: [ID, ID2], ships: { [ID]: "letterpack_light", [ID2]: "yupack_cod" }, shipFees: { [ID]: 430, [ID2]: 0 } })),
+    ),
+    "郵便局留めで選べるのは、レターパックライトだけです。",
   );
-  assert.equal(messageOf(parsePlaceInput(poInput({}, { ships: { [ID]: "yupack_cod" } }))), "郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。");
-  for (const ship of ["letterpack_plus", "letterpack_light"]) {
-    assert.equal(okOf(parsePlaceInput(poInput({}, { ships: { [ID]: ship } }))).ships[ID], ship);
-  }
+  assert.equal(okOf(parsePlaceInput(poInput({}, { ships: { [ID]: "letterpack_light" } }))).ships[ID], "letterpack_light");
 });
 
 test("自宅などに届けるときは、電話番号が要る（今までどおり）", () => {
