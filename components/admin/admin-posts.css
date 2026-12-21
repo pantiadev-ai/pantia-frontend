@@ -1,0 +1,6 @@
+/* 管理画面のつぶやき（/admin/tweets）。投稿欄はマイページの見た目（.pg-mypage の composer）を借りる */
+.pg-admin .adm-post-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pg-admin .adm-post-author { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.pg-admin .adm-post-composer { min-width: 0; }
+.pg-admin .adm-post-composer .composer { margin: 0; }
+.pg-admin .adm-post-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 18px 4px; font-size: 13px; }

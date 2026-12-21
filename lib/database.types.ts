@@ -1353,6 +1353,8 @@ export type Database = {
           status: string
           tags: string[]
           updated_at: string
+          video_path: string | null
+          video_poster_path: string | null
         }
         Insert: {
           author_id?: string
@@ -1369,6 +1371,8 @@ export type Database = {
           status?: string
           tags?: string[]
           updated_at?: string
+          video_path?: string | null
+          video_poster_path?: string | null
         }
         Update: {
           author_id?: string
@@ -1385,6 +1389,8 @@ export type Database = {
           status?: string
           tags?: string[]
           updated_at?: string
+          video_path?: string | null
+          video_poster_path?: string | null
         }
         Relationships: [
           {
@@ -2180,8 +2186,24 @@ export type Database = {
         Args: { p_admin: string; p_publish: boolean; p_row: Json; p_seller: string }
         Returns: string
       }
+      admin_create_character_post: {
+        Args: {
+          p_admin: string
+          p_author: string
+          p_body: string
+          p_image_paths: string[]
+          p_listing: string | null
+          p_poster_path: string | null
+          p_video_path: string | null
+        }
+        Returns: string
+      }
       admin_dashboard: {
         Args: { p_admin: string; p_months?: number }
+        Returns: Json
+      }
+      admin_delete_character_post: {
+        Args: { p_admin: string; p_post: string; p_reason: string }
         Returns: Json
       }
       admin_kyc_allow_resubmit: {
@@ -2644,10 +2666,19 @@ export type Database = {
         Args: { p_pinned: boolean; p_post: string }
         Returns: undefined
       }
+      post_media_orphans: {
+        Args: { p_limit: number }
+        Returns: Json
+      }
+      post_media_retire: {
+        Args: { p_author: string; p_images: string[]; p_videos: string[] }
+        Returns: Json
+      }
       post_review: {
         Args: { p_body: string; p_order: string; p_rating: number }
         Returns: string
       }
+      post_video_stored: { Args: { p_path: string }; Returns: boolean }
       post_system_message: {
         Args: {
           p_body: string

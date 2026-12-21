@@ -56,6 +56,7 @@ export default async function AdminCharactersPage({ searchParams }: PageProps<"/
           <li>代理登録で作ったアカウントも、ユーザーの詳細の「キャラにする」でキャラにできます（理由のメモが必須）。本人から頼まれて代理で登録した人には使いません。</li>
           <li>印を付けると、本人確認は省いて「確認済み」になります（アクティビティログに残ります）。</li>
           <li>ここから、キャラの名前で出品できます。管理者の名前は商品ページに出ません。</li>
+          <li>「つぶやく」から、キャラとしてつぶやけます（文・写真・動画）。投稿した管理者はアクティビティログに残ります。</li>
           <li>メッセージ・発送・出品の編集は、キャラでログインして、ふつうの売手と同じ画面で行います。</li>
           <li>印を外しても、本人確認と出品はそのまま残ります。</li>
         </ul>
@@ -128,6 +129,9 @@ export default async function AdminCharactersPage({ searchParams }: PageProps<"/
                           </Link>
                           <Link href={`/admin/items?seller=${r.user_id}`} className="action-btn">
                             出品を見る
+                          </Link>
+                          <Link href={`/admin/tweets?as=${r.user_id}`} className="action-btn">
+                            つぶやく
                           </Link>
                           {r.created_via === "create" && !r.password_set_at && p.status === "active" && (
                             <CharacterLinkIssuer userId={r.user_id} userName={p.nickname} />

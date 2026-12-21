@@ -8,6 +8,7 @@ import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
 import { ANONYMOUS_FEE_PER_BOX, ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
+import { VIDEO_SIZE_HINT } from "@/lib/video-meta";
 
 export const metadata: Metadata = {
   title: "ヘルプ",
@@ -103,6 +104,12 @@ export default async function HelpPage() {
           </Q>
           <Q q="写真の位置情報は大丈夫？">
             <p>送った写真の位置情報など（EXIF）は自動で消します。ただ、背景に部屋の様子や郵便物などが写らないよう、ご自身でも確かめてください。顔が分かる写真は出品できません。</p>
+          </Q>
+          <Q q="つぶやきに動画を付けられますか？">
+            <p>
+              1つのつぶやきに動画を1本（60秒・50MBまで、MP4・MOV。WebM は使えません）付けられます。{VIDEO_SIZE_HINT}写真とは一緒に付けられません。スマホの動画に入っている撮った場所の情報（位置情報）や機種・日時は、上げる前にお使いの端末で消し、運営のサーバーでも残っていないか確かめてから公開します。
+            </p>
+            <p>窓の外の景色・郵便物・声や物音など、場所や人が分かる物が映り込まないよう、ご自身でも確かめてください。他人の顔や声が入った動画は投稿できません。</p>
           </Q>
         </div>
       </Section>

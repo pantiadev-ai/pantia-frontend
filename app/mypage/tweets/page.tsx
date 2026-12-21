@@ -12,7 +12,7 @@ import PostKycGuide from "@/components/posts/PostKycGuide";
 import { PAGE_SIZE, pageOf } from "@/components/posts/data";
 import { requireViewer } from "@/lib/auth";
 import { dateTimeJst } from "@/lib/format";
-import { postImage } from "@/lib/storage";
+import { postImage, postVideo } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "つぶやきの管理" };
@@ -56,7 +56,9 @@ export default async function MypageTweetsPage({ searchParams }: PageProps<"/myp
   const [{ data: rows, count, error }, { data: published }] = await Promise.all([
     supabase
       .from("posts")
-      .select("id, body, image_paths, listing_id, pinned, like_count, comment_count, status, created_at, edited_at", { count: "exact" })
+      .select("id, body, image_paths, video_path, video_poster_path, listing_id, pinned, like_count, comment_count, status, created_at, edited_at", {
+        count: "exact",
+      })
       .eq("author_id", viewer.id)
       .order("pinned", { ascending: false })
       .order("created_at", { ascending: false })
@@ -87,6 +89,12 @@ export default async function MypageTweetsPage({ searchParams }: PageProps<"/myp
       const url = postImage(path);
       return url ? [{ path, url }] : [];
     }),
+    video: (() => {
+      const url = postVideo(r.video_path);
+      return url && r.video_path
+        ? { path: r.video_path, url, posterPath: r.video_poster_path, posterUrl: postImage(r.video_poster_path) }
+        : null;
+    })(),
     listingId: r.listing_id,
     listingTitle: r.listing_id ? (titleOf.get(r.listing_id) ?? null) : null,
     pinned: r.pinned,

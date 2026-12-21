@@ -8,6 +8,7 @@ import { relTime, yen } from "@/lib/format";
 import Avatar from "./Avatar";
 import type { PostView } from "./data";
 import PostBody from "./PostBody";
+import PostVideo from "./PostVideo";
 import ShareButton from "./ShareButton";
 
 const CLS = {
@@ -112,6 +113,8 @@ export default function PostCard({ post, variant, loggedIn, detail = false, isNe
           ))}
         </div>
       )}
+
+      {post.video && <PostVideo url={post.video.url} posterUrl={post.video.posterUrl} />}
 
       {post.listing && (
         <Link href={`/items/${post.listing.id}`} className="item-link">
