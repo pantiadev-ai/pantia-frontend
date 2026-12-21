@@ -13,6 +13,7 @@ import { notFound } from "next/navigation";
 import "@/styles/app.css";
 import { BuyerReceive, ContactButton, ReviewForm, SellerActions } from "@/components/commerce/OrderActions";
 import PendingGroupActions from "@/components/commerce/PendingGroupActions";
+import ProxyReshipStatus from "@/components/commerce/ProxyReshipStatus";
 import { publicNames } from "@/components/mypage/data";
 import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
@@ -270,7 +271,9 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 </ul>
               </section>
             )}
-            {isBuyer && order.status === "shipped" && <BuyerReceive orderId={order.id} autoCompleteNote={autoNote} />}
+            {/* 代理配送は運営からの再発送の欄と受け取り（再発送のあと）を部品に任せる（0036）。出品者には出さない */}
+            {isBuyer && order.anonymous && <ProxyReshipStatus order={order} autoCompleteDays={settings.autoCompleteDays} />}
+            {isBuyer && !order.anonymous && order.status === "shipped" && <BuyerReceive orderId={order.id} autoCompleteNote={autoNote} />}
             {isBuyer && order.status === "completed" && !review && <ReviewForm orderId={order.id} />}
             {review && (
               <section className="card">

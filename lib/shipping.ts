@@ -212,6 +212,9 @@ export function postOfficeLabel(name: string): string {
   return `${name}留`;
 }
 
+/** 出品者のページの「配送方法」の一言（どの出品者の商品も同じ。前の「匿名配送対応／通常配送」はプロフィールの印で分けていた） */
+export const SHIP_SUMMARY = `ゆうパック（送料着払い）・レターパックライト。どの商品でも${PROXY_NAME}を選べます`;
+
 /** 規約・表記・購入の流れの、送料の文（配送方法から作る。代理配送料の額は設定から渡す） */
 export function shippingChargeText(proxyFee?: number): string {
   const proxy = proxyFee === undefined ? PROXY_FEE_NAME : `${PROXY_FEE_NAME}（${yen(proxyFee)}）`;

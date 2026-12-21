@@ -49,6 +49,7 @@
 --     pantia:ship_changed・pantia:total_changed で止める（出品者が「代理配送で送る」を替えたあとの、届け方と額のずれを止める）
 --   ・入金額が 0 円の注文（出品者の負担の付け替えで起きる）は、取引の完了とテスト取引の戻しで台帳に 0 円の行を入れない
 --     （台帳は amount <> 0。finish_order・admin_revert_test_order の中身のまま、その所だけ替えた）
+--   ・発送の操作（ship_order）がチャットに残す一言を「代理配送」の名前にする（0004 の中身のまま、その文だけ替えた）
 -- 古いアプリ（今の main）が当てたあとに呼んだとき:
 --   ・letterpack_plus・ヤマトの2つを送る → pantia:bad_ship（注文を作らない。お金は動かない）
 --   ・代理配送 × レターパックライトを送る → pantia:bad_ship（同上）
@@ -1165,3 +1166,42 @@ end;
 $$;
 revoke all on function public.admin_revert_test_order(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.admin_revert_test_order(uuid, uuid) to service_role;
+
+-- -----------------------------------------------------------------------------
+-- 12. 発送の一言の名前: 「匿名配送のため」を「代理配送のため」にし、運営からの発送を書く（0004 の中身のまま、その文だけ替えた。
+--     運営からお届け先への発送の知らせは 0036 の admin_proxy_reship が出す）
+-- -----------------------------------------------------------------------------
+create or replace function public.ship_order(p_order uuid, p_carrier text, p_tracking text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_o        public.orders;
+  v_tracking text := upper(btrim(coalesce(p_tracking, '')));
+  v_carrier  text := case p_carrier when 'yamato' then 'ヤマト運輸' when 'sagawa' then '佐川急便'
+                                    when 'japanpost' then '日本郵便' else 'その他' end;
+begin
+  if not exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.status = 'active') then
+    raise exception 'pantia:not_allowed' using errcode = '42501';
+  end if;
+  if p_carrier not in ('yamato', 'sagawa', 'japanpost', 'other') or v_tracking !~ '^[0-9A-Z-]{4,30}$' then
+    raise exception 'pantia:bad_tracking' using errcode = '22023';
+  end if;
+  update public.orders set status = 'shipped', shipped_at = now(), carrier = p_carrier, tracking_no = v_tracking
+  where id = p_order and seller_id = (select auth.uid()) and status in ('paid', 'preparing')
+  returning * into v_o;
+  if not found then
+    raise exception 'pantia:bad_state';
+  end if;
+  perform public.post_system_message(v_o.seller_id, v_o.buyer_id, 'shipping',
+    '発送完了しました📦 ' || v_carrier || ' 追跡番号：' || v_tracking
+      || case when v_o.anonymous then '　代理配送のため、荷物はいったん運営に届き、運営からお届け先へ発送します（差出人は「代行センター」）。運営から発送したら、追跡番号をお知らせします。' else '' end,
+    v_o.id, v_o.listing_id);
+  perform public.notify(v_o.buyer_id, 'order', '商品が発送されました', '注文 #' || v_o.order_no || '　' || v_o.title,
+    '/orders/' || v_o.id::text);
+end;
+$$;
+revoke all on function public.ship_order(uuid, text, text) from public, anon;
+grant execute on function public.ship_order(uuid, text, text) to authenticated;

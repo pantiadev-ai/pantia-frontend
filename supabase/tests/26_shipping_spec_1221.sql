@@ -187,6 +187,12 @@ begin
     pg_temp.val(s1, 'authenticated', format('select shipping_fee_operator::text || anonymous_by || seller_charge::text from public.orders where id = %L', pg_temp.oid(r, 0))) = '430buyer0'
       and pg_temp.run(s1, 'authenticated', format('update public.orders set shipping_fee_operator = 0 where id = %L', pg_temp.oid(r, 0))) like 'ERR %permission denied%'
       and pg_temp.run(s1, 'authenticated', format('update public.orders set seller_charge = 0 where id = %L', pg_temp.oid(r, 0))) like 'ERR %permission denied%', '');
+  perform pg_temp.ok('P06e 出品者が代理配送の注文を発送する（運営の送り先へ）', s1, 'authenticated',
+    format('select public.ship_order(%L, %L, %L)', pg_temp.oid(r, 0), 'japanpost', 'AB1234567'));
+  perform pg_temp.chk('P06f 購入者へのチャットの一言は「代理配送のため」で、運営から発送することを書く（「匿名配送」と書かない）',
+    exists (select 1 from public.messages m where m.order_id = pg_temp.oid(r, 0) and m.kind = 'shipping'
+              and m.body like '%代理配送のため、荷物はいったん運営に届き、運営からお届け先へ発送します%')
+      and not exists (select 1 from public.messages m where m.order_id = pg_temp.oid(r, 0) and m.body like '%匿名配送%'), '');
 
   -- 03 個人（15%）の例 ---------------------------------------------------------------------------------
   r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(l5, 'yupack_cod', 0)));
