@@ -30,6 +30,7 @@ const MESSAGES: Record<string, string> = {
   below_min: "振込申請の最低額に届いていません。",
   balance_left: "売上の残高があるため退会できません。先に振込申請をしてください。",
   bad_tracking: "追跡番号の形を確かめてください（英数字とハイフン4〜30字）。",
+  not_reshipped: "代理配送の注文は、運営からお届け先へ発送したあとに受け取りの連絡ができます。",
   bad_review: "評価（1〜5）と内容を確かめてください。",
   bad_report: "通報の内容を確かめてください。",
   bad_method: "この支払い方法は使えません。",

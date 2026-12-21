@@ -160,6 +160,13 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
       return v("📦", "blue", "注文", `${orderLabel}の${what}を、同じ箱の${to != null ? `注文 #${to}` : "注文"}へ移しました${when}`);
     }
+    // 代理配送の到着・再発送・宛先を見た（0036）。照合のメモと追跡番号は管理画面だけに出る
+    case "order.proxy_arrived":
+      return v("📥", "blue", "代理配送", `${by}${orderLabel}の運営への到着を登録しました${str(d.note) ? `（メモ: ${str(d.note).slice(0, 60)}）` : ""}`);
+    case "order.proxy_reshipped":
+      return v("📦", "green", "代理配送", `${by}${orderLabel}を購入者へ再発送しました（追跡番号 ${str(d.tracking_no)}）`);
+    case "order.proxy_address_view":
+      return v("👁", "blue", "代理配送", `${by}${orderLabel}の再発送の宛先を見ました`);
     case "order.seller_cancel":
       return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（出品者）${why}`);
     case "order.buyer_cancel_pending":

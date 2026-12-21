@@ -7,6 +7,7 @@ import ActionButton from "@/components/admin/ActionButton";
 import AdminShell from "@/components/admin/AdminShell";
 import { describeAudit } from "@/components/admin/audit";
 import { orderBadge } from "@/components/admin/badges";
+import ProxyReshipCard from "@/components/admin/ProxyReshipCard";
 import { Badge, Card, Dl, Empty } from "@/components/admin/parts";
 import { nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { orderExtras } from "@/lib/commerce";
@@ -241,6 +242,9 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
           </div>
         </Card>
       </div>
+
+      {/* 代理配送の到着・再発送（0036）。部品の中で記録を読む */}
+      {o.anonymous && <ProxyReshipCard order={o} />}
 
       <Card icon="🛠" tone="red" title="この注文への操作">
         {!canCancel && !refundPending ? (
