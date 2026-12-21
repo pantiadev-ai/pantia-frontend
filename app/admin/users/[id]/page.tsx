@@ -282,7 +282,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
             <b>
               {!rates.data
                 ? "読めませんでした"
-                : `${p.is_shop ? "店舗" : "個人"}（${feePercentLabel(feeRateFor(p.is_shop, { feeRate: rates.data.fee_rate, shopFeeRate: rates.data.shop_fee_rate }))}）`}
+                : `${p.is_shop ? "店舗（承認済み）" : "個人"}・手数料 ${feePercentLabel(feeRateFor(p.is_shop, { feeRate: rates.data.fee_rate, shopFeeRate: rates.data.shop_fee_rate }))}`}
             </b>
           </div>
           {self ? (

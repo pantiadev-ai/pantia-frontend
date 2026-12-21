@@ -26,7 +26,7 @@ test.describe("店舗の販売手数料", () => {
 
     await page.goto(`/admin/users/${seller.id}`);
     const card = page.locator(".chart-card").filter({ has: page.locator(".card-title", { hasText: /販売手数料$/ }) });
-    await expect(card.getByText(`個人（${rates.base}）`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`個人・手数料 ${rates.base}`, { exact: true })).toBeVisible();
 
     // 店舗にする（確認の窓に、替わる前と後の率が出る）
     await card.getByRole("button", { name: "店舗にする", exact: true }).click();
@@ -37,7 +37,7 @@ test.describe("店舗の販売手数料", () => {
     expect(await isShop(seller.id)).toBe(false);
 
     await act(page, card, { button: "店舗にする", title: "を店舗にする", confirm: "店舗にする", done: "店舗にしました。" });
-    await expect(card.getByText(`店舗（${rates.shop}）`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`店舗（承認済み）・手数料 ${rates.shop}`, { exact: true })).toBeVisible();
     await expect(page.locator(".badge").filter({ hasText: /^店舗$/ })).toBeVisible();
     expect(await isShop(seller.id)).toBe(true);
     const on = await auditOf(seller.id);
@@ -50,7 +50,7 @@ test.describe("店舗の販売手数料", () => {
     // 外す
     await page.goto(`/admin/users/${seller.id}`);
     await act(page, card, { button: "店舗の印を外す", title: "の店舗の印を外す", confirm: "外す", done: "店舗の印を外しました。" });
-    await expect(card.getByText(`個人（${rates.base}）`, { exact: true })).toBeVisible();
+    await expect(card.getByText(`個人・手数料 ${rates.base}`, { exact: true })).toBeVisible();
     expect(await isShop(seller.id)).toBe(false);
     expect((await auditOf(seller.id)).map((a) => a.action)).toContain("user.shop_off");
   });
