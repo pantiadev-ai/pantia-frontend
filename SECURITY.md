@@ -40,6 +40,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 | ログインなし | 公開の出品・出品者・つぶやき・ランキング・規約 | なし | anon は RLS の公開の行だけ。profiles は列ごとの許可で公開の列だけ |
 | 購入者（buyer） | 上に加えて、自分の注文・カート・お気に入り・フォロー・チャット・お知らせ | 購入（本人確認済み）・レビュー・コメント・いいね・フォロー・通報・チャット | RLS の `= auth.uid()`。お金と状態の変更は DB の関数の中で本人と状態を確かめる |
 | 出品者（seller） | 上に加えて、自分の売上・振込・出品の管理・自分宛ての注文の配送先（支払い後〜発送まで。匿名配送は見えない。郵便局留めは自宅ではなく局の住所・郵便局名・受取人の氏名） | 出品（公開は本人確認済み）・つぶやき・発送・振込申請 | 出品・つぶやきは seller/author = auth.uid() を方針と関数で二重に。配送先は order_addresses の方針で期間を絞る |
+| 店舗（店舗プラン。shops が承認済み） | 出品者の物に加えて、自分の店のキャラ（キャスト）のプロフィール・下書きを含む出品・つぶやき | 自分の店のキャラとしての出品・つぶやき・プロフィールの編集・キャラの登録（上限まで。確認の記録が要る）・特商法の表記の文 | 「本人か、承認済みの自分の店のキャラか」を acting_ids()・acts_for() の1か所で決め、listings・posts・profiles の本人の方針と関数がそれを使う。server action も actAs を DB に確かめる（actingSeller）。よその店のキャラ・承認の前・取り消しのあとは 0件 |
 | 運営者（admin_users） | 全部（本人確認の書類は期限つきURL） | 本人確認の審査・停止・警告・退会・出品の非表示・取消と返金・振込・銀行振込の入金の確認（口座で見た入金額を入れ、請求額と違えば確定しない。admin_confirm_transfer）・設定（禁止ワード・メールの文面を含む）・キャラの口座を全桁で見る（記録が残る）・代理登録（本人に頼まれたときだけ。下の「代理登録」）・会話を見る（通報か保留・非表示のあるメッセージからだけ。下の「メッセージの守り」） | 管理の関数は service_role だけが呼べ、最初に assert_admin(p_admin) で確かめる。画面は requireAdmin() で、運営者でなければ 404 |
 
 役割・所属・運営者の印を、利用者が自分で書き換えられない仕組み（28 §A2）: profiles の更新の許可は列ごと（ニックネーム・自己紹介など）で、role・kyc_status・status は許可に無い。役割の変更は申請（request_role_change）→運営者の承認だけ。運営者の印は別の表 admin_users にあり、利用者からは読めも書けもしない。
@@ -52,11 +53,28 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 - 率を決める関数 seller_fee_rate(p_seller) は service_role だけ（create_checkout などの中から呼ぶ）。注文は買われたときの率（orders.fee_rate）を持ち、印や率を替えても前の注文は書き換えない
 - 本番の確かめ: post-deploy/05_postcheck.sql の 42（列・許可・trigger・関数の search_path と実行の許可）
 
+店舗プラン（0037）。店舗が1つのアカウントで複数のキャラ（出品者）を持ち、スタッフが代わりに出品・つぶやく。キャラは自分ではログインしない。
+
+- 店とキャラ: 表 shops（店の情報・状態 pending/approved/rejected/revoked・キャラの上限 1〜20・特商法の文）と shop_casts（キャラと店の結び付き・18歳以上と本人の確認の記録: 確かめた日・方法・確かめた店のユーザー）。どちらも RLS を有効にし、画面の利用者には select も渡さない。service_role も書けない（書くのは definer の関数だけ）
+- 承認制: 利用者は shop_apply で申し込む（キャラ・管理者・運営のキャラは申し込めない）。承認・お断り・取り消し・上限・情報の修正・直接の作成は admin_* の関数だけ（service_role・assert_admin・監査ログ shop.*）。承認で role=seller・is_shop=true、取り消しで is_shop=false
+- 本人か店か: acting_ids()（setof uuid。本人と、shop_ok な自分の店のキャラ）と acts_for(uuid)。shop_ok は「承認済み・is_shop・利用中」。RLS では `x in (select public.acting_ids())` で1回だけ評価する。なりすまし（キャラとしてログインし直す・magic link）はしない。書き込みは店のユーザーのセッションのまま
+- 監査: trigger shop_act_log が、店のユーザーが自分の店のキャラの出品・つぶやき・プロフィールを書いたときに shop.listing_* ・shop.post_* ・shop.profile_update を actor＝店のユーザーで残す
+- キャラのアカウント: サーバーが auth.admin.createUser で作る。パスワードなし・ban で永久にログインできない・届かないダミーのメール（.invalid）・app_metadata.pantia_shop に店の id。shop_create_cast（service_role）は「作って10分以内・未ログイン・印がこの店・ほかの印なし」の物だけを結ぶ。結べなければ消す
+- 年齢と本人: パンティアはキャラの KYC をしない。店が登録の前に確かめ、記録（shop_casts）と監査ログ kyc.shop_confirm を残したときだけ KYC を approved にする。記録の無いキャラは公開・つぶやきができない
+- 上限: trigger shop_casts_limit が店の行を for update で鍵にして、退会していないキャラの数が上限に達していれば止める（pantia:cast_limit）
+- 公開: 店のキャラは shop_ok のときだけ seller_is_public（取り消すとキャラと商品は公開されない）。特商法の表記 shop_legal は承認済みの店だけ。電話は店が選んだときだけ出し、出さないときは「請求があれば遅滞なく開示」
+- メール: キャラ宛てのお知らせは claim_mail_batch が店のメールへ送る（キャラのメールは届かないダミー）
+- キャラのチャットは既定で OFF（店はキャラの会話を読めないため）。運営のキャラ（character_accounts）とは別の仕組みで、互いに印を付けられない（admin_mark_character・shop_create_cast が断る）
+- 本番の確かめ: post-deploy/05_postcheck.sql の 45
+
 ## 3. 入口（外から呼べる所の全部。28 §B・§M・§N）
 
 | 入口（画面・API・cron・webhook・WebSocket・共有URL） | ログインの要否 | 所属・役割の確認 | 回数の上限 | 備考 |
 |---|---|---|---|---|
 | 公開の画面（/・/items・/items/[id]・/sellers・/sellers/[id]・/ranking・/tweets・/tweets/[id]・/terms・/privacy・/legal・/help・/contact） | 不要 | なし（RLS の公開の行だけ） | なし | proxy.ts の一覧に無いパスはログインが要る側に倒す |
+| 店舗の特商法の表記（/shops/[id]/legal） | 不要 | なし（shop_legal が承認済みの店だけ返す） | なし | 店が電話を出さないと選んだときは出さない |
+| 店舗の管理（/shop・/shop/legal・/shop/casts/[id]・その出品の新規と編集） | 要 | getCastProfile（shop_cast_profile）が自分の店のキャラでなければ 404。操作は server action の actingSeller と RLS の acting_ids | shopApplyUser・shopCastUser・shopLegalUser・ほかは出品・投稿の枠 | キャラの写真の置き場はキャラの id のフォルダ |
+| 管理の店舗（/admin/shops・/admin/shops/[id]） | 要（管理者・二段階認証） | requireAdminPage・actionAdminStrict・DB の assert_admin | ADMIN_RULES.op | ログインのメールの変更は店のアカウントだけ（管理者のアカウントは断る） |
 | ログイン・登録・再設定（/auth・/auth/reset・/auth/update-password・/auth/callback・/auth/start・/auth/suspended） | 不要 | なし | loginEmail・loginIp・signupIp・resetEmail・resetIp | 戻り先は safeNext で自サイトの中だけ。/auth/start（代理登録の人に送るリンク）は開いただけではトークンを使わず、ボタン（GET のフォーム）で /auth/callback へ送る。noindex・no-referrer |
 | 利用者の画面（/mypage・/timeline・/messages・/cart・/checkout・/orders/[id]・/notifications・/kyc・/listings/new・/listings/[id]/edit） | 要 | requireViewer（停止・退会は /auth/suspended へ） | 操作ごと（下） | 他人の注文などは RLS で 0 件 → 404 |
 | server action（出品・カート・購入・発送・受取・レビュー・つぶやき・コメント・いいね・フォロー・ブロック・通報・チャット・本人確認・振込申請・プロフィール・退会・画像の上げ） | 要 | actionViewer＋役割・本人確認（assertKyc）。DB の関数でも同じ確認 | listingUser・checkoutUser・messageUser・postUser・commentUser・reactUser・reportUser・kycUser・payoutUser・uploadUser | 入力は zod で形を確かめる。formData をそのまま DB に書かない（O4） |

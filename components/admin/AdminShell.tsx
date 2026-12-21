@@ -27,7 +27,9 @@ export type AdminPanel =
   | "ranking"
   | "settings"
   | "logs"
-  | "search";
+  | "search"
+  // 店舗プラン（0037）
+  | "shops";
 
 /** 名前の右の数の印。label は読み上げ用（「未処理 3件」のように読む） */
 type NavBadge = { count: number; tone: "yellow" | "blue" | ""; label: string };
@@ -72,6 +74,8 @@ export default async function AdminShell({ active, title, children }: { active: 
       items: [
         { key: "dashboard", href: "/admin", icon: "📊", label: "ダッシュボード" },
         { key: "users", href: "/admin/users", icon: "👥", label: "ユーザー管理", badges: todo(c.roles, "blue") },
+        // 店舗プラン（0037）。申込みの審査・直接の作成・キャラの上限
+        { key: "shops", href: "/admin/shops", icon: "🏪", label: "店舗", sub: "店舗プラン" },
         { key: "proxy", href: "/admin/proxy", icon: "🤝", label: "代理登録" },
         { key: "characters", href: "/admin/characters", icon: "🎭", label: "キャラ" },
         { key: "items", href: "/admin/items", icon: "📦", label: "商品管理" },

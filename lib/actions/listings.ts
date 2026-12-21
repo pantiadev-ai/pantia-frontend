@@ -4,11 +4,12 @@
    公開（published）にできるのは本人確認が済んだ出品者だけ（ここと DB の両方で確かめる）。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { actionViewer, assertKyc, ActionError, runAction, type ActionResult, type Viewer } from "@/lib/auth";
+import { actionViewer, ActionError, runAction, type ActionResult, type Viewer } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
 import { INCOMPLETE, ListingSchema, isComplete, listingRow, listingRowError, type ParsedListing } from "@/lib/listing-input";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
+import { actingSeller, assertActingKyc } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 
 /* 入力の確かめ方と DB に渡す列は lib/listing-input.ts（キャラの出品と同じ物を使う） */
@@ -18,11 +19,12 @@ export type ListingInput = ParsedListing;
 const IntentSchema = z.enum(["draft", "publish", "keep"]);
 export type ListingIntent = z.infer<typeof IntentSchema>;
 
-function refreshPaths(id: string) {
+function refreshPaths(id: string, castId?: string) {
   revalidatePath("/mypage");
   revalidatePath("/mypage/items");
   revalidatePath(`/items/${id}`);
   revalidatePath(`/listings/${id}/edit`);
+  if (castId) revalidatePath(`/shop/casts/${castId}`, "layout");
 }
 
 async function sellerOnly(): Promise<Viewer> {
@@ -31,14 +33,17 @@ async function sellerOnly(): Promise<Viewer> {
   return v;
 }
 
-/** 出品を保存する。listingId が null なら新しく作る（insert）、あれば自分の出品を書き換える（update） */
+/** 出品を保存する。listingId が null なら新しく作る（insert）、あれば自分の出品を書き換える（update）。
+    actAs（キャラの id）を渡すと、店舗がそのキャラとして保存する（承認済みの自分の店のキャラだけ。lib/shop.ts と DB の acting_ids） */
 export async function saveListing(
   listingId: string | null,
   input: ListingInput,
   intent: ListingIntent,
+  actAs?: string | null,
 ): Promise<ActionResult<{ id: string; status: "draft" | "published" | "private" }>> {
   return runAction(async () => {
     const v = await sellerOnly();
+    const who = await actingSeller(v, actAs);
     if (listingId !== null && !isUuid(listingId)) throw new ActionError("出品が見つかりません。");
     const parsedIntent = IntentSchema.safeParse(intent);
     const parsed = ListingSchema.safeParse(input);
@@ -47,7 +52,7 @@ export async function saveListing(
     const how = parsedIntent.data;
 
     // 写真は本人のフォルダの物だけ・延長の日数・有料オプション
-    const inputError = listingRowError(d, v.id);
+    const inputError = listingRowError(d, who.sellerId);
     if (inputError) throw new ActionError(inputError);
 
     const limit = await takeRateLimit([{ rule: RULES.listingUser, kind: "user", id: v.id }], { failClosed: true });
@@ -61,7 +66,7 @@ export async function saveListing(
         .from("listings")
         .select("id, status")
         .eq("id", listingId)
-        .eq("seller_id", v.id)
+        .eq("seller_id", who.sellerId)
         .maybeSingle();
       throwDb(error);
       if (!data || data.status === "deleted") throw new ActionError("出品が見つかりません。");
@@ -81,7 +86,7 @@ export async function saveListing(
       status = current.status as "draft" | "published" | "private";
     }
 
-    if (status === "published" && current?.status !== "published") assertKyc(v);
+    if (status === "published" && current?.status !== "published") assertActingKyc(v, who);
     if (status !== "draft" && !isComplete(d)) throw new ActionError(INCOMPLETE);
 
     // 列を1つずつ選んで渡す（受け取った object をそのまま DB に渡さない）
@@ -90,13 +95,13 @@ export async function saveListing(
     let id: string;
     if (current) {
       const patch = how === "keep" ? row : { ...row, status };
-      const { error } = await supabase.from("listings").update(patch).eq("id", current.id).eq("seller_id", v.id);
+      const { error } = await supabase.from("listings").update(patch).eq("id", current.id).eq("seller_id", who.sellerId);
       throwDb(error, "保存できませんでした。入力の内容を確かめてください。");
       id = current.id;
     } else {
       const { data, error } = await supabase
         .from("listings")
-        .insert({ ...row, status })
+        .insert({ ...row, status, seller_id: who.sellerId })
         .select("id")
         .single();
       throwDb(error, "保存できませんでした。入力の内容を確かめてください。");
@@ -104,7 +109,7 @@ export async function saveListing(
       id = data.id;
     }
 
-    refreshPaths(id);
+    refreshPaths(id, who.viaShop ? who.sellerId : undefined);
     revalidatePath("/items");
     const message =
       how === "keep" ? "保存しました。" : status === "published" ? "出品しました。" : "下書きに保存しました。";
@@ -116,14 +121,16 @@ export async function saveListing(
 export async function setListingStatus(
   listingId: string,
   next: "published" | "private" | "deleted",
+  actAs?: string | null,
 ): Promise<ActionResult<{ status: string }>> {
   return runAction(async () => {
     const v = await sellerOnly();
+    const who = await actingSeller(v, actAs);
     if (!isUuid(listingId)) throw new ActionError("出品が見つかりません。");
     const parsed = z.enum(["published", "private", "deleted"]).safeParse(next);
     if (!parsed.success) throw new ActionError("入力の内容を確かめてください。");
     const to = parsed.data;
-    if (to === "published") assertKyc(v);
+    if (to === "published") assertActingKyc(v, who);
 
     const limit = await takeRateLimit([{ rule: RULES.listingStatusUser, kind: "user", id: v.id }], { failClosed: true });
     if (!limit.ok) throw new ActionError(limit.message);
@@ -133,7 +140,7 @@ export async function setListingStatus(
       .from("listings")
       .select("id, status, title, description, category, worn_days, price, image_paths")
       .eq("id", listingId)
-      .eq("seller_id", v.id)
+      .eq("seller_id", who.sellerId)
       .maybeSingle();
     throwDb(readError);
     if (!cur || cur.status === "deleted") throw new ActionError("出品が見つかりません。");
@@ -150,10 +157,10 @@ export async function setListingStatus(
     const { error } =
       to === "deleted"
         ? await supabase.rpc("delete_my_listing", { p_listing: cur.id })
-        : await supabase.from("listings").update({ status: to }).eq("id", cur.id).eq("seller_id", v.id);
+        : await supabase.from("listings").update({ status: to }).eq("id", cur.id).eq("seller_id", who.sellerId);
     throwDb(error, "変更できませんでした。時間をおいて、もう一度お試しください。");
 
-    refreshPaths(cur.id);
+    refreshPaths(cur.id, who.viaShop ? who.sellerId : undefined);
     revalidatePath("/items");
     const message = to === "published" ? "公開しました。" : to === "private" ? "非公開にしました。" : "削除しました。";
     return { ok: true, data: { status: to }, message };

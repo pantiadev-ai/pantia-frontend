@@ -47,6 +47,8 @@ const MESSAGES: Record<string, string> = {
   banned_word: "使えない言葉が入っています。（送っていません）",
   consent_missing: "どちらかがメッセージの確認に同意していないため、この会話は開けません。",
   view_grant_required: "この会話は開いていないか、開いてから30分を過ぎました。理由を書いて開き直してください。",
+  shop_not_approved: "店舗プランの承認が済んでいないか、取り消されています。",
+  cast_limit: "キャラの登録の上限に達しています。上限を増やすときは運営にご相談ください。",
 };
 
 export type DbError = { message?: string; code?: string; details?: string | null; hint?: string | null } | null | undefined;

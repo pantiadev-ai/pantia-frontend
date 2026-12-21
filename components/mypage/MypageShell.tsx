@@ -28,7 +28,8 @@ export type MypageTab =
   | "profile"
   | "settings"
   | "kyc"
-  | "notifications";
+  | "notifications"
+  | "shop";
 
 export type MypageShellProps = {
   /** 左のメニューで今いる所 */
@@ -117,6 +118,8 @@ export default async function MypageShell({ active, children }: MypageShellProps
     getSettings(),
   ]);
   const items = navFor(viewer, unread, openOrders);
+  // 店舗プラン（0037）。承認済みの店舗には、2番目に「店舗の管理」を出す
+  if (me?.is_shop) items.splice(1, 0, { tab: "shop", href: "/shop", icon: "🏪", label: "店舗の管理" });
   const name = me?.nickname || viewer.nickname;
   const avatar = avatarImage(me ? me.avatar_path : viewer.avatarPath);
   const initial = Array.from(name.trim())[0] ?? "♡";

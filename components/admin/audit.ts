@@ -3,6 +3,7 @@
 import { REPORT_TYPES } from "@/lib/labels";
 import { feePercentLabel } from "@/lib/fee-rate";
 import { dateTimeJst, san, yen } from "@/lib/format";
+import { describeShopAudit } from "./audit-shop";
 import { REPORT_STATUS_LABEL } from "./badges";
 
 export type AuditRow = {
@@ -51,6 +52,8 @@ function linkOf(type: string | null, id: string | null): string | null {
       return "/admin/moderation";
     case "message":
       return `/admin/moderation/thread/${id}`;
+    case "shop":
+      return `/admin/shops/${id}`;
     default:
       return null;
   }
@@ -72,6 +75,7 @@ export const AUDIT_KINDS = [
   { value: "message_terms.", label: "メッセージの同意" },
   { value: "review.", label: "レビュー" },
   { value: "settings.", label: "設定" },
+  { value: "shop.", label: "店舗" },
 ] as const;
 
 /** who は操作した人の名前（自動の処理なら null） */
@@ -229,6 +233,10 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "moderation.hide":
       return v("🙈", "red", "モデレ", `${by}${REPORT_TYPES[row.target_type ?? ""] ?? "投稿"}を非表示にしました`);
     default:
+      if (row.action.startsWith("shop.") || row.action === "kyc.shop_confirm") {
+        const shop = describeShopAudit(row.action, d, by, v);
+        if (shop) return shop;
+      }
       if (row.action.startsWith("report.")) {
         const s = row.action.slice("report.".length);
         return v("🚩", "blue", "通報", `${by}通報 #R${str(d.report_no)} を「${REPORT_STATUS_LABEL[s] ?? s}」にしました`);
