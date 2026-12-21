@@ -4,7 +4,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { updateShopLegal } from "@/lib/actions/shop";
-import { LEGAL_FIELDS, type LegalInput } from "@/lib/shop-rules";
+import { LEGAL_FIELDS } from "@/lib/shop-labels";
+import type { LegalInput } from "@/lib/shop-rules";
 import { FormMessage, useAction } from "@/components/useAction";
 
 export default function ShopLegalForm({ initial }: { initial: LegalInput }) {

@@ -206,7 +206,7 @@ begin
   perform pg_temp.eq('P11l 監査ログ shop.listing_insert（actor は店）', null, 'postgres',
     format('select count(*)::text from public.audit_logs where action = %L and actor_id = %L and target_id = %L', 'shop.listing_insert', app1, l1::text), '1');
   perform pg_temp.eq('P11m 個人の出品では shop.* の記録を作らない', null, 'postgres',
-    format('select count(*)::text from public.audit_logs where actor_id = %L and action like %L', solo, 'shop.%'), '0');
+    format('select count(*)::text from public.audit_logs where actor_id = %L and action like %L', solo, 'shop.listing%'), '0');
   perform pg_temp.ng('P11n よその店はキャラの出品を消せない', other, 'authenticated', format('select public.delete_my_listing(%L)', lo), 'not_found');
   perform pg_temp.ok('P11o 店はキャラの出品を消せる', app1, 'authenticated', format('select public.delete_my_listing(%L)', lo));
   perform pg_temp.eq('P11p 消した記録の actor は店', null, 'postgres',

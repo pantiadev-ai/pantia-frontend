@@ -362,7 +362,7 @@ begin
         raise exception 'pantia:bad_request' using errcode = '22023';
       end if;
     elsif char_length(v_val) < 1
-       or char_length(v_val) > case v_key when 'rep_name' then 40 when 'address' then 200 else 60 end then
+       or char_length(v_val) > (case v_key when 'rep_name' then 40 when 'address' then 200 else 60 end) then
       raise exception 'pantia:bad_request' using errcode = '22023';
     end if;
     v_out := v_out || jsonb_build_object(v_key, v_val);

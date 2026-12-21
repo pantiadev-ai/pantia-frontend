@@ -90,7 +90,7 @@ test.describe("店舗プラン", () => {
     await page.getByLabel(/^年齢/).fill("24");
     await page.getByLabel(/^確認の方法/).selectOption("in_person_id");
     await page.getByRole("button", { name: "キャラを登録する" }).click();
-    await expect(page.getByRole("alert")).toContainText("18歳以上であることと本人であることを");
+    await expect(page.locator("p.pt-msg.error")).toContainText("18歳以上であることと本人であることを");
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "キャラを登録する" }).click();
     await expect(page).toHaveURL(/\/shop\/casts\/[0-9a-f-]{36}$/);
@@ -150,6 +150,9 @@ test.describe("店舗プラン", () => {
     await expect(page.getByRole("link", { name: "特定商取引法に基づく表記" })).toHaveAttribute("href", `/shops/${owner.id}/legal`);
   });
 
+  test.describe("よその店", () => {
+  // わざと 404 を開く（ブラウザは 404 の読み込みを console.error に出す）
+  test.use({ consoleAllow: [/^http:\/\/localhost:\d+\/shop\/casts\/[0-9a-f-]{36}(\/listings\/new)?$/] });
   test("よその店のキャラは、画面でも DB でも読めず書けない。店でない人は店舗の画面を使えない", async ({ page, context }) => {
     const a = await freshUser("e-shop-a", { role: "seller" });
     const b = await freshUser("e-shop-b", { role: "seller" });
@@ -188,5 +191,6 @@ test.describe("店舗プラン", () => {
     const sp = await userClient(plain);
     const list = await sp.rpc("shop_casts_list");
     expect(list.data ?? []).toHaveLength(0);
+  });
   });
 });

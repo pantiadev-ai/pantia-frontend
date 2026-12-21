@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createCast } from "@/lib/actions/shop";
-import { CHECK_METHODS, type CheckMethod } from "@/lib/shop-rules";
+import { CHECK_METHODS, type CheckMethod } from "@/lib/shop-labels";
 import { FormMessage, useAction } from "@/components/useAction";
 
 export default function CastCreateForm({ today, full }: { today: string; full: boolean }) {
