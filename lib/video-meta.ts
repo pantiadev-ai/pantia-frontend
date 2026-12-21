@@ -139,10 +139,17 @@ function boxAt(b: Uint8Array, off: number, limit: number): Box {
   return { type, start: off, header, end: off + size };
 }
 
-function boxesIn(b: Uint8Array, from: number, to: number): Box[] {
+/** 箱の数の上限。上の段（ftyp・moov・mdat など）と moov の木。細工した動画で、読む・照らすのが長く回らないように
+   （ふつうの録画は、上の段が 10 個まで、moov の木が数百個まで） */
+const MAX_TOP_BOXES = 64;
+const MAX_MOOV_BOXES = 4096;
+type Budget = { left: number };
+
+function boxesIn(b: Uint8Array, from: number, to: number, budget: Budget): Box[] {
   const out: Box[] = [];
   let off = from;
   while (off < to) {
+    if (--budget.left < 0) throw new VideoError("unsupported", "too many boxes");
     // 末尾の詰め物（4バイト未満の 0）は無視する
     if (to - off < 8) {
       if (b.subarray(off, to).every((x) => x === 0)) break;
@@ -168,10 +175,28 @@ const PADDING = new Set(["free", "skip", "wide"]);
 
 type Node = { type: string; bytes: Uint8Array; kids?: Node[] };
 
-function parseNode(b: Uint8Array, box: Box): Node {
+function parseNode(b: Uint8Array, box: Box, budget: Budget = { left: MAX_MOOV_BOXES }): Node {
   const bytes = b.subarray(box.start, box.end);
   if (!CONTAINERS.has(box.type)) return { type: box.type, bytes };
-  return { type: box.type, bytes, kids: boxesIn(b, box.start + box.header, box.end).map((k) => parseNode(b, k)) };
+  return { type: box.type, bytes, kids: boxesIn(b, box.start + box.header, box.end, budget).map((k) => parseNode(b, k, budget)) };
+}
+
+/** 上の段の箱（数の上限つき） */
+const topBoxes = (b: Uint8Array): Box[] => boxesIn(b, 0, b.length, { left: MAX_TOP_BOXES });
+
+/** 並んだ物（始まりの順・重ならない）から、始まりが x 以下で最も後ろの物の番号（無ければ -1）。二分探索 */
+function lastAtOrBefore<T>(xs: T[], x: number, startOf: (t: T) => number): number {
+  let lo = 0;
+  let hi = xs.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (startOf(xs[mid]!) <= x) {
+      hit = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return hit;
 }
 
 function nodeSize(n: Node): number {
@@ -207,37 +232,63 @@ function timescaleOf(n: Node): number {
   return b[8] === 1 ? u32(b, 28) : u32(b, 20);
 }
 
-/** トラックの中身の並び（stts）の長さ（秒）。申告（mvhd の duration）とは別に、映像と音の実際の長さを見る */
-function sttsSeconds(trak: Node): number {
+/** トラックの中身の並び（stts）の長さ（秒）。申告（mvhd の duration）とは別に、映像と音の実際の長さを見る。
+   stts は必ず要り、サンプルの数は stsz の数（samples）と同じこと。長さが 0 のトラックも断る */
+function sttsSeconds(trak: Node, samples: number): number {
   const mdhd = path(trak, "mdia", "mdhd");
   const stts = path(trak, "mdia", "minf", "stbl", "stts");
-  if (!mdhd || !stts) return 0;
+  if (!mdhd || !stts) throw new VideoError("broken", "no stts");
   const scale = timescaleOf(mdhd);
   if (!scale) throw new VideoError("broken", "mdhd timescale 0");
   const b = stts.bytes;
   const count = u32(b, 12);
-  if (16 + count * 8 > b.length) throw new VideoError("broken", "stts");
+  if (count === 0 || 16 + count * 8 > b.length) throw new VideoError("broken", "stts");
   let total = 0;
-  for (let i = 0; i < count; i++) total += u32(b, 16 + i * 8) * u32(b, 20 + i * 8);
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const k = u32(b, 16 + i * 8);
+    n += k;
+    total += k * u32(b, 20 + i * 8);
+  }
+  if (n !== samples) throw new VideoError("broken", "stts samples");
+  if (total <= 0) throw new VideoError("broken", "stts duration");
   return total / scale;
 }
+
+/** 中身の説明（stsd）が1つ以上あり、最初の説明が箱に収まること（映像・音の形式が分からない動画は再生できない） */
+function checkDescription(trak: Node) {
+  const stsd = path(trak, "mdia", "minf", "stbl", "stsd");
+  if (!stsd || stsd.bytes.length < 24 || u32(stsd.bytes, 12) < 1) throw new VideoError("broken", "stsd");
+  const size = u32(stsd.bytes, 16);
+  if (size < 8 || 16 + size > stsd.bytes.length) throw new VideoError("broken", "stsd entry");
+}
+
+/** 1つの動画のチャンクの数の上限（全部のトラックで）。ふつうの 60 秒の録画は数千 */
+const MAX_CHUNKS = 250_000;
 
 /** 映像と音のトラックの中身が、どれも mdat の中にあり、映像の中身が1つ以上あるかを確かめる。
    seconds は中身の並びの長さ（秒）、used は中身のある所（[始まり, 終わり) を並べてつないだ物） */
 function checkMedia(top: Box[], traks: Node[]): { seconds: number; used: [number, number][] } {
+  // 上の段の箱はファイルの順に並び、重ならない（始まりで二分探索できる）
   const mdats = top.filter((x) => x.type === "mdat");
   let videoBytes = 0;
   let longest = 0;
+  let chunks = 0;
   const spans: [number, number][] = [];
   for (const t of traks) {
     const h = handlerOf(t);
-    for (const [off, len] of chunkRanges(t)) {
+    checkDescription(t);
+    const { ranges, samples } = chunkRanges(t);
+    chunks += ranges.length;
+    if (chunks > MAX_CHUNKS) throw new VideoError("unsupported", "chunk count");
+    for (const [off, len] of ranges) {
       if (len === 0) continue;
-      if (!mdats.some((m) => off >= m.start + m.header && off + len <= m.end)) throw new VideoError("broken", `${h} chunk outside mdat`);
+      const m = mdats[lastAtOrBefore(mdats, off, (x) => x.start + x.header)];
+      if (!m || off + len > m.end) throw new VideoError("broken", `${h} chunk outside mdat`);
       if (h === "vide") videoBytes += len;
       spans.push([off, off + len]);
     }
-    longest = Math.max(longest, sttsSeconds(t));
+    longest = Math.max(longest, sttsSeconds(t, samples));
   }
   if (videoBytes === 0) throw new VideoError("novideo", "no video samples");
   spans.sort((x, y) => x[0] - y[0]);
@@ -254,8 +305,11 @@ function checkMedia(top: Box[], traks: Node[]): { seconds: number; used: [number
 function unusedInMdat(mdat: Box, used: [number, number][]): [number, number][] {
   const out: [number, number][] = [];
   let p = mdat.start + mdat.header;
-  for (const [s, e] of used) {
-    if (e <= p || s >= mdat.end) continue;
+  // used は始まりの順に並び、重ならない。mdat の始まりより前で終わる物は飛ばす（二分探索）
+  for (let i = Math.max(0, lastAtOrBefore(used, p, (u) => u[0])); i < used.length; i++) {
+    const [s, e] = used[i]!;
+    if (s >= mdat.end) break;
+    if (e <= p) continue;
     if (s > p) out.push([p, s]);
     p = Math.max(p, e);
   }
@@ -303,15 +357,15 @@ function zeroTimes(n: Node): Node {
 const MAX_VIDEO_SAMPLES = Math.ceil((VIDEO_MAX_SECONDS + VIDEO_SECONDS_SLACK) * 480);
 const MAX_OTHER_SAMPLES = Math.ceil((VIDEO_MAX_SECONDS + VIDEO_SECONDS_SLACK) * 192_000);
 
-/** トラックの中身の場所（[元の位置, 長さ] の並び）。stsc・stsz（stz2）・stco（co64）から求める。
-   読む回数はサンプルとチャンクの数まで（どちらも上限と、表の箱の大きさで区切る）。表の食い違いは断る */
-function chunkRanges(trak: Node): [number, number][] {
+/** トラックの中身の場所（ranges は [元の位置, 長さ] の並び）と、サンプルの数。stsc・stsz（stz2）・stco（co64）から求める。
+   表はどれも要る。読む回数はサンプルとチャンクの数まで（どちらも上限と、表の箱の大きさで区切る）。表の食い違いは断る */
+function chunkRanges(trak: Node): { ranges: [number, number][]; samples: number } {
   const stbl = path(trak, "mdia", "minf", "stbl");
-  if (!stbl) return [];
+  if (!stbl) throw new VideoError("broken", "no stbl");
   const stco = kid(stbl, "stco") ?? kid(stbl, "co64");
-  if (!stco) return [];
+  if (!stco) throw new VideoError("broken", "no stco");
   const offsets = readOffsets(stco);
-  if (offsets.length === 0) return [];
+  if (offsets.length === 0) throw new VideoError("broken", "empty track");
   const stsc = kid(stbl, "stsc");
   const table = sampleTable(kid(stbl, "stsz") ?? kid(stbl, "stz2"));
   if (!stsc || !table) throw new VideoError("unsupported", "track tables");
@@ -348,7 +402,9 @@ function chunkRanges(trak: Node): [number, number][] {
     sample += per;
     out.push([offsets[c]!, len]);
   }
-  return out;
+  // stsc で数えたサンプルの数は、stsz の数と同じ（足りない・余る表は再生できない）
+  if (sample !== table.count) throw new VideoError("broken", "stsc samples");
+  return { ranges: out, samples: table.count };
 }
 
 function readOffsets(n: Node): number[] {
@@ -470,7 +526,7 @@ function offsetBoxes(n: Node, out: Node[] = []): Node[] {
 }
 
 function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
-  const top = boxesIn(b, 0, b.length);
+  const top = topBoxes(b);
   if (top.some((x) => x.type === "moof")) throw new VideoError("unsupported", "fragmented");
   const moovs = top.filter((x) => x.type === "moov");
   if (moovs.length !== 1) throw new VideoError("broken", "moov count");
@@ -507,8 +563,8 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
   // 元の位置 → 新しい位置（映像と音の中身は mdat の中だけにある）
   const mdats = placed.filter((p) => p.box.type === "mdat");
   const mapOffset = (x: number): number => {
-    const m = mdats.find((p) => x >= p.box.start + p.box.header && x <= p.box.end);
-    if (!m) throw new VideoError("broken", `chunk offset ${x} outside mdat`);
+    const m = mdats[lastAtOrBefore(mdats, x, (p) => p.box.start + p.box.header)];
+    if (!m || x > m.box.end) throw new VideoError("broken", `chunk offset ${x} outside mdat`);
     return m.at + (x - m.box.start);
   };
   for (const n of offsetBoxes(moov)) {
@@ -553,7 +609,7 @@ function cleanMp4(b: Uint8Array, ext: VideoExt): CleanedVideo {
 
 /** サーバーの確かめ（MP4・MOV）。ブラウザで直した形（残す箱だけ・映像と音のトラックだけ）でなければ断る */
 function inspectMp4(b: Uint8Array): number {
-  const top = boxesIn(b, 0, b.length);
+  const top = topBoxes(b);
   if (top.some((x) => x.type === "moof")) throw new VideoError("unsupported", "fragmented");
   // 箱の木（mdat 以外）で、位置の箱の名前を探す
   for (const x of top) {
@@ -639,12 +695,12 @@ export function joinParts(src: Uint8Array, parts: VideoPart[]): Uint8Array {
 
 /** MP4・MOV のトラックごとの中身の場所（試験で、書き直しの前後で同じ中身を指すかを見るのに使う） */
 export function trackChunks(b: Uint8Array): { handler: string; chunks: [number, number][] }[] {
-  const top = boxesIn(b, 0, b.length);
+  const top = topBoxes(b);
   const moov = top.find((x) => x.type === "moov");
   if (!moov) throw new VideoError("broken", "moov");
   return (parseNode(b, moov).kids ?? [])
     .filter((k) => k.type === "trak")
-    .map((t) => ({ handler: handlerOf(t), chunks: chunkRanges(t) }));
+    .map((t) => ({ handler: handlerOf(t), chunks: chunkRanges(t).ranges }));
 }
 
 /** サーバーの確かめ。形式が ext と合い、位置情報などが残っておらず、長さが上限までなら秒を返す（だめなら VideoError） */

@@ -76,8 +76,12 @@ export default function MyPostItem({
     );
   }
 
-  // やめたら、編集の前の値に戻す。上げている最中の写真・動画の欄は消え、その結果は戻した値に足されない（ImageUploader・VideoPicker）
+  // やめたら、編集の前の値に戻す。上げている最中の写真・動画の欄は消え、その結果は戻した値に足されない（ImageUploader・VideoPicker）。
+  // 上げ終わっていた新しい動画（と絵）は、つぶやきに付いていないので、置き場からその場で消す
   function cancel() {
+    if (video && video.path !== post.video?.path) {
+      void SELLER_API.discardVideo?.({ path: video.path, posterPath: video.posterPath }).catch(() => null);
+    }
     setText(post.body);
     setImages(post.images);
     setVideo(post.video);

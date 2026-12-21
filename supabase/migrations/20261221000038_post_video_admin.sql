@@ -21,6 +21,8 @@
 --   ・退会（本人の退会と運営の強制退会）では、動画と poster も purge_paths に入れて、その場で消す（withdraw_internal。6）。
 --   ・新しく付ける動画・poster・写真は、置いてから 20 時間以内の物だけ（post_media_fresh）。掃除が「拾ってから消す」までの間に
 --     古い下書きで投稿すると、保存できた物が消えるため（掃除は1日より古い物だけを拾うので、4 時間の余裕がある）。
+--   ・新しく付ける物は置き場にある物だけ。外した・消したつぶやきの物には消す予定の印を付け、印のある物は付けられない
+--     （post_media_retired・post_media_retire。照らしてから置き場から消すまでの間に、同じパスで付け直されないように。3b）。
 -- =============================================================================
 
 -- 1. 列 ---------------------------------------------------------------------------
@@ -66,54 +68,129 @@ $$;
 revoke all on function public.post_video_stored(text) from public, anon;
 grant execute on function public.post_video_stored(text) to authenticated, service_role;
 
--- 新しく付ける物が、置いてから 20 時間以内か（置き場に無い物は、ここでは止めない。動画は post_video_stored が止める）
+-- 3b. 消す予定の印（post_media_retired）。使っていないかを確かめてから置き場から消すまでの間に、同じパスで投稿し直されて、
+--     新しい投稿の物が消えないようにする。消す側（post_media_retire）は印を付けてから使っているかを照らし、付ける側（posts_video_guard）は
+--     印のある物を断る。どちらも同じパスの鍵（advisory lock）を取ってから見るので、同時に走っても、どちらかが先に終わってから次が見る。
+--     印が要るのは置き場の物が 20 時間以内のうちだけ（それより古い物は付けられない）なので、1日たった印は消す。
+create table public.post_media_retired (
+  bucket     text        not null check (bucket in ('post-videos', 'post-images')),
+  path       text        not null,
+  retired_at timestamptz not null default now(),
+  primary key (bucket, path)
+);
+create index post_media_retired_at_idx on public.post_media_retired (retired_at);
+alter table public.post_media_retired enable row level security;
+revoke all on table public.post_media_retired from public, anon, authenticated;
+
+-- 新しく付ける物が、置き場にあり、置いてから 20 時間以内で、消す予定の印が無いか。
+-- 掃除（1日より古い物）・消す予定の印と同時に走らないよう、パスの鍵を取ってから見る（取引の終わりまで持つ）
 create or replace function public.post_media_fresh(p_bucket text, p_path text)
 returns boolean
-language sql
-stable
+language plpgsql
+volatile
 security definer
 set search_path = ''
 as $$
-  select p_bucket in ('post-videos', 'post-images') and not exists (
-    select 1 from storage.objects o
-    where o.bucket_id = p_bucket and o.name = p_path and o.created_at < now() - interval '20 hours');
+begin
+  if p_bucket is null or p_bucket not in ('post-videos', 'post-images') or p_path is null then
+    return false;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('pantia:post-media:' || p_bucket || '/' || p_path, 0));
+  return exists (select 1 from storage.objects o
+                 where o.bucket_id = p_bucket and o.name = p_path and o.created_at >= now() - interval '20 hours')
+     and not exists (select 1 from public.post_media_retired r where r.bucket = p_bucket and r.path = p_path);
+end;
 $$;
 revoke all on function public.post_media_fresh(text, text) from public, anon;
 grant execute on function public.post_media_fresh(text, text) to authenticated, service_role;
 
--- 動画を付ける・替えるときは、確かめを通った物だけ。新しく付ける動画・poster・写真は 20 時間以内の物だけ。
--- 利用者が動画を替えたら「編集済み」にする
+-- 外した・消したつぶやきの物に、消す予定の印を付け、どのつぶやきも使っていない物（置き場から消してよい物）を返す。
+-- パスは p_author のフォルダの物だけ（ほかの人のパスには印を付けない）。戻り値は {"post-videos": [...], "post-images": [...]}
+create or replace function public.post_media_retire(p_author uuid, p_videos text[], p_images text[])
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  r        record;
+  v_prefix text := p_author::text || '/';
+  v_videos text[];
+  v_images text[];
+begin
+  if p_author is null then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  delete from public.post_media_retired where retired_at < now() - interval '1 day';
+  -- 鍵は (箱, パス) の順に取る（付ける側の posts_video_guard と同じ順。待ち合いで止まらないように）
+  for r in
+    select distinct x.bucket, x.path from (
+      select 'post-videos'::text as bucket, v as path from unnest(coalesce(p_videos, '{}'::text[])) v
+      union all
+      select 'post-images'::text, i from unnest(coalesce(p_images, '{}'::text[])) i
+    ) x
+    where x.path is not null and starts_with(x.path, v_prefix)
+    order by x.bucket, x.path
+  loop
+    perform pg_advisory_xact_lock(hashtextextended('pantia:post-media:' || r.bucket || '/' || r.path, 0));
+    insert into public.post_media_retired (bucket, path) values (r.bucket, r.path)
+    on conflict (bucket, path) do update set retired_at = excluded.retired_at;
+  end loop;
+  -- 鍵を取ったあとで、使っているかを照らす（付ける側が先に鍵を取っていれば、その投稿が入ってから照らす）
+  select coalesce(array_agg(distinct v order by v), '{}') into v_videos
+  from unnest(coalesce(p_videos, '{}'::text[])) v
+  where v is not null and starts_with(v, v_prefix)
+    and not exists (select 1 from public.posts p where p.author_id = p_author and p.video_path = v);
+  select coalesce(array_agg(distinct i order by i), '{}') into v_images
+  from unnest(coalesce(p_images, '{}'::text[])) i
+  where i is not null and starts_with(i, v_prefix)
+    and not exists (select 1 from public.posts p where p.author_id = p_author and (i = any (p.image_paths) or p.video_poster_path = i));
+  return jsonb_build_object('post-videos', to_jsonb(v_videos), 'post-images', to_jsonb(v_images));
+end;
+$$;
+revoke all on function public.post_media_retire(uuid, text[], text[]) from public, anon, authenticated;
+grant execute on function public.post_media_retire(uuid, text[], text[]) to service_role;
+
+-- 動画を付ける・替えるときは、確かめを通った物だけ。新しく付ける動画・poster・写真は、置き場にあり、20 時間以内で、
+-- 消す予定の印が無い物だけ。利用者が動画を替えたら「編集済み」にする
 -- （is_end_user を使うので security definer にしない。posts_guard のあとに走る）
 create or replace function public.posts_video_guard()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
+declare
+  v_shape     text := '^' || new.author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.';
+  v_new_video boolean := new.video_path is not null and (tg_op = 'INSERT' or new.video_path is distinct from old.video_path);
+  v_old_imgs  text[] := case when tg_op = 'INSERT' then '{}'::text[] else coalesce(old.image_paths, '{}'::text[]) end;
+  r           record;
 begin
-  -- 形の違うパスは check（posts_video_path_ok）が断る。ここでは形の合うパスだけ、置き場にあるかを見る
-  if new.video_path is not null
-     and (tg_op = 'INSERT' or new.video_path is distinct from old.video_path)
-     and new.video_path ~ ('^' || new.author_id::text || '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|mov)$')
-     and not public.post_video_stored(new.video_path) then
+  -- 形の違うパス（他人のフォルダ・違う拡張子）は check が断る。ここでは形の合うパスだけを見る
+  if v_new_video and new.video_path ~ (v_shape || '(mp4|mov)$') and not public.post_video_stored(new.video_path) then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
-  -- 古い下書き（置いてから 20 時間を超えた物）は付けない。掃除が消す前に照らした物を、あとから付けると消えるため
-  if new.video_path is not null
-     and (tg_op = 'INSERT' or new.video_path is distinct from old.video_path)
-     and not public.post_media_fresh('post-videos', new.video_path) then
-    raise exception 'pantia:media_expired' using errcode = '22023';
-  end if;
-  if new.video_poster_path is not null
-     and (tg_op = 'INSERT' or new.video_poster_path is distinct from old.video_poster_path)
-     and not public.post_media_fresh('post-images', new.video_poster_path) then
-    raise exception 'pantia:media_expired' using errcode = '22023';
-  end if;
-  if exists (
-    select 1 from unnest(coalesce(new.image_paths, '{}'::text[])) x
-    where not (x = any (case when tg_op = 'INSERT' then '{}'::text[] else coalesce(old.image_paths, '{}'::text[]) end))
-      and not public.post_media_fresh('post-images', x)) then
-    raise exception 'pantia:media_expired' using errcode = '22023';
-  end if;
+  -- 新しく付ける物（動画・poster・写真）。順は (箱, パス)（post_media_retire と同じ順で鍵を取る）
+  for r in
+    select x.bucket, x.path from (
+      select 'post-videos'::text as bucket, new.video_path as path
+      where v_new_video and new.video_path ~ (v_shape || '(mp4|mov)$')
+      union
+      select 'post-images'::text, new.video_poster_path
+      where new.video_path is not null and new.video_poster_path is not null
+        and (tg_op = 'INSERT' or new.video_poster_path is distinct from old.video_poster_path)
+        and new.video_poster_path ~ (v_shape || 'webp$')
+      union
+      select 'post-images'::text, x
+      from unnest(coalesce(new.image_paths, '{}'::text[])) x
+      where new.video_path is null and x ~ (v_shape || 'webp$') and not (x = any (v_old_imgs))
+    ) x
+    order by x.bucket, x.path
+  loop
+    if not public.post_media_fresh(r.bucket, r.path) then
+      raise exception 'pantia:media_expired' using errcode = '22023';
+    end if;
+  end loop;
   if tg_op = 'UPDATE' and public.is_end_user()
      and (new.video_path is distinct from old.video_path or new.video_poster_path is distinct from old.video_poster_path) then
     new.edited_at := now();
@@ -170,6 +247,7 @@ set search_path = ''
 as $$
 declare
   v_p      public.posts;
+  v_r      jsonb;
   v_reason text := btrim(regexp_replace(coalesce(p_reason, ''), '[[:cntrl:]]', ' ', 'g'));
 begin
   perform public.assert_admin(p_admin);
@@ -189,20 +267,12 @@ begin
     jsonb_build_object('author_id', v_p.author_id, 'body', left(v_p.body, 60), 'reason', v_reason,
                        'images', cardinality(v_p.image_paths), 'video', v_p.video_path is not null));
   -- Storage から消すのは、ほかのつぶやきが使っていない物だけ（送り直しで同じ動画・写真のつぶやきが2つある、など）。
-  -- パスは作者のフォルダにしか置けない（paths_ok・posts_video_path_ok・posts_video_poster_ok）ので、照らすのは作者のつぶやきだけ
+  -- 消す予定の印を付けてから照らす（post_media_retire。照らしてから消すまでの間に、同じパスで付け直されないように）
+  v_r := public.post_media_retire(v_p.author_id, array[v_p.video_path], v_p.image_paths || array[v_p.video_poster_path]);
   return jsonb_build_object(
-    'images', coalesce((
-      select jsonb_agg(x) from unnest(v_p.image_paths) x
-      where not exists (select 1 from public.posts p
-                        where p.author_id = v_p.author_id and (x = any (p.image_paths) or p.video_poster_path = x))), '[]'::jsonb),
-    'video', case when v_p.video_path is not null
-                   and not exists (select 1 from public.posts p where p.author_id = v_p.author_id and p.video_path = v_p.video_path)
-                  then v_p.video_path end,
-    'poster', case when v_p.video_poster_path is not null
-                    and not exists (select 1 from public.posts p
-                                    where p.author_id = v_p.author_id
-                                      and (p.video_poster_path = v_p.video_poster_path or v_p.video_poster_path = any (p.image_paths)))
-                   then v_p.video_poster_path end);
+    'images', coalesce((select jsonb_agg(x) from jsonb_array_elements_text(v_r -> 'post-images') x where x = any (v_p.image_paths)), '[]'::jsonb),
+    'video', case when v_p.video_path is not null and v_r -> 'post-videos' ? v_p.video_path then v_p.video_path end,
+    'poster', case when v_p.video_poster_path is not null and v_r -> 'post-images' ? v_p.video_poster_path then v_p.video_poster_path end);
 end;
 $$;
 revoke all on function public.admin_delete_character_post(uuid, uuid, text) from public, anon, authenticated;

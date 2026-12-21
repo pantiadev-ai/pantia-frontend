@@ -65,7 +65,8 @@ const hdlr = (h: string) => full("hdlr", 0, zeros(4), Buffer.from(h, "latin1"), 
 const sowt = (channels: number, bits: number) =>
   full("stsd", 0, u32b(1), box("sowt", zeros(6), u16b(1), u16b(0), u16b(0), u32b(0), u16b(channels), u16b(bits), u16b(0), u16b(0), u32b(48000 * 65536)));
 
-/** fixed があれば stsz は「みな同じ大きさ（fixed）が count 個」。stsd は音の説明などを差し込む */
+/** fixed があれば stsz は「みな同じ大きさ（fixed）が count 個」。stsd は音の説明などを差し込む。
+   既定の stsd は説明が1つ（avc1・mp4a の形だけ）、stts は stsz と同じ数のサンプルで約2秒 */
 type Track = {
   handler: string;
   per: number;
@@ -77,6 +78,8 @@ type Track = {
   fixed?: number;
   count?: number;
   stsd?: Buffer;
+  /** 組まない表（無い形を試す） */
+  omit?: ("stsd" | "stts")[];
 };
 
 /** 手で組む MP4。moov を mdat より前に置き、トラックの中身の場所（stco・co64）を埋める。
@@ -96,10 +99,12 @@ function mkMp4(opts: { seconds?: number; tracks: Track[]; extraMoov?: Buffer[]; 
           t.fixed !== undefined
             ? full("stsz", 0, u32b(t.fixed), u32b(t.count ?? t.sizes.length))
             : full("stsz", 0, u32b(0), u32b(t.sizes.length), ...t.sizes.map(u32b));
+        const samples = t.count ?? t.sizes.length;
+        const stts = t.stts ?? [[samples, Math.max(1, Math.floor(2000 / Math.max(1, samples)))]];
         const stbl = box(
           "stbl",
-          t.stsd ?? full("stsd", 0, u32b(0)),
-          full("stts", 0, u32b((t.stts ?? []).length), ...(t.stts ?? []).flatMap(([n, d]) => [u32b(n), u32b(d)])),
+          ...(t.omit?.includes("stsd") ? [] : [t.stsd ?? full("stsd", 0, u32b(1), box(t.handler === "soun" ? "mp4a" : "avc1", zeros(16)))]),
+          ...(t.omit?.includes("stts") ? [] : [full("stts", 0, u32b(stts.length), ...stts.flatMap(([n, d]) => [u32b(n), u32b(d)]))]),
           full("stsc", 0, u32b(1), u32b(1), u32b(t.per), u32b(1)),
           stsz,
           stco,
@@ -377,4 +382,59 @@ test("MP4: mdat の中の、どのトラックも指さない所（ドラレコ�
   const p = cleaned(pcm).out;
   assert.ok(hasBytes(p, text("P".repeat(16))) && hasBytes(p, text("Q".repeat(16))), "音の中身は消えない");
   assert.equal(code(() => inspectVideo(p, "mp4")), "ok");
+});
+
+/* ── 点検の3回目（Codex）の指摘 ── */
+
+test("箱の数の多い動画（空の mdat を10万個・moov の中の箱を5千個）でも、すぐに終わって断る", () => {
+  const empties = Buffer.concat(Array.from({ length: 100_000 }, () => box("mdat")));
+  const chunks = 3000;
+  const manyMdat = mkMp4({
+    dated: [],
+    tracks: [{ handler: "vide", per: 1, sizes: Array(chunks).fill(1), wide: false, data: Array.from({ length: chunks }, () => Buffer.from("A")) }],
+    top: [empties],
+  });
+  const manyBoxes = mkMp4({ dated: [], tracks: [VIDEO(false)], extraMoov: Array.from({ length: 5000 }, () => box("iods")) });
+  for (const [name, src] of [
+    ["空の mdat が10万個", manyMdat],
+    ["moov の中の箱が5千個", manyBoxes],
+  ] as const) {
+    const t0 = performance.now();
+    const server = code(() => inspectVideo(src, "mp4"));
+    const browser = code(() => cleanVideo(src));
+    const ms = performance.now() - t0;
+    assert.ok(ms < 300, `${name}: すぐに終わる（${Math.round(ms)}ms かかった）`);
+    assert.equal(server, "unsupported", `${name}: サーバーは断る`);
+    assert.equal(browser, "unsupported", `${name}: ブラウザも断る`);
+  }
+  // ふつうの数（チャンク3千・mdat 1つ）は通る
+  const plainMany = mkMp4({
+    dated: [],
+    tracks: [{ handler: "vide", per: 1, sizes: Array(chunks).fill(1), wide: false, data: Array.from({ length: chunks }, () => Buffer.from("A")) }],
+  });
+  assert.equal(code(() => inspectVideo(cleaned(plainMany).out, "mp4")), "ok");
+});
+
+test("時間の表（stts）・説明（stsd）が無い・空・サンプルの数の食い違う動画は断る（MP4・MOV）", () => {
+  assert.equal(code(() => inspectVideo(mkMp4({ dated: [], tracks: [VIDEO(false)] }), "mp4")), "ok", "試験の形: 表がそろっていれば通る");
+  const cases: [string, Partial<Track>][] = [
+    ["映像の stts が無い", { omit: ["stts"] }],
+    ["映像の stts が空", { stts: [] }],
+    ["stts のサンプルの数が stsz と違う", { stts: [[3, 500]] }],
+    ["映像の説明（stsd）が空", { stsd: full("stsd", 0, u32b(0)) }],
+    ["映像の説明（stsd）が無い", { omit: ["stsd"] }],
+    // stsc から数えたサンプル（2チャンク × 2 = 4）が stsz の数（6）より少ない
+    ["stsc で数えたサンプルの数が stsz と違う", { sizes: [10, 10, 10, 10, 10, 10], stts: [[6, 300]] }],
+  ];
+  for (const [name, t] of cases) {
+    const src = mkMp4({ dated: [], tracks: [{ ...VIDEO(false), ...t }] });
+    assert.equal(code(() => inspectVideo(src, "mp4")), "broken", `サーバー: ${name}`);
+    assert.equal(code(() => cleanVideo(src)), "broken", `ブラウザ: ${name}`);
+  }
+  // 音のトラックも同じ（時間の表の無い音）
+  const audio: Track = { handler: "soun", per: 1, sizes: [8, 8], wide: false, data: [Buffer.from("a".repeat(8)), Buffer.from("b".repeat(8))] };
+  assert.equal(code(() => inspectVideo(mkMp4({ dated: [], tracks: [VIDEO(false), audio] }), "mp4")), "ok", "試験の形: 音の表もそろっていれば通る");
+  const noStts = mkMp4({ dated: [], tracks: [VIDEO(false), { ...audio, omit: ["stts"] }] });
+  assert.equal(code(() => inspectVideo(noStts, "mp4")), "broken", "サーバー: 音の stts が無い");
+  assert.equal(code(() => cleanVideo(noStts)), "broken", "ブラウザ: 音の stts が無い");
 });

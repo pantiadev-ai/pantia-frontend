@@ -25,6 +25,7 @@ declare
   res text; j jsonb;
   w1 uuid; w2 uuid; wv1 text; wv2 text; wp1 text; wp2 text; xv1 text; xv2 text; xp text; xi text; xc text;
   o_in_old text; o_in_new text; o_vid_used text; o_vid_old text; o_vid_new text; o_img_used text; o_img_poster text; o_img_old text;
+  rv text; ri text; ru text; rs2 text;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
   insert into public.admin_users (user_id) values (adm);
@@ -50,6 +51,12 @@ begin
   perform pg_temp.stored('post-videos', v3);
   perform pg_temp.stored('post-videos', v4);
   perform pg_temp.stored('post-videos-incoming', vin);
+  -- 写真と最初のコマの絵も、置き場にある物だけ付けられる（X02）
+  perform pg_temp.stored('post-images', pst);
+  perform pg_temp.stored('post-images', pst2);
+  perform pg_temp.stored('post-images', pst3);
+  perform pg_temp.stored('post-images', img);
+  perform pg_temp.stored('post-images', img2);
 
   -- V01 箱の設定 -------------------------------------------------------------------
   perform pg_temp.eq('V01 post-videos は公開・50MB・2つの形式（MP4・MOV）', null, 'postgres',
@@ -225,13 +232,47 @@ begin
   perform pg_temp.ok('X01f 付けてある動画が古くなっても、本文は直せる', s1, 'authenticated',
     format('update public.posts set body = %L where video_path = %L', '直した', o_vid_used));
 
+  -- X02 置き場に無い写真・絵（掃除で消えた、など）は付けられない（PR #47 の点検・Codex 3回目の 3）
+  perform pg_temp.ng('X02 置き場に無い写真は付けられない', s1, 'authenticated',
+    format('insert into public.posts (body, image_paths) values (%L, array[%L])', '無い写真', s1::text || '/' || gen_random_uuid()::text || '.webp'), 'media_expired');
+  perform pg_temp.ng('X02b 置き場に無い最初のコマの絵は付けられない', s1, 'authenticated',
+    format('insert into public.posts (body, video_path, video_poster_path) values (%L, %L, %L)', '無い絵', xv2, s1::text || '/' || gen_random_uuid()::text || '.webp'), 'media_expired');
+  perform pg_temp.ng('X02c 管理画面からも同じ', null, 'service_role',
+    pg_temp.mkpost(adm, c1, '無い写真', p_images => array[c1::text || '/' || gen_random_uuid()::text || '.webp']), 'media_expired');
+
+  -- R01 消すと決めた物（消す予定の印）は、新しく付けられない（PR #47 の点検・Codex 3回目の 6）。
+  --     使っていないかを確かめてから置き場から消すまでの間に、同じパスで投稿し直されて、新しい投稿の物が消えないように
+  rv := pg_temp.vpath(s1); perform pg_temp.stored('post-videos', rv);
+  ru := pg_temp.vpath(s1); perform pg_temp.stored('post-videos', ru);
+  ri := s1::text || '/' || gen_random_uuid()::text || '.webp'; perform pg_temp.stored('post-images', ri);
+  rs2 := pg_temp.vpath(s2); perform pg_temp.stored('post-videos', rs2);
+  perform pg_temp.ok('R01 （下ごしらえ）使っている動画', s1, 'authenticated',
+    format('insert into public.posts (body, video_path) values (%L, %L)', '使っている', ru));
+  res := pg_temp.val(null, 'service_role', format('select public.post_media_retire(%L, %L::text[], %L::text[])::text', s1, array[rv, ru, rs2], array[ri]));
+  j := case when res ~ '^ERR' then '{}'::jsonb else res::jsonb end;
+  perform pg_temp.chk('R01a 消してよい物（どのつぶやきも使っていない・本人のフォルダ）だけを返す',
+    j -> 'post-videos' = jsonb_build_array(rv) and j -> 'post-images' = jsonb_build_array(ri), res);
+  perform pg_temp.ng('R01b 消すと決めた動画は、新しく付けられない', s1, 'authenticated',
+    format('insert into public.posts (body, video_path) values (%L, %L)', '付け直し', rv), 'media_expired');
+  perform pg_temp.ng('R01c 消すと決めた写真も同じ', s1, 'authenticated',
+    format('insert into public.posts (body, image_paths) values (%L, array[%L])', '付け直し', ri), 'media_expired');
+  perform pg_temp.ok('R01d 使っている動画のつぶやきは、そのまま本文を直せる', s1, 'authenticated',
+    format('update public.posts set body = %L where video_path = %L', '直した', ru));
+  perform pg_temp.ok('R01e 他人のフォルダのパスには印を付けない（他人は付けられる）', s2, 'authenticated',
+    format('insert into public.posts (body, video_path) values (%L, %L)', '他人の動画', rs2));
+  perform pg_temp.ng('R01f 画面の利用者は印を付けられない', s1, 'authenticated',
+    format('select public.post_media_retire(%L, %L::text[], %L::text[])', s1, array[ru], array[]::text[]), 'permission denied');
+  perform pg_temp.ng('R01g 画面の利用者は印の表を読めない', s1, 'authenticated', 'select count(*) from public.post_media_retired', 'permission denied');
+  perform pg_temp.ng('R02 管理画面で消したつぶやきの動画も、新しく付けられない', null, 'service_role',
+    pg_temp.mkpost(adm, c1, '付け直し', p_video => v3), 'media_expired');
+
   -- W01 退会（本人の退会と、運営の強制退会）で、動画と最初のコマの絵も置き場から消す対象に入る ----------------------
   w1 := pg_temp.mkuser('退会する人', 'seller');
   w2 := pg_temp.mkuser('強制退会の人', 'seller');
   wv1 := pg_temp.vpath(w1, 'mov');  perform pg_temp.stored('post-videos', wv1);
   wv2 := pg_temp.vpath(w2, 'mp4');  perform pg_temp.stored('post-videos', wv2);
-  wp1 := w1::text || '/' || gen_random_uuid()::text || '.webp';
-  wp2 := w2::text || '/' || gen_random_uuid()::text || '.webp';
+  wp1 := w1::text || '/' || gen_random_uuid()::text || '.webp';  perform pg_temp.stored('post-images', wp1);
+  wp2 := w2::text || '/' || gen_random_uuid()::text || '.webp';  perform pg_temp.stored('post-images', wp2);
   perform pg_temp.ok('W01 （下ごしらえ）動画つきのつぶやき', w1, 'authenticated',
     format('insert into public.posts (body, video_path, video_poster_path) values (%L, %L, %L)', '退会の前', wv1, wp1));
   perform pg_temp.ok('W01x （下ごしらえ）動画つきのつぶやき（強制退会の人）', w2, 'authenticated',

@@ -81,12 +81,18 @@ export default function ImageUploader({
       alive.current = false;
     };
   }, []);
+  // 上げ中の印は、この欄の上げ中の間だけ親に出す。欄が消えたら、そこで下ろす（消えた欄の上げが終わっても、親の印には触らない。
+  // やめてすぐ編集し直した新しい欄の上げ中の印を、前の欄が下ろさないように）
+  useEffect(() => {
+    if (!busy) return;
+    onBusy?.(true);
+    return () => onBusy?.(false);
+  }, [busy, onBusy]);
 
   async function pick(files: FileList | null) {
     if (!files || files.length === 0) return;
     setError(null);
     setBusy(true);
-    onBusy?.(true);
     let next = [...value];
     try {
       for (const f of Array.from(files).slice(0, Math.max(0, max - next.length))) {
@@ -120,7 +126,6 @@ export default function ImageUploader({
       if (alive.current) setError("画像を送れませんでした。電波の良い所で、もう一度お試しください。");
     } finally {
       if (alive.current) setBusy(false);
-      onBusy?.(false);
       if (input.current) input.current.value = "";
     }
   }

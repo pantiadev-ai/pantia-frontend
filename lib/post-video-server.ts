@@ -14,10 +14,10 @@ import { ActionError } from "@/lib/auth";
 import { postVideo, VIDEO_PATH_RE } from "@/lib/storage";
 import { removeImages } from "@/lib/storage-server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { VIDEO_EXTS, VIDEO_MAX_BYTES, VIDEO_MESSAGES, VIDEO_MIME, VideoError, inspectVideo, type VideoExt } from "@/lib/video-meta";
+import { VIDEO_BUCKET, VIDEO_INCOMING, VideoRefused, publishVideo } from "@/lib/post-video-publish";
+import { VIDEO_EXTS, VIDEO_MAX_BYTES, VIDEO_MESSAGES, type VideoExt } from "@/lib/video-meta";
 
-export const VIDEO_INCOMING = "post-videos-incoming";
-export const VIDEO_BUCKET = "post-videos";
+export { VIDEO_BUCKET, VIDEO_INCOMING };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -48,44 +48,17 @@ export async function signVideoUpload(owner: string, input: unknown): Promise<{ 
   return { path, token: data.token };
 }
 
-/** ③ 上がった動画を確かめて、公開の箱へ移す。戻り値は公開のパスと URL */
+/** ③ 上がった動画を確かめて、公開の箱へ置く。戻り値は公開のパスと URL（確かめと置き方は lib/post-video-publish.ts） */
 export async function verifyVideoUpload(owner: string, rawPath: unknown): Promise<{ path: string; url: string }> {
   ownerOk(owner);
   const path = typeof rawPath === "string" ? rawPath : "";
   if (!VIDEO_PATH_RE.test(path) || !path.startsWith(`${owner}/`)) throw new ActionError("動画をもう一度選び直してください。");
   const ext = path.slice(path.lastIndexOf(".") + 1) as VideoExt;
-  const store = createServiceClient().storage;
-
-  const { data, error } = await store.from(VIDEO_INCOMING).download(path);
-  if (error || !data) throw new ActionError("動画が見つかりません。もう一度選び直してください。");
-
-  const drop = async () => {
-    const r = await store.from(VIDEO_INCOMING).remove([path]);
-    if (r.error) console.error("[video] 確かめを通らなかった動画を消せませんでした", r.error.message);
-  };
-  const refuse = async (message: string, why: string): Promise<never> => {
-    await drop();
-    console.warn("[video] 動画を断りました", why);
-    throw new ActionError(message);
-  };
-
-  if (data.size > VIDEO_MAX_BYTES) await refuse(VIDEO_MESSAGES.big, "size");
-  // 置いたときの種類（Content-Type）も、拡張子と合っていること（公開の箱はこの種類で配る）
-  const type = (data.type ?? "").split(";")[0]!.trim().toLowerCase();
-  if (type !== VIDEO_MIME[ext]) await refuse(VIDEO_MESSAGES.format, `type ${type}`);
   try {
-    inspectVideo(new Uint8Array(await data.arrayBuffer()), ext);
+    await publishVideo(createServiceClient().storage, path, ext);
   } catch (e) {
-    if (e instanceof VideoError) await refuse(e.message, `${e.code} ${String(e.cause ?? "")}`);
-    // 思わない失敗でも incoming に残さない（同じパスで確かめを繰り返させない）
-    await drop();
+    if (e instanceof VideoRefused) throw new ActionError(e.message);
     throw e;
-  }
-
-  const moved = await store.from(VIDEO_INCOMING).move(path, path, { destinationBucket: VIDEO_BUCKET });
-  if (moved.error) {
-    console.error("[video] 公開の箱へ移せませんでした", moved.error.message);
-    await refuse("動画を置けませんでした。時間をおいて、もう一度お試しください。", "move");
   }
   return { path, url: postVideo(path) ?? "" };
 }
@@ -115,7 +88,8 @@ export async function discardVideo(owner: string, input: unknown): Promise<void>
 
 /** つぶやきから外れた写真・最初のコマの絵（post-images）と動画（post-videos）のうち、その人のどのつぶやきも使っていない物だけを
    置き場から消す。同じパスを2つのつぶやきが使っていても（送り直しで2つできた、など）、片方を消したときにもう片方を壊さない。
-   パスは作者のフォルダにしか置けない（posts の check）ので、照らすのは作者のつぶやきだけ。行を消した・書き換えたあとに呼ぶ。
+   どれを消すかは DB の post_media_retire が決める（消す予定の印を付けてから照らすので、照らしてから消すまでの間に
+   同じパスで付け直されることは無い。0038 の 3b）。行を消した・書き換えたあとに呼ぶ。
    確かめられないときは消さない（毎日の cleanup の post_media_orphans が、どこにも使われていない物を拾う） */
 export async function dropUnusedPostMedia(
   authorId: string,
@@ -125,29 +99,23 @@ export async function dropUnusedPostMedia(
   const images = mine(media.images);
   const videos = mine(media.videos).filter((p) => VIDEO_PATH_RE.test(p));
   if (images.length === 0 && videos.length === 0) return;
-  const db = createServiceClient();
-  const pick = "image_paths, video_path, video_poster_path";
-  const [asImage, asPoster, asVideo] = await Promise.all([
-    images.length ? db.from("posts").select(pick).eq("author_id", authorId).overlaps("image_paths", images) : null,
-    images.length ? db.from("posts").select(pick).eq("author_id", authorId).in("video_poster_path", images) : null,
-    videos.length ? db.from("posts").select(pick).eq("author_id", authorId).in("video_path", videos) : null,
-  ]);
-  if (asImage?.error || asPoster?.error || asVideo?.error) {
-    console.error("[video] 使っているかを確かめられないので、置き場の物を残します");
+  const { data, error } = await createServiceClient().rpc("post_media_retire", { p_author: authorId, p_videos: videos, p_images: images });
+  if (error) {
+    console.error("[video] 使っているかを確かめられないので、置き場の物を残します", error.message);
     return;
   }
-  const used = new Set<string>();
-  for (const r of [...(asImage?.data ?? []), ...(asPoster?.data ?? []), ...(asVideo?.data ?? [])]) {
-    for (const p of r.image_paths) used.add(p);
-    if (r.video_path) used.add(r.video_path);
-    if (r.video_poster_path) used.add(r.video_poster_path);
-  }
-  const dropImages = images.filter((p) => !used.has(p));
+  const lists = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  // 返ってきた物のうち、頼んだ物だけを消す（念のため）
+  const pick = (key: string, asked: string[]) => {
+    const list = lists[key];
+    return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && asked.includes(p)) : [];
+  };
+  const dropImages = pick("post-images", images);
   if (dropImages.length) {
     const r = await removeImages("post-images", dropImages);
     if (r.error) console.error("[video] 写真・最初のコマの絵を消せませんでした", r.error);
   }
-  await removeVideos(videos.filter((p) => !used.has(p)));
+  await removeVideos(pick("post-videos", videos));
 }
 
 /** 退会（本人・強制）で消す動画。withdraw_internal の戻り値の purge_paths["post-videos"] を、形の合うパスだけ消す。消せなかった数を返す */

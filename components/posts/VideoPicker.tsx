@@ -40,6 +40,8 @@ export default function VideoPicker({
   // 欄が消えたあと（編集をやめた・キャラを替えた）は、次の送り（上げ・確かめ・絵）をせず、結果も親に渡さない。
   // 上げた物はその場で消す（翌日の cleanup まで公開の箱に残さない）
   const alive = useRef(false);
+  // この欄で上げた動画（つぶやきに付く前の物）。外したら、置き場からその場で消す（元から付いていた動画は、保存のときにサーバーが消す）
+  const mine = useRef(new Set<string>());
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -94,6 +96,7 @@ export default function VideoPicker({
         }
       }
       if (stopped()) return;
+      mine.current.add(fin.data.path);
       onChange({ path: fin.data.path, url: fin.data.url, posterPath: pending.posterPath, posterUrl });
       pending = null;
     } catch (e) {
@@ -109,13 +112,18 @@ export default function VideoPicker({
 
   const off = disabled || busy !== null || !!blockedReason;
 
+  function remove() {
+    if (value && mine.current.delete(value.path)) void api.discardVideo?.({ path: value.path, posterPath: value.posterPath }, actAs).catch(() => null);
+    onChange(null);
+  }
+
   return (
     <div className="pp-vpick">
       {value ? (
         <>
           <PostVideo url={value.url} posterUrl={value.posterUrl} className="small" />
           <div className="pp-vpick-row">
-            <button type="button" className="pp-vpick-remove" onClick={() => onChange(null)} disabled={disabled}>
+            <button type="button" className="pp-vpick-remove" onClick={remove} disabled={disabled}>
               動画を外す
             </button>
           </div>

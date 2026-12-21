@@ -150,9 +150,11 @@ test.describe("つぶやきの動画", () => {
     const body = `編集をやめる ${rnd()}`;
     const id = await seedPost(seller, body);
     await loginAs(context, seller);
-    // 動画の上げを3秒遅らせて、その間に「やめる」を押す
+    // 動画の上げを3秒遅らせて、上げを受けたのを確かめてから「やめる」を押す（前の処理の最中に押すと、上げが始まらない）
+    let putStarted = false;
     let uploaded = false;
     await page.route("**/storage/v1/object/upload/sign/post-videos-incoming/**", async (route) => {
+      putStarted = true;
       await new Promise((r) => setTimeout(r, 3_000));
       await route.continue();
       uploaded = true;
@@ -163,6 +165,7 @@ test.describe("つぶやきの動画", () => {
     await item.getByLabel("動画を選ぶ").setInputFiles({ name: "IMG_0005.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
     await expect(item.locator(".pp-vpick-busy")).toBeVisible();
     await expect(item.locator(".pt-uploader-add"), "動画を上げている間は写真を足せない").toBeDisabled();
+    await expect.poll(() => putStarted, { timeout: 45_000 }).toBe(true);
     await item.getByRole("button", { name: "やめる" }).click();
     // 裏の上げが終わるまで待つ。やめたあとは、確かめ（公開の箱へ移す）も絵の上げもせず、上げた物は incoming から消す
     await expect.poll(() => uploaded, { timeout: 45_000 }).toBe(true);
@@ -228,6 +231,84 @@ test.describe("つぶやきの動画", () => {
       `select video_path, image_paths from public.posts where author_id = ${lit(seller.id)} and body = ${lit(body)}`,
     );
     expect(row).toEqual({ video_path: video, image_paths: [] });
+  });
+
+  test("上げ終わった動画を「動画を外す」と、投稿していない動画と最初のコマの絵は、置き場からすぐに消える", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-remove");
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    await pickVideo(page, { name: "IMG_0006.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
+    expect(await stored("post-videos", seller.id), "試験の形: 公開の箱に置かれた").toBe(1);
+    expect(await stored("post-images", seller.id), "試験の形: 最初のコマの絵も置かれた").toBe(1);
+    await page.getByRole("button", { name: "動画を外す" }).click();
+    await expect(page.locator(".pp-vpick video")).toHaveCount(0);
+    await expect.poll(() => stored("post-videos", seller.id), { timeout: 15_000, message: "外した動画は消える" }).toBe(0);
+    await expect.poll(() => stored("post-images", seller.id), { timeout: 15_000, message: "外した動画の絵も消える" }).toBe(0);
+  });
+
+  test("編集で動画を上げ終わってから「やめる」を押すと、投稿していない動画と絵は置き場から消え、元の動画は残る", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-editcancel");
+    const original = `${seller.id}/${crypto.randomUUID()}.mov`;
+    const up = await admin().storage.from("post-videos").upload(original, LOC_MOV, { contentType: "video/quicktime" });
+    expect(up.error).toBeNull();
+    const body = `元の動画 ${rnd()}`;
+    await sql(`insert into public.posts (author_id, body, video_path) values (${lit(seller.id)}, ${lit(body)}, ${lit(original)})`);
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    const item = page.locator(".tweet-log-item", { hasText: body });
+    await item.getByRole("button", { name: "編集" }).click();
+    // 元の動画を外して、新しい動画を上げ終わる
+    await item.getByRole("button", { name: "動画を外す" }).click();
+    await item.getByLabel("動画を選ぶ").setInputFiles({ name: "IMG_0007.MOV", mimeType: "video/quicktime", buffer: LOC_MOV });
+    await expect(item.getByRole("button", { name: "動画を外す" })).toBeVisible({ timeout: 45_000 });
+    expect(await stored("post-videos", seller.id), "試験の形: 元の動画と新しい動画").toBe(2);
+    await item.getByRole("button", { name: "やめる" }).click();
+    await expect.poll(() => stored("post-videos", seller.id), { timeout: 15_000, message: "新しい動画は消え、元の動画だけ残る" }).toBe(1);
+    await expect.poll(() => stored("post-images", seller.id), { timeout: 15_000, message: "新しい動画の絵も消える" }).toBe(0);
+    const { data } = await admin().storage.from("post-videos").list(seller.id);
+    expect((data ?? []).map((x) => `${seller.id}/${x.name}`)).toEqual([original]);
+    expect((await postOf(seller.id, body)).video_path, "つぶやきの動画は元のまま").toBe(original);
+  });
+
+  test("写真を上げている最中に「やめる」→すぐに編集し直して写真を上げると、前の上げが終わっても、保存は上げ終わるまで押せない", async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-imgbusy");
+    const body = `写真の上げ中 ${rnd()}`;
+    await seedPost(seller, body);
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    const item = page.locator(".tweet-log-item", { hasText: body });
+    // 1枚目の上げは4秒、2枚目の上げは12秒遅らせる
+    const delays = [4_000, 12_000];
+    let started = 0;
+    const done: boolean[] = [];
+    await page.route("**/mypage/tweets", async (route) => {
+      const req = route.request();
+      if (req.method() !== "POST" || !req.headers()["next-action"] || !(req.headers()["content-type"] ?? "").includes("multipart")) return route.continue();
+      const i = started++;
+      await new Promise((r) => setTimeout(r, delays[i] ?? 0));
+      await route.continue();
+      done[i] = true;
+    });
+    const photo = { name: "photo.png", mimeType: "image/png", buffer: await pngImage("#fc9", 600, 800) };
+    await item.getByRole("button", { name: "編集" }).click();
+    await item.locator('input[type="file"][accept^="image"]').setInputFiles(photo);
+    await expect.poll(() => started, { timeout: 30_000 }).toBe(1);
+    await item.getByRole("button", { name: "やめる" }).click();
+    await item.getByRole("button", { name: "編集" }).click();
+    await item.locator('input[type="file"][accept^="image"]').setInputFiles(photo);
+    await expect.poll(() => started, { timeout: 30_000 }).toBe(2);
+    // 1枚目（やめた方）の上げが終わったあとも、2枚目を上げている間は保存できない
+    await expect.poll(() => done[0] === true, { timeout: 30_000 }).toBe(true);
+    await page.waitForTimeout(1_000);
+    expect(done[1], "試験の形: 2枚目はまだ上げている").not.toBe(true);
+    await expect(item.getByRole("button", { name: "保存する" }), "上げ中は保存できない").toBeDisabled();
+    await expect.poll(() => done[1] === true, { timeout: 30_000 }).toBe(true);
+    await expect(item.locator(".pt-uploader-item")).toHaveCount(1);
+    await expect(item.getByRole("button", { name: "保存する" })).toBeEnabled();
+    await page.unroute("**/mypage/tweets");
   });
 });
 

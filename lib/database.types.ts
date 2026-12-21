@@ -2670,6 +2670,10 @@ export type Database = {
         Args: { p_limit: number }
         Returns: Json
       }
+      post_media_retire: {
+        Args: { p_author: string; p_images: string[]; p_videos: string[] }
+        Returns: Json
+      }
       post_review: {
         Args: { p_body: string; p_order: string; p_rating: number }
         Returns: string
