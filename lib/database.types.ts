@@ -1046,6 +1046,8 @@ export type Database = {
           shipping_fee: number
           shipping_fee_to: string
           shipping_fee_operator: number
+          anonymous_by: string | null
+          seller_charge: number
           single_stock: boolean
           status: string
           subtotal: number
@@ -1095,6 +1097,8 @@ export type Database = {
           shipping_fee?: number
           shipping_fee_to?: string
           shipping_fee_operator?: number
+          anonymous_by?: string | null
+          seller_charge?: number
           single_stock: boolean
           status?: string
           subtotal: number
@@ -1144,6 +1148,8 @@ export type Database = {
           shipping_fee?: number
           shipping_fee_to?: string
           shipping_fee_operator?: number
+          anonymous_by?: string | null
+          seller_charge?: number
           single_stock?: boolean
           status?: string
           subtotal?: number

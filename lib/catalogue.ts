@@ -447,6 +447,7 @@ export function toQuote(v: unknown): Quote | null {
     wornSurcharge: int(o.worn_surcharge),
     videoFee: int(o.video_fee),
     anonymous: bool(o.anonymous),
+    anonymousBy: o.anonymous_by === "seller" ? "seller" : o.anonymous_by === "buyer" ? "buyer" : null,
     anonymousFee: int(o.anonymous_fee),
     extras: toPaidOptions(o.extras),
     extrasFee: int(o.extras_fee),

@@ -45,8 +45,11 @@ export type Quote = {
   basePrice: number;
   wornSurcharge: number;
   videoFee: number;
-  /** 代理配送か（「代理配送のみ」の商品は選ばなくても true。0035） */
+  /** 代理配送か（出品者が「代理配送で送る」を選んだ商品は、選ばなくても true。0035） */
   anonymous: boolean;
+  /** 代理配送の負担（"seller" = 出品者が「代理配送で送る」を選んだ商品・"buyer" = 購入者が選んだ・null = 代理配送でない。0035） */
+  anonymousBy: "buyer" | "seller" | null;
+  /** 購入者が払う代理配送料（出品者の負担なら 0。箱に1回にするのは lib/shipping.ts の chargeByBox） */
   anonymousFee: number;
   /** 選んだ有料オプション（名前と料金は DB が出品から写した物） */
   extras: PaidOption[];

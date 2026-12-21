@@ -13,97 +13,119 @@
 --                    購入者 9,460・店舗へ 8,000−800＋430＝7,630）
 -- 「代理配送」は今の「匿名配送」（orders.anonymous・site_settings.anonymous_fee）のこと。列の名前は替えない
 --
--- 親が決めた作り（2026-12-21。【仮】は社長に聞いている）:
---   ・letterpack_plus は新しい購入では選べない（古い注文の行はそのまま。ship_method_fee の 600 は古い注文の額の意味で残す）
---   ・代理配送＋着払いを出す（0030 の「匿名配送は着払いなし」をやめる）。【仮】出品者は運営の送り先へ着払いで送り、運営が払う。
---     出品者の負担は 0
---   ・代理配送＋ライトの送料は 860（2枚）。出品者の売上に入るのは 430、残りの 430 は運営の受け取り。手数料はどちらにもかけない
---   ・郵便局留めで選べるのは、レターパックライト（直接・代理配送）だけ。着払いは選べない（0030 のまま）
---   ・クール便の商品は、クール ヤマト宅急便（着払い）だけ。代理配送・郵便局留めとは一緒に選べない（0030 のまま）
---   ・「代理配送のみ」の商品（listings.anonymous_only）は、購入の見積もり（listing_quote）で代理配送に決める。
---     クール便の商品と「代理配送のみ」は一緒に付けられない（check）
---   ・「購入者の希望に合わせる」では、クール便でないどの商品でも代理配送を選べる（listings.anonymous_ok は読まない。
---     古い値は書き換えずに残す）
---   ・送料と代理配送料は箱に1回（0030・0032 のまま）。代理配送＋ライトの 860 も、出品者の分 430 も箱に1回
+-- 社長の答え（2026-12-21）:
+--   ・代理配送料は 600 円（site_settings.anonymous_fee。本番の値は親が替える。ここでは額を書かない）
+--   ・着払いは「レターパックとゆうパックの郵便局サービスだけでまとめる」→ ヤマト宅急便・クール ヤマト宅急便は新しい購入で選べない
+--   ・「クール便をやめる」→ クール便の決まり（クール便の箱はクール便の方法だけ・代理配送と郵便局留めは不可）を全部やめる。
+--     listings.cool_shipping の列は消さずに残し、お金と選べる組み合わせの判定では読まない
+--   ・「代理配送は、出品者が希望するときは出品するときにそれを選択して出品し、負担は出品者側、出品側がつけていない場合は
+--     購入者が負担する形とする」
 --
 -- 決まり:
---   ・送料のうち運営の分を orders.shipping_fee_operator に持つ（既定 0。古い注文は全部 0 = 今までどおり全部出品者の分）。
---     出品者の分 = shipping_fee − shipping_fee_operator。合計 = 小計 ＋ 代理配送料 ＋ 送料（orders_total_ok はそのまま）
---   ・売上 = 小計 − 手数料 ＋（送料の行き先が 'operator' なら 0、ほかは 出品者の分）。orders_seller_net_ok を替える
---     （古い注文は運営の分が 0 なので同じ式）。手数料と売上は public.order_money に「出品者の分の送料」を渡して出す
---   ・箱の送料は public.ship_box_fee、運営の分は public.ship_operator_fee の1か所（画面は lib/shipping.ts の boxShipFee・
---     operatorShipFee。postcheck 43・tests/unit/shipping.test.ts）
---   ・create_checkout は物ごとに "ship_fee"（画面に出した、その箱の送料）を受け、DB の額と違えば pantia:ship_fee_changed で止める
---     （画面の額と決済の額をずらさない）。ship_fee を送らない呼び出し（migration を当ててから新しいアプリを出すまでの前の画面）は、
---     代理配送で送料のかかる箱だけ pantia:bad_ship で止める（前の画面は 430 と見せていて、860 を取ることになるため）
---   ・取り消し・遅れた入金で箱の料金を移すとき（box_fee_give）、運営の分も一緒に移す。返金の文（refund_notice）は「代理配送料」と書く
---   ・集計: 出品者の売上（seller_stats）は 小計 ＋ 出品者の分の送料。運営の受け取り（admin_dashboard の fee_month）に運営の分の送料を足す
+--   ・新しい購入で選べる配送方法は ゆうパック着払い（0）・レターパックライト（430）の2つ（public.ship_method_offered）。
+--     letterpack_plus・yamato_cod・yamato_cool_cod は古い注文の表示のためだけに残す（ship_method_fee・orders_ship_method_check はそのまま）
+--   ・郵便局留めで選べるのはレターパックライトだけ（直接・代理配送とも）。代理配送は着払いも選べる（0030 の「匿名配送は着払いなし」をやめた）
+--   ・代理配送の負担（orders.anonymous_by。箱に1回）:
+--       'buyer'  出品者が代理配送を選んでいない商品で、購入者が選んだ。購入者が 代理配送料 ＋ 送料2枚分（ライトは 860）を払う。
+--                送料のうち1枚分は出品者の売上、もう1枚分（運営 → 購入者）は運営の受け取り（orders.shipping_fee_operator）
+--       'seller' 出品者が出品のときに「代理配送で送る」を選んだ商品（listings.anonymous_only）が箱に1つでもある。購入者は直接配送と
+--                同じ額（ライト 430・着払い 0）だけを払う。代理配送料と、運営が再発送に使う2枚目の送料は、出品者の入金額から引く
+--                （orders.seller_charge）。例: ¥4,000・個人 15%・代理＋ライト → 決済 4,430・入金 4,000−600＋430−600−430＝2,800
+--     着払いの代理配送は、出品者が運営の送り先へ着払いで送り、運営が代理配送料から払う（どちらの負担でも同じ）
+--   ・売上 = 小計 − 手数料 ＋ 出品者の分の送料 − 出品者の負担（orders_seller_net_ok）。売上は 0 以上（0004 の check のまま）。
+--     出品者の負担の代理配送で売上が 0 を下回る値段は、出品の保存（listings_proxy_price）と購入（create_checkout）で止める
+--   ・手数料の率は出品者ごと（public.seller_fee_rate。0034。店舗 10%・個人 15%）。手数料は小計だけにかかる
+--   ・箱の料金の分け方は ship_box_fee・ship_operator_fee・ship_seller_charge の1か所（画面は lib/shipping.ts の boxShipFee・
+--     operatorShipFee・sellerCharge。postcheck 43・tests/unit/shipping.test.ts）
+--   ・create_checkout は物ごとに "ship_fee"（画面に出した、その箱の送料）を受け、DB の額と違えば pantia:ship_fee_changed で止める。
+--     ship_fee を送らない呼び出し（migration を当ててから新しいアプリを出すまでの前の画面）は、代理配送で送料のかかる箱だけ
+--     pantia:bad_ship で止める（前の画面は 430 と見せていて、購入者の負担なら 860 を取ることになるため）
+--   ・取り消し・遅れた入金で箱の料金を移すとき（box_fee_give）、運営の分の送料と出品者の負担も一緒に移す。出品者の負担は、移す先の
+--     売上が 0 を下回らない所までにする（残りは運営がかぶる。監査ログに残す）。返金の文（refund_notice）は「代理配送料」と書く
+--   ・集計: 出品者の売上（seller_stats）は 小計 ＋ 出品者の分の送料。運営の受け取り（admin_dashboard の fee_month）に、運営の分の送料と
+--     出品者の負担を足す
 --   ・関数の引数・戻り値・権限は前のまま（create_checkout は service_role だけ）。新しい関数は search_path を固定し、画面から呼べない
 -- 古いアプリ（今の main）が当てたあとに呼んだとき:
---   ・letterpack_plus を送る → pantia:bad_ship（注文を作らない。お金は動かない）
---   ・代理配送 × レターパックを送る → pantia:bad_ship（同上）
---   ・直接のライト・着払い → 今までどおり通る（額も同じ）
+--   ・letterpack_plus・ヤマトの2つを送る → pantia:bad_ship（注文を作らない。お金は動かない）
+--   ・代理配送 × レターパックライトを送る → pantia:bad_ship（同上）
+--   ・直接のライト・ゆうパック着払い → 今までどおり通る（額も同じ。手数料の率は出品者ごとになる）
 --   ・listings.anonymous_only を送らない出品の保存 → 既定の false（今までどおり）
+-- 古い注文の行は書き換えない（足した列は既定の 0・null。古い代理配送の注文の anonymous_by は null = 購入者の負担）
 
 -- -----------------------------------------------------------------------------
--- 1. 出品: 「代理配送のみ」
+-- 1. 出品: 「代理配送で送る」（出品者が選ぶ。負担は出品者）
 -- -----------------------------------------------------------------------------
-alter table public.listings
-  add column anonymous_only boolean not null default false,
-  add constraint listings_anonymous_only_cool check (not (anonymous_only and cool_shipping));
+alter table public.listings add column anonymous_only boolean not null default false;
 grant insert (anonymous_only), update (anonymous_only) on public.listings to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 2. 注文: 送料のうち運営の分
+-- 2. 注文: 送料のうち運営の分・代理配送の負担・出品者の負担
 -- -----------------------------------------------------------------------------
 alter table public.orders
   add column shipping_fee_operator integer not null default 0,
-  add constraint orders_shipping_fee_operator_check check (shipping_fee_operator >= 0 and shipping_fee_operator <= shipping_fee);
+  add column anonymous_by text,
+  add column seller_charge integer not null default 0,
+  add constraint orders_shipping_fee_operator_check check (shipping_fee_operator >= 0 and shipping_fee_operator <= shipping_fee),
+  add constraint orders_anonymous_by_check check (anonymous_by is null or (anonymous and anonymous_by in ('buyer', 'seller'))),
+  add constraint orders_seller_charge_check check (seller_charge >= 0 and (seller_charge = 0 or anonymous_by = 'seller'));
 alter table public.orders drop constraint orders_seller_net_ok;
 alter table public.orders add constraint orders_seller_net_ok
-  check (seller_net = subtotal - fee + case when shipping_fee_to = 'operator' then 0 else shipping_fee - shipping_fee_operator end);
-grant select (shipping_fee_operator) on public.orders to authenticated;
+  check (seller_net = subtotal - fee + case when shipping_fee_to = 'operator' then 0 else shipping_fee - shipping_fee_operator end
+                      - seller_charge);
+grant select (shipping_fee_operator, anonymous_by, seller_charge) on public.orders to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 3. 配送方法と箱の送料（画面の lib/shipping.ts と同じ値。postcheck 43）
+-- 3. 配送方法と箱の料金（画面の lib/shipping.ts と同じ値。postcheck 43）
 -- -----------------------------------------------------------------------------
--- 新しい購入で選べる配送方法か（レターパックプラスは選べない。古い注文の行と ship_method_fee の 600 はそのまま）
+-- 新しい購入で選べる配送方法か（ゆうパック着払い・レターパックライトだけ。古い注文の行と ship_method_fee の額はそのまま）
 create or replace function public.ship_method_offered(p_ship text)
 returns boolean
 language sql
 immutable
 set search_path = ''
 as $$
-  select coalesce(p_ship in ('yupack_cod', 'letterpack_light', 'yamato_cod', 'yamato_cool_cod'), false);
+  select coalesce(p_ship in ('yupack_cod', 'letterpack_light'), false);
 $$;
 
--- 箱の送料（購入者が商品の代金と一緒に払う額）。代理配送で送料のかかる方法は2枚分（出品者 → 運営・運営 → 購入者）。
--- 着払いは 0（受け取りのときに購入者が配送会社へ払う）。配送方法なし（前の画面の道）は 0
-create or replace function public.ship_box_fee(p_ship text, p_anonymous boolean)
+-- 箱の送料（購入者が商品の代金と一緒に払う額）。購入者の負担の代理配送で送料のかかる方法は2枚分（出品者 → 運営・運営 → 購入者）。
+-- 出品者の負担の代理配送は1枚分（2枚目は ship_seller_charge で出品者の入金額から引く）。着払い・配送方法なし（前の画面の道）は 0
+create or replace function public.ship_box_fee(p_ship text, p_anonymous boolean, p_by text)
 returns integer
 language sql
 immutable
 set search_path = ''
 as $$
-  select coalesce(public.ship_method_fee(p_ship), 0) * case when coalesce(p_anonymous, false) then 2 else 1 end;
+  select coalesce(public.ship_method_fee(p_ship), 0)
+         * case when coalesce(p_anonymous, false) and coalesce(p_by, 'buyer') = 'buyer' then 2 else 1 end;
 $$;
 
--- 箱の送料のうち運営の分（代理配送の、運営 → 購入者の1枚分）。出品者の分 = ship_box_fee − これ
-create or replace function public.ship_operator_fee(p_ship text, p_anonymous boolean)
+-- 箱の送料のうち運営の分（購入者の負担の代理配送の、運営 → 購入者の1枚分）。出品者の分 = ship_box_fee − これ
+create or replace function public.ship_operator_fee(p_ship text, p_anonymous boolean, p_by text)
 returns integer
 language sql
 immutable
 set search_path = ''
 as $$
-  select case when coalesce(p_anonymous, false) then coalesce(public.ship_method_fee(p_ship), 0) else 0 end;
+  select case when coalesce(p_anonymous, false) and coalesce(p_by, 'buyer') = 'buyer'
+              then coalesce(public.ship_method_fee(p_ship), 0) else 0 end;
+$$;
+
+-- 出品者の負担（出品者の負担の代理配送の、代理配送料 ＋ 運営が再発送に使う1枚分。出品者の入金額から引く）
+create or replace function public.ship_seller_charge(p_ship text, p_anonymous boolean, p_by text, p_anonymous_fee integer)
+returns integer
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when coalesce(p_anonymous, false) and p_by = 'seller'
+              then greatest(coalesce(p_anonymous_fee, 0), 0) + coalesce(public.ship_method_fee(p_ship), 0) else 0 end;
 $$;
 
 -- その箱で選べる配送方法か（決まりはここの1か所。画面は lib/shipping.ts の shipAllowed が同じ決まり）
---   ・新しい購入で選べない配送方法（レターパックプラス・知らない値）は選べない
---   ・クール便の商品が入った箱はクール ヤマト宅急便だけ。入っていない箱はクール ヤマト宅急便を選べない
+--   ・新しい購入で選べない配送方法（レターパックプラス・ヤマトの2つ・知らない値）は選べない
 --   ・郵便局留めはレターパックライトだけ
---   ・クール便の商品は代理配送にできない（冷蔵・冷凍のまま運営の送り先を通せない）
 --   ・代理配送の着払いは選べる（0035。0030 の「匿名配送は着払いなし」をやめた）
+--   ・クール便の決まりはやめた（0035。p_cool は読まない。引数は前のまま）
 --   ・配送方法を送らない前の画面（null）は、自宅などに届けるときだけ通す（送料 0）
 create or replace function public.ship_method_allowed(p_ship text, p_post_office boolean, p_anonymous boolean, p_cool boolean)
 returns boolean
@@ -111,22 +133,60 @@ language sql
 immutable
 set search_path = ''
 as $$
-  select not (coalesce(p_anonymous, false) and coalesce(p_cool, false))
-     and case
+  select case
            when p_ship is null then not coalesce(p_post_office, false)
            else public.ship_method_offered(p_ship)
-                and (p_ship = 'yamato_cool_cod') = coalesce(p_cool, false)
                 and (not coalesce(p_post_office, false) or p_ship = 'letterpack_light')
          end;
 $$;
+
+-- 出品者の負担の代理配送で、売上が 0 以上になる値段か（小計がいちばん小さいのは商品の値段だけのとき。ライトは足す1枚分と引く1枚分が
+-- 同じなので、どの配送方法でも 値段 − 手数料 − 代理配送料 ≥ 0。画面は lib/shipping.ts の proxyPriceOk）
+create or replace function public.proxy_price_ok(p_price integer, p_fee_rate numeric, p_anonymous_fee integer)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_price is null
+      or p_price - round(p_price * coalesce(p_fee_rate, 0))::integer - greatest(coalesce(p_anonymous_fee, 0), 0) >= 0;
+$$;
 revoke all on function public.ship_method_offered(text) from public, anon, authenticated;
-revoke all on function public.ship_box_fee(text, boolean) from public, anon, authenticated;
-revoke all on function public.ship_operator_fee(text, boolean) from public, anon, authenticated;
+revoke all on function public.ship_box_fee(text, boolean, text) from public, anon, authenticated;
+revoke all on function public.ship_operator_fee(text, boolean, text) from public, anon, authenticated;
+revoke all on function public.ship_seller_charge(text, boolean, text, integer) from public, anon, authenticated;
 revoke all on function public.ship_method_allowed(text, boolean, boolean, boolean) from public, anon, authenticated;
+revoke all on function public.proxy_price_ok(integer, numeric, integer) from public, anon, authenticated;
+
+-- 出品の保存: 「代理配送で送る」の商品は、出品者の率と今の代理配送料で売上が 0 以上になる値段だけ（値段か印を替えたときだけ見る。
+-- 売れた数・状態だけを替える更新は止めない。設定をあとで替えた場合は create_checkout が止める）
+create or replace function public.listings_proxy_price()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_fee integer;
+begin
+  if new.anonymous_only and new.price is not null
+     and (tg_op = 'INSERT' or new.price is distinct from old.price or not old.anonymous_only) then
+    select s.anonymous_fee into v_fee from public.site_settings s where s.id;
+    if not public.proxy_price_ok(new.price, public.seller_fee_rate(new.seller_id), v_fee) then
+      raise exception 'pantia:proxy_price_low' using errcode = '22023';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.listings_proxy_price() from public, anon, authenticated;
+create trigger listings_proxy_price before insert or update of price, anonymous_only on public.listings
+  for each row execute function public.listings_proxy_price();
 
 -- -----------------------------------------------------------------------------
--- 4. 値段の計算: 代理配送は、クール便でないどの商品でも選べる。「代理配送のみ」の商品は代理配送に決める
---   中身は 0011 のまま。代理配送の所だけ替えた（anonymous_ok は読まない）
+-- 4. 値段の計算: 代理配送は、どの商品でも選べる。出品者が「代理配送で送る」を選んだ商品は代理配送に決め、代理配送料は 0（出品者の負担）
+--   中身は 0011 のまま。代理配送の所だけ替えた（anonymous_ok・cool_shipping は読まない）。答えに anonymous_by を足した
+--   （'seller' = 出品者の負担・'buyer' = 購入者の負担・null = 代理配送でない）。箱の負担は create_checkout が箱ごとに決める
 -- -----------------------------------------------------------------------------
 create or replace function public.listing_quote(p_listing public.listings, p_opts jsonb, p_video_fee integer, p_extend_fee integer, p_anonymous_fee integer)
 returns jsonb
@@ -140,7 +200,7 @@ declare
   v_max    integer;
   v_photo  boolean := coalesce((v_opts ->> 'photo')::boolean, false);
   v_letter boolean := coalesce((v_opts ->> 'letter')::boolean, false);
-  -- 「代理配送のみ」の商品は、送られた値にかかわらず代理配送（0035）
+  -- 「代理配送で送る」の商品は、送られた値にかかわらず代理配送（0035）
   v_anon   boolean := coalesce((v_opts ->> 'anonymous')::boolean, false) or coalesce(p_listing.anonymous_only, false);
   v_video  boolean := coalesce((v_opts ->> 'video')::boolean, false);
   v_xsel   jsonb := case when coalesce(jsonb_typeof(v_opts -> 'extras'), 'null') = 'null' then '[]'::jsonb else v_opts -> 'extras' end;
@@ -164,9 +224,9 @@ begin
   if v_days > p_listing.worn_days then
     v_sur := (v_days - p_listing.worn_days) * p_extend_fee;
   end if;
-  -- クール便の商品は代理配送にできない（0035。前は出品の anonymous_ok を見ていた）
+  -- 代理配送はどの商品でも選べる（0035。前は出品の anonymous_ok を見ていた）
   if (v_photo and not p_listing.opt_photo) or (v_letter and not p_listing.opt_letter)
-     or (v_anon and p_listing.cool_shipping) or (v_video and not p_listing.opt_video) then
+     or (v_video and not p_listing.opt_video) then
     raise exception 'pantia:bad_options' using errcode = '22023';
   end if;
   -- 有料オプション（並びか → 件数 → 中身が文字か → 重なり、の順に別々に確かめる。評価の順に頼らない）
@@ -192,10 +252,12 @@ begin
     raise exception 'pantia:bad_options' using errcode = '22023';
   end if;
   if v_video then v_vfee := p_video_fee; end if;
-  if v_anon then v_afee := p_anonymous_fee; end if;
+  -- 購入者の負担の代理配送だけ、購入者が代理配送料を払う（出品者の負担は create_checkout が入金額から引く）
+  if v_anon and not coalesce(p_listing.anonymous_only, false) then v_afee := p_anonymous_fee; end if;
   v_sub := p_listing.price + v_sur + v_vfee + v_xfee;
   return jsonb_build_object(
     'worn_days', v_days, 'photo', v_photo, 'letter', v_letter, 'anonymous', v_anon, 'video', v_video,
+    'anonymous_by', case when coalesce(p_listing.anonymous_only, false) then 'seller' when v_anon then 'buyer' end,
     'base_price', p_listing.price, 'worn_surcharge', v_sur, 'video_fee', v_vfee, 'anonymous_fee', v_afee,
     'extras', v_extras, 'extras_fee', v_xfee,
     'subtotal', v_sub, 'total', v_sub + v_afee
@@ -205,10 +267,32 @@ $$;
 revoke all on function public.listing_quote(public.listings, jsonb, integer, integer, integer) from public, anon, authenticated;
 
 -- -----------------------------------------------------------------------------
--- 5. 箱の料金を移す部品: 送料のうち運営の分も一緒に移す（0032 の中身に運営の分を足した。引数・戻り値・権限は同じ）
+-- 5. 箱の料金を移す部品: 送料のうち運営の分と、出品者の負担も一緒に移す（0032 の中身に足した。引数・戻り値の型・権限は同じ）
 -- -----------------------------------------------------------------------------
--- 移す先に料金を足し（合計・手数料・売上を出し直す）、監査ログを残す。移した額 {shipping, operator, anonymous} を返す。
--- operator は shipping のうち運営の分。移す元の行は呼ぶ側が直す（trigger は new を書き換え、mark_group_paid は行を書き換える）
+-- 移す先: 同じ箱の取引中の注文のうち最初の1件（0032 のまま）。出品者の負担だけが付いた注文（着払いの代理配送）も移す元にする
+create or replace function public.box_fee_target(p_from public.orders)
+returns public.orders
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_to public.orders;
+begin
+  select * into v_to from public.orders o
+  where o.shipment_id = p_from.shipment_id and o.id <> p_from.id and o.status in ('paid', 'preparing', 'shipped')
+    and (p_from.shipping_fee > 0 or p_from.seller_charge > 0
+         or (p_from.anonymous_fee > 0 and o.anonymous and o.anonymous_fee = 0))
+  order by o.created_at, o.order_no
+  limit 1
+  for update;
+  return v_to;
+end;
+$$;
+revoke all on function public.box_fee_target(public.orders) from public, anon, authenticated;
+
+-- 移す先に料金を足し（合計・手数料・売上を出し直す）、監査ログを残す。移した額 {shipping, operator, anonymous, seller_charge, waived}
+-- を返す。operator は shipping のうち運営の分。出品者の負担は、移す先の売上が 0 を下回らない所まで移し、残り（waived）は運営がかぶる。
+-- 移す元の行は呼ぶ側が直す（trigger は new を書き換え、mark_group_paid は行を書き換える。出品者の負担は移した分もかぶった分も 0 にする）
 create or replace function public.box_fee_give(p_actor uuid, p_from public.orders, p_to public.orders, p_via text)
 returns jsonb
 language plpgsql
@@ -218,19 +302,27 @@ declare
   v_ship  integer := greatest(coalesce(p_from.shipping_fee, 0), 0);
   v_op    integer := least(greatest(coalesce(p_from.shipping_fee_operator, 0), 0), greatest(coalesce(p_from.shipping_fee, 0), 0));
   v_anon  integer := case when p_to.anonymous and p_to.anonymous_fee = 0 then greatest(coalesce(p_from.anonymous_fee, 0), 0) else 0 end;
+  v_want  integer := greatest(coalesce(p_from.seller_charge, 0), 0);
+  v_chg   integer := 0;
   v_money jsonb;
 begin
   if p_to.id is null or p_to.shipment_id is distinct from p_from.shipment_id or p_to.id = p_from.id then
-    return jsonb_build_object('shipping', 0, 'operator', 0, 'anonymous', 0);
+    return jsonb_build_object('shipping', 0, 'operator', 0, 'anonymous', 0, 'seller_charge', 0, 'waived', 0);
   end if;
-  if v_ship > 0 or v_anon > 0 then
+  if v_ship > 0 or v_anon > 0 or v_want > 0 then
     -- 手数料と売上は、出品者の分の送料で出す
     v_money := public.order_money(p_to.subtotal, (p_to.shipping_fee + v_ship) - (p_to.shipping_fee_operator + v_op),
                                   p_to.fee_rate, p_to.shipping_fee_to);
+    -- 出品者の負担は、移す先の売上が 0 を下回らない所まで（同じ箱は同じ出品者なので、出品者の負担のまま移す）
+    if v_want > 0 then
+      v_chg := least(v_want, greatest((v_money ->> 'seller_net')::integer - p_to.seller_charge, 0));
+    end if;
     update public.orders
     set shipping_fee = shipping_fee + v_ship, shipping_fee_operator = shipping_fee_operator + v_op,
         anonymous_fee = anonymous_fee + v_anon, total = total + v_ship + v_anon,
-        fee = (v_money ->> 'fee')::integer, seller_net = (v_money ->> 'seller_net')::integer
+        seller_charge = seller_charge + v_chg,
+        anonymous_by = case when v_want > 0 then 'seller' else anonymous_by end,
+        fee = (v_money ->> 'fee')::integer, seller_net = (v_money ->> 'seller_net')::integer - (p_to.seller_charge + v_chg)
     where id = p_to.id;
     if v_ship > 0 then
       perform public.audit(p_actor, 'order.shipping_moved', 'order', p_from.id::text,
@@ -242,13 +334,19 @@ begin
         jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
                            'anonymous_fee', v_anon, 'via', p_via));
     end if;
+    if v_want > 0 then
+      perform public.audit(p_actor, 'order.seller_charge_moved', 'order', p_from.id::text,
+        jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
+                           'seller_charge', v_chg, 'waived', v_want - v_chg, 'via', p_via));
+    end if;
   end if;
-  return jsonb_build_object('shipping', v_ship, 'operator', case when v_ship > 0 then v_op else 0 end, 'anonymous', v_anon);
+  return jsonb_build_object('shipping', v_ship, 'operator', case when v_ship > 0 then v_op else 0 end, 'anonymous', v_anon,
+                            'seller_charge', v_chg, 'waived', v_want - v_chg);
 end;
 $$;
 revoke all on function public.box_fee_give(uuid, public.orders, public.orders, text) from public, anon, authenticated;
 
--- 取り消しと箱の料金（0032 の中身に運営の分を足した。trigger そのものは 0030 のまま）
+-- 取り消しと箱の料金（0032 の中身に、運営の分と出品者の負担を足した。trigger そのものは 0030 のまま）
 create or replace function public.orders_shipping_on_cancel()
 returns trigger
 language plpgsql
@@ -261,18 +359,19 @@ declare
   v_money jsonb;
 begin
   if new.status = 'cancelled' and old.status in ('paid', 'preparing', 'shipped') and new.needs_refund
-     and (old.shipping_fee > 0 or old.anonymous_fee > 0) then
+     and (old.shipping_fee > 0 or old.anonymous_fee > 0 or old.seller_charge > 0) then
     v_to := public.box_fee_target(old);
     if v_to.id is not null then
       v_mv := public.box_fee_give((select auth.uid()), old, v_to, 'cancel');
-      -- 取り消す注文: 移した料金を除いた額を返金する
+      -- 取り消す注文: 移した料金を除いた額を返金する。出品者の負担は、移した分もかぶった分も外す
       new.shipping_fee := old.shipping_fee - (v_mv ->> 'shipping')::integer;
       new.shipping_fee_operator := old.shipping_fee_operator - (v_mv ->> 'operator')::integer;
       new.anonymous_fee := old.anonymous_fee - (v_mv ->> 'anonymous')::integer;
+      new.seller_charge := old.seller_charge - (v_mv ->> 'seller_charge')::integer - (v_mv ->> 'waived')::integer;
       new.total := new.subtotal + new.anonymous_fee + new.shipping_fee;
       v_money := public.order_money(new.subtotal, new.shipping_fee - new.shipping_fee_operator, new.fee_rate, new.shipping_fee_to);
       new.fee := (v_money ->> 'fee')::integer;
-      new.seller_net := (v_money ->> 'seller_net')::integer;
+      new.seller_net := (v_money ->> 'seller_net')::integer - new.seller_charge;
     end if;
   end if;
   return new;
@@ -281,8 +380,11 @@ $$;
 revoke all on function public.orders_shipping_on_cancel() from public, anon, authenticated;
 
 -- -----------------------------------------------------------------------------
--- 6. 買う: 箱の送料（代理配送のライトは2枚）と運営の分を、箱の最初の注文に付ける。画面に出した送料を確かめる
---   中身は 0032 のまま。替えたのは、物ごとの "ship_fee" を受ける所・箱の送料と運営の分・order_money に渡す送料だけ
+-- 6. 買う: 箱の料金（送料・運営の分・代理配送料・出品者の負担）を箱の1件に付ける。画面に出した送料を確かめる。手数料は出品者ごとの率
+--   中身は 0032 のまま。替えたのは、物ごとの "ship_fee" を受ける所・箱の負担（anonymous_by）・箱の料金・料金を付ける注文・手数料の率・
+--   クール便の決まりを外した所だけ
+--   料金を付ける注文: 購入者の負担と直接配送は箱の最初の物（0030・0032 のまま）。出品者の負担は、箱の中で小計がいちばん大きい物
+--   （同じなら先の物。売上が 0 を下回りにくい物に付ける。それでも下回れば pantia:proxy_net で止める）
 --   p_items: [{"listing_id", "options", "ship": "letterpack_light" など, "ship_fee": 画面に出した箱の送料}]
 -- -----------------------------------------------------------------------------
 create or replace function public.create_checkout(p_buyer uuid, p_items jsonb, p_method text, p_address jsonb)
@@ -320,7 +422,7 @@ declare
   v_qs      jsonb[] := '{}';
   v_ships   text[] := '{}';
   v_keys    text[] := '{}';
-  v_boxes   jsonb := '{}'::jsonb;  -- 箱の鍵（出品者:代理配送か）→ {id, ship, ship_fee, cool, anon, charged}
+  v_boxes   jsonb := '{}'::jsonb;  -- 箱の鍵（出品者:代理配送か）→ {id, ship, ship_fee, anon, by, first, max_i, max_sub}
   v_box     jsonb;
   v_r       record;
   v_k       text;
@@ -329,6 +431,12 @@ declare
   v_sfee    integer;
   v_sop     integer;
   v_afee    integer;
+  v_chg     integer;
+  v_by      text;
+  v_rate    numeric;
+  v_net     integer;
+  v_carry   integer;
+  v_n       integer := 0;
   i         integer;
 begin
   select * into v_set from public.site_settings where id;
@@ -400,19 +508,26 @@ begin
     -- 「代理配送のみ」の商品は、ここで代理配送になる（listing_quote。0035）
     v_q := public.listing_quote(v_l, v_item -> 'options', v_set.video_fee, v_set.extend_fee_per_day, v_set.anonymous_fee);
     v_ship := v_item ->> 'ship';
+    v_n := v_n + 1;
+    v_sub := (v_q ->> 'subtotal')::integer;
     v_k := v_l.seller_id::text || ':' || ((v_q ->> 'anonymous')::boolean)::text;
     if v_boxes ? v_k then
       -- 同じ箱の物は同じ配送方法・同じ送料の見せ方
       if (v_boxes -> v_k ->> 'ship') is distinct from v_ship or (v_boxes -> v_k -> 'ship_fee') <> v_shown then
         raise exception 'pantia:bad_ship' using errcode = '22023';
       end if;
-      if v_l.cool_shipping then
-        v_boxes := jsonb_set(v_boxes, array[v_k, 'cool'], 'true'::jsonb);
+      -- 出品者が「代理配送で送る」を選んだ商品が1つでもあれば、その箱は出品者の負担
+      if (v_q ->> 'anonymous_by') = 'seller' then
+        v_boxes := jsonb_set(v_boxes, array[v_k, 'by'], '"seller"'::jsonb);
+      end if;
+      if v_sub > (v_boxes -> v_k ->> 'max_sub')::integer then
+        v_boxes := jsonb_set(jsonb_set(v_boxes, array[v_k, 'max_i'], to_jsonb(v_n)), array[v_k, 'max_sub'], to_jsonb(v_sub));
       end if;
     else
       v_boxes := v_boxes || jsonb_build_object(v_k, jsonb_build_object(
-        'id', gen_random_uuid(), 'ship', v_ship, 'ship_fee', v_shown, 'cool', v_l.cool_shipping,
-        'anon', (v_q ->> 'anonymous')::boolean, 'charged', false));
+        'id', gen_random_uuid(), 'ship', v_ship, 'ship_fee', v_shown,
+        'anon', (v_q ->> 'anonymous')::boolean, 'by', v_q -> 'anonymous_by',
+        'first', v_n, 'max_i', v_n, 'max_sub', v_sub));
     end if;
     v_ls := array_append(v_ls, v_l);
     v_qs := array_append(v_qs, v_q);
@@ -423,10 +538,10 @@ begin
   -- 箱ごとの配送方法の決まり（public.ship_method_allowed の1か所）と、画面に出した送料（0035）
   for v_r in select key, value from jsonb_each(v_boxes) loop
     if not coalesce(public.ship_method_allowed(v_r.value ->> 'ship', v_deliv = 'post_office',
-                                                (v_r.value ->> 'anon')::boolean, (v_r.value ->> 'cool')::boolean), false) then
+                                                (v_r.value ->> 'anon')::boolean, false), false) then
       raise exception 'pantia:bad_ship' using errcode = '22023';
     end if;
-    v_sfee := public.ship_box_fee(v_r.value ->> 'ship', (v_r.value ->> 'anon')::boolean);
+    v_sfee := public.ship_box_fee(v_r.value ->> 'ship', (v_r.value ->> 'anon')::boolean, v_r.value ->> 'by');
     if (v_r.value -> 'ship_fee') = 'null'::jsonb then
       -- 前の画面は代理配送の送料を1枚分で見せていた。2枚分を取らないよう、その箱は受けない
       if (v_r.value ->> 'anon')::boolean and v_sfee > 0 then
@@ -437,31 +552,41 @@ begin
     end if;
   end loop;
 
-  -- 2回目: 注文を作る。送料（運営の分も）と代理配送料は箱の最初の注文にだけ付ける（0030・0032）
+  -- 2回目: 注文を作る。箱の料金（送料・運営の分・代理配送料・出品者の負担）は箱の1件にだけ付ける（0030・0032・0035）
   for i in 1 .. coalesce(array_length(v_ls, 1), 0) loop
     v_l := v_ls[i];
     v_q := v_qs[i];
     v_k := v_keys[i];
     v_box := v_boxes -> v_k;
     v_ship := v_ships[i];
-    if (v_box ->> 'charged')::boolean then
+    v_by := v_box ->> 'by';
+    v_carry := case when v_by = 'seller' then (v_box ->> 'max_i')::integer else (v_box ->> 'first')::integer end;
+    if i <> v_carry then
       v_sfee := 0;
       v_sop := 0;
       v_afee := 0;
+      v_chg := 0;
     else
-      v_sfee := public.ship_box_fee(v_ship, (v_q ->> 'anonymous')::boolean);
-      v_sop := public.ship_operator_fee(v_ship, (v_q ->> 'anonymous')::boolean);
-      v_afee := (v_q ->> 'anonymous_fee')::integer;
-      v_boxes := jsonb_set(v_boxes, array[v_k, 'charged'], 'true'::jsonb);
+      v_sfee := public.ship_box_fee(v_ship, (v_box ->> 'anon')::boolean, v_by);
+      v_sop := public.ship_operator_fee(v_ship, (v_box ->> 'anon')::boolean, v_by);
+      -- 代理配送料: 購入者の負担なら購入者の決済に、出品者の負担なら出品者の負担（seller_charge）に入れる
+      v_afee := case when (v_box ->> 'anon')::boolean and coalesce(v_by, 'buyer') = 'buyer' then v_set.anonymous_fee else 0 end;
+      v_chg := public.ship_seller_charge(v_ship, (v_box ->> 'anon')::boolean, v_by, v_set.anonymous_fee);
     end if;
     v_sub := (v_q ->> 'subtotal')::integer;
-    -- 手数料と売上（送料は出品者の分だけを渡す。代理配送料と運営の分の送料は入れない）
-    v_money := public.order_money(v_sub, v_sfee - v_sop, v_set.fee_rate, public.shipping_fee_to());
+    -- 手数料は出品者ごとの率（0034）。売上は送料のうち出品者の分を足し、出品者の負担を引く（代理配送料と運営の分の送料は入れない）
+    v_rate := public.seller_fee_rate(v_l.seller_id);
+    v_money := public.order_money(v_sub, v_sfee - v_sop, v_rate, public.shipping_fee_to());
+    v_net := (v_money ->> 'seller_net')::integer - v_chg;
+    if v_net < 0 then
+      raise exception 'pantia:proxy_net' using errcode = '22023';
+    end if;
     begin
       insert into public.orders (
         group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge,
         options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee_rate, fee, seller_net, anonymous, single_stock,
-        payment_method, expires_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator
+        payment_method, expires_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator,
+        anonymous_by, seller_charge
       ) values (
         v_group, p_buyer, v_l.seller_id, v_l.id, v_l.title, v_l.category, v_l.image_paths[1], v_l.price,
         (v_q ->> 'worn_days')::smallint, (v_q ->> 'worn_surcharge')::integer,
@@ -469,9 +594,10 @@ begin
                            'anonymous', v_q -> 'anonymous', 'video', v_q -> 'video', 'extras', v_q -> 'extras'),
         (v_q ->> 'video_fee')::integer, v_afee, (v_q ->> 'extras_fee')::integer,
         v_sub, v_sub + v_afee + v_sfee,
-        v_set.fee_rate, (v_money ->> 'fee')::integer, (v_money ->> 'seller_net')::integer,
+        v_rate, (v_money ->> 'fee')::integer, v_net,
         (v_q ->> 'anonymous')::boolean, v_l.stock_mode = 'single',
-        p_method, v_expires, v_deliv, (v_box ->> 'id')::uuid, v_ship, v_sfee, public.shipping_fee_to(), v_sop
+        p_method, v_expires, v_deliv, (v_box ->> 'id')::uuid, v_ship, v_sfee, public.shipping_fee_to(), v_sop,
+        case when (v_q ->> 'anonymous')::boolean then coalesce(v_by, 'buyer') end, v_chg
       ) returning id, order_no into v_order, v_no;
     exception when unique_violation then
       raise exception 'pantia:reserved';
@@ -529,7 +655,7 @@ revoke all on function public.create_checkout(uuid, jsonb, text, jsonb) from pub
 grant execute on function public.create_checkout(uuid, jsonb, text, jsonb) to service_role;
 
 -- -----------------------------------------------------------------------------
--- 7. 入金: 遅れた入金で箱の料金を移すとき、運営の分も一緒に移す（0032 の中身に運営の分を足した。引数・権限は同じ）
+-- 7. 入金: 遅れた入金で箱の料金を移すとき、運営の分と出品者の負担も一緒に移す（0032 の中身に足した。引数・権限は同じ）
 -- -----------------------------------------------------------------------------
 create or replace function public.mark_group_paid(p_group uuid, p_ref text, p_amount integer)
 returns text
@@ -548,6 +674,7 @@ declare
   v_ship   integer;
   v_op     integer;
   v_anon   integer;
+  v_chg    integer;
 begin
   perform 1 from public.orders where group_id = p_group for update;
   if not found then
@@ -615,12 +742,12 @@ begin
 
   -- 0032: 遅れた入金で返金になった（入金前に取り消し済みの）注文に箱の料金が付いていて、同じ箱に入金で支払い済みになった
   -- 注文があれば、料金をそちらへ移す（返金はその分だけ減る）。移す先が無ければ、料金ごと返金する（今までどおり）。
-  -- 0035: 送料のうち運営の分も一緒に移す
+  -- 0035: 送料のうち運営の分と、出品者の負担も一緒に移す（出品者の負担は、移した分もかぶった分も移す元から外す）
   if v_result = 'refund_needed' then
     for v_o in
       select * from public.orders
       where group_id = p_group and status = 'cancelled' and needs_refund and paid_at is null and refunded_at is null
-        and (shipping_fee > 0 or anonymous_fee > 0)
+        and (shipping_fee > 0 or anonymous_fee > 0 or seller_charge > 0)
       order by order_no
     loop
       v_to := public.box_fee_target(v_o);
@@ -629,13 +756,15 @@ begin
         v_ship := (v_mv ->> 'shipping')::integer;
         v_op := (v_mv ->> 'operator')::integer;
         v_anon := (v_mv ->> 'anonymous')::integer;
-        if v_ship > 0 or v_anon > 0 then
+        v_chg := (v_mv ->> 'seller_charge')::integer + (v_mv ->> 'waived')::integer;
+        if v_ship > 0 or v_anon > 0 or v_chg > 0 then
           v_money := public.order_money(v_o.subtotal, (v_o.shipping_fee - v_ship) - (v_o.shipping_fee_operator - v_op),
                                         v_o.fee_rate, v_o.shipping_fee_to);
           update public.orders
           set shipping_fee = shipping_fee - v_ship, shipping_fee_operator = shipping_fee_operator - v_op,
               anonymous_fee = anonymous_fee - v_anon, total = total - v_ship - v_anon,
-              fee = (v_money ->> 'fee')::integer, seller_net = (v_money ->> 'seller_net')::integer
+              seller_charge = seller_charge - v_chg,
+              fee = (v_money ->> 'fee')::integer, seller_net = (v_money ->> 'seller_net')::integer - (v_o.seller_charge - v_chg)
           where id = v_o.id;
         end if;
       end if;
@@ -668,7 +797,8 @@ $$;
 revoke all on function public.refund_notice(public.orders, public.orders) from public, anon, authenticated;
 
 -- -----------------------------------------------------------------------------
--- 9. 集計: 出品者の売上は出品者の分の送料だけ、運営の受け取りに運営の分の送料を足す（0031 の中身のまま。その所だけ替えた）
+-- 9. 集計: 出品者の売上は出品者の分の送料だけ、運営の受け取りに運営の分の送料と出品者の負担を足す（0031 の中身のまま。その所だけ替えた）
+--   出品者の売上（sales）は 小計 ＋ 出品者の分の送料。手数料後（net_month = seller_net）は出品者の負担を引いた額
 -- -----------------------------------------------------------------------------
 create or replace function public.admin_dashboard(p_admin uuid, p_months integer default 6)
 returns jsonb
@@ -692,8 +822,8 @@ begin
     'sales_month',       (select coalesce(sum(total), 0) from paid where paid_at >= v_month),
     'sales_prev',        (select coalesce(sum(total), 0) from paid where paid_at >= v_prev and paid_at < v_month),
     -- 運営の受け取り = 手数料 ＋ 代理配送料 ＋ 送料の行き先が運営の送料（0031。'seller_fee' の送料の手数料は fee に入っている）
-    --   ＋ 代理配送の送料のうち運営の分（0035。運営から購入者へ送る1枚分）
-    'fee_month',         (select coalesce(sum(fee + anonymous_fee
+    --   ＋ 代理配送の送料のうち運営の分（0035。運営から購入者へ送る1枚分）＋ 出品者の負担（0035。代理配送料と再発送の1枚分）
+    'fee_month',         (select coalesce(sum(fee + anonymous_fee + seller_charge
                                               + case when shipping_fee_to = 'operator' then shipping_fee else shipping_fee_operator end), 0)
                           from paid where paid_at >= v_month),
     'trades_month',      (select count(*) from paid where paid_at >= v_month),

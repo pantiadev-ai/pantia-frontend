@@ -1,15 +1,19 @@
 /* 配送方法と受け取り方（郵便局留め）・代理配送。先方の依頼 2026-12-20、配送仕様書 2026-12-21 改訂。
-   ・送料の値は DB の public.ship_method_fee・ship_box_fee・ship_operator_fee と同じ（supabase/migrations/20261220000030・
-     20261221000035・postcheck 37・43・tests/unit/shipping.test.ts）。注文の額は DB が配送方法から決める。画面の値は見せるためと、
-     画面に出した額を DB に確かめさせるため（create_checkout の "ship_fee"）に使う。
+   ・送料の値は DB の public.ship_method_fee・ship_box_fee・ship_operator_fee・ship_seller_charge と同じ（supabase/migrations/
+     20261220000030・20261221000035・postcheck 37・43・tests/unit/shipping.test.ts）。注文の額は DB が配送方法から決める。画面の値は
+     見せるためと、画面に出した額を DB に確かめさせるため（create_checkout の "ship_fee"）に使う。
    ・「代理配送」は DB の匿名配送（orders.anonymous・site_settings.anonymous_fee）のこと。画面と文の名前は「代理配送」にそろえる。
-   ・選べるかの決まりは shipAllowed の1か所（DB の public.ship_method_allowed と同じ）:
-     レターパックプラスは新しい購入で選べない（社長 2026-12-21「レターパックプラスはなくしていい」）／
-     郵便局留めはレターパックライトだけ／代理配送は着払いも選べる（0035）／
-     クール便の商品が入った箱はクール ヤマト宅急便だけ（代理配送・郵便局留めとは一緒に選べない）。
-   ・代理配送＋ライトの送料は2枚分（出品者 → 運営・運営 → 購入者）。出品者の売上に入るのは1枚分、もう1枚分は運営の受け取り
-     （boxShipFee・operatorShipFee）。代理配送＋着払いは、出品者が運営の送り先へ着払いで送る（【仮】社長に聞いている。
-     出品者への一言は SELLER_PROXY_COD_NOTE の1か所）。
+   ・新しい購入で選べる配送方法は、ゆうパック着払いとレターパックライトの2つ（社長 2026-12-21「レターパックプラスはなくしていい」
+     「レターパックとゆうパックの郵便局サービスだけでまとめる」「クール便をやめる」）。ほかの値は古い注文の表示のためだけに残す。
+   ・選べるかの決まりは shipAllowed の1か所（DB の public.ship_method_allowed と同じ）: 郵便局留めはレターパックライトだけ／
+     代理配送は着払いも選べる（0035）。クール便の決まりは無い（listings.cool_shipping は読まない）。
+   ・代理配送の負担（ProxyBy。DB の orders.anonymous_by。箱に1回）:
+       "buyer"  出品者が代理配送を選んでいない商品で、購入者が選んだ。購入者が 代理配送料 ＋ 送料2枚分（ライトは 860）を払う。
+                送料のうち1枚分は出品者の売上、もう1枚分（運営 → 購入者）は運営の受け取り
+       "seller" 出品者が出品のときに「代理配送で送る」を選んだ商品（listings.anonymous_only）が箱に1つでもある。購入者は直接配送と
+                同じ額（ライト 430・着払い 0）だけ。代理配送料と2枚目の送料は出品者の入金額から引く（sellerCharge）
+     社長 2026-12-21「代理配送は、出品者が希望するときは出品するときにそれを選択して出品し、負担は出品者側、出品側がつけていない
+     場合は購入者が負担する形とする」
    ・発送のまとまり（箱）= 1回の購入 × 出品者 × 代理配送か。送料と代理配送料は箱に1回（DB の create_checkout。
      代理配送料は 0032）。画面の合計は chargeByBox・boxedTotal・boxShipFee で同じ付け方にする。
    ・取り消しで箱の料金が同じ箱の残りへ移る決まりは boxFeeMove（DB の public.box_fee_target・box_fee_give と同じ）。
@@ -20,6 +24,8 @@ import { orderNo, yen } from "./format.ts";
 
 export type ShipMethod = "yupack_cod" | "letterpack_plus" | "letterpack_light" | "yamato_cod" | "yamato_cool_cod";
 export type Delivery = "home" | "post_office";
+/** 代理配送の負担（DB の orders.anonymous_by） */
+export type ProxyBy = "buyer" | "seller";
 
 export type ShipMethodInfo = {
   value: ShipMethod;
@@ -29,24 +35,24 @@ export type ShipMethodInfo = {
   fee: number;
   /** 着払い（受け取りのときに購入者が配送会社へ払う） */
   cod: boolean;
-  /** 新しい購入で選べるか（レターパックプラスは古い注文の表示のためだけに残す） */
+  /** 新しい購入で選べるか（ほかは古い注文の表示のためだけに残す） */
   offered: boolean;
 };
 
-// 並びと名前は先方の文のとおり。レターパックプラスは古い注文の表示のためだけに残す（選べない）
+// 並びと名前は先方の文のとおり。選べない物は古い注文の表示のためだけに残す
 export const SHIP_METHODS: readonly ShipMethodInfo[] = [
   { value: "yupack_cod", carrier: "japanpost", label: "日本郵便 送料着払いゆうパック", fee: 0, cod: true, offered: true },
   { value: "letterpack_plus", carrier: "japanpost", label: "日本郵便 レターパックプラス（4kg以内）", fee: 600, cod: false, offered: false },
   { value: "letterpack_light", carrier: "japanpost", label: "日本郵便 レターパックライト（厚さ3cm以内・4kg以内）", fee: 430, cod: false, offered: true },
-  { value: "yamato_cod", carrier: "yamato", label: "ヤマト［送料着払い］ヤマト宅急便", fee: 0, cod: true, offered: true },
-  { value: "yamato_cool_cod", carrier: "yamato", label: "ヤマト［送料着払い］クール ヤマト宅急便", fee: 0, cod: true, offered: true },
+  { value: "yamato_cod", carrier: "yamato", label: "ヤマト［送料着払い］ヤマト宅急便", fee: 0, cod: true, offered: false },
+  { value: "yamato_cool_cod", carrier: "yamato", label: "ヤマト［送料着払い］クール ヤマト宅急便", fee: 0, cod: true, offered: false },
 ];
 
 /** 新しい購入で選べる配送方法 */
 export const OFFERED_SHIP_METHODS: readonly ShipMethodInfo[] = SHIP_METHODS.filter((m) => m.offered);
 export const SHIP_VALUES = OFFERED_SHIP_METHODS.map((m) => m.value) as [ShipMethod, ...ShipMethod[]];
 
-/** 配送方法の中身（古い注文のレターパックプラスも返す。表示のため） */
+/** 配送方法の中身（古い注文の選べない方法も返す。表示のため） */
 export function shipMethodOf(v: unknown): ShipMethodInfo | null {
   return SHIP_METHODS.find((m) => m.value === v) ?? null;
 }
@@ -60,56 +66,68 @@ export const PROXY_NAME = "代理配送";
 export const PROXY_FEE_NAME = "代理配送料";
 /** 着払いの一言（購入の画面・カート・商品の詳細） */
 export const COD_NOTE = "受取時に別途送料がかかります";
+/** 出品の画面の選択肢の名前（listings.anonymous_only） */
+export const PROXY_CHOICE_BUYER = "購入者の希望に合わせる";
+export const PROXY_CHOICE_SELLER = "代理配送で送る（費用は出品者の負担）";
+/** 代理配送の負担の決まりの一言（規約・ヘルプ・購入の流れ・商品の詳細・出品の画面で同じ文。額は書かない） */
+export const PROXY_BURDEN_RULE =
+  "出品者が出品のときに「代理配送で送る」を選んだ商品は、代理配送の費用（代理配送料と、運営からお届け先への送料）を出品者が負担します。" +
+  "そうでない商品で購入者が代理配送を選んだときは、購入者の負担です";
 
-/** 箱の送料（DB の public.ship_box_fee と同じ）。代理配送で送料のかかる方法は2枚分。着払い・配送方法なしは 0 */
-export function boxShipFee(value: unknown, anonymous: boolean): number {
-  const m = shipMethodOf(value);
-  if (!m) return 0;
-  return m.fee * (anonymous ? 2 : 1);
+function by(p: ProxyBy | null | undefined): ProxyBy {
+  return p === "seller" ? "seller" : "buyer";
 }
 
-/** 箱の送料のうち運営の分（DB の public.ship_operator_fee と同じ。代理配送の、運営 → 購入者の1枚分） */
-export function operatorShipFee(value: unknown, anonymous: boolean): number {
+/** 箱の送料（購入者が払う額。DB の public.ship_box_fee と同じ）。購入者の負担の代理配送で送料のかかる方法は2枚分、
+    出品者の負担は1枚分。着払い・配送方法なしは 0 */
+export function boxShipFee(value: unknown, anonymous: boolean, proxyBy: ProxyBy | null = "buyer"): number {
   const m = shipMethodOf(value);
-  return m && anonymous ? m.fee : 0;
+  if (!m) return 0;
+  return m.fee * (anonymous && by(proxyBy) === "buyer" ? 2 : 1);
+}
+
+/** 箱の送料のうち運営の分（DB の public.ship_operator_fee と同じ。購入者の負担の代理配送の、運営 → 購入者の1枚分） */
+export function operatorShipFee(value: unknown, anonymous: boolean, proxyBy: ProxyBy | null = "buyer"): number {
+  const m = shipMethodOf(value);
+  return m && anonymous && by(proxyBy) === "buyer" ? m.fee : 0;
 }
 
 /** 箱の送料のうち出品者の分（売上に足す額） */
-export function sellerShipFee(value: unknown, anonymous: boolean): number {
-  return boxShipFee(value, anonymous) - operatorShipFee(value, anonymous);
+export function sellerShipFee(value: unknown, anonymous: boolean, proxyBy: ProxyBy | null = "buyer"): number {
+  return boxShipFee(value, anonymous, proxyBy) - operatorShipFee(value, anonymous, proxyBy);
 }
 
-/** 発送のまとまり（箱）の中身。代理配送の物か・クール便の商品が入っているか */
-export type ShipUnit = { anonymous: boolean; cool: boolean };
+/** 出品者の負担（DB の public.ship_seller_charge と同じ。出品者の負担の代理配送の、代理配送料 ＋ 運営が再発送に使う1枚分。
+    出品者の入金額から引く） */
+export function sellerCharge(value: unknown, anonymous: boolean, proxyBy: ProxyBy | null, proxyFee: number): number {
+  if (!anonymous || proxyBy !== "seller") return 0;
+  return Math.max(proxyFee, 0) + (shipMethodOf(value)?.fee ?? 0);
+}
+
+/** 購入者が払う代理配送料（購入者の負担のときだけ） */
+export function buyerProxyFee(anonymous: boolean, proxyBy: ProxyBy | null, proxyFee: number): number {
+  return anonymous && by(proxyBy) === "buyer" ? proxyFee : 0;
+}
+
+/** 箱の負担（箱の物のうち、出品者が「代理配送で送る」を選んだ物が1つでもあれば出品者の負担） */
+export function boxProxyBy(anonymousOnly: readonly boolean[]): ProxyBy {
+  return anonymousOnly.some(Boolean) ? "seller" : "buyer";
+}
 
 /** 郵便局留めで選べる配送方法（着払いは、受け取られずに戻ったときの運賃の負担が決まらないので出さない） */
 export const POST_OFFICE_SHIPS: readonly ShipMethod[] = ["letterpack_light"];
 
-/** その箱で選べる配送方法か（決まりはここの1か所。DB の public.ship_method_allowed と同じ） */
-export function shipAllowed(value: unknown, delivery: Delivery, unit: ShipUnit): boolean {
+/** その箱で選べる配送方法か（決まりはここの1か所。DB の public.ship_method_allowed と同じ。代理配送かどうかでは変わらない） */
+export function shipAllowed(value: unknown, delivery: Delivery): boolean {
   const m = shipMethodOf(value);
   if (!m || !m.offered) return false;
-  // クール便の商品は代理配送にできない（冷蔵・冷凍のまま運営の送り先を通せない）
-  if (unit.anonymous && unit.cool) return false;
-  // クール便の商品が入った箱はクール ヤマト宅急便だけ。入っていない箱はクールを選べない
-  if (unit.cool !== (m.value === "yamato_cool_cod")) return false;
   if (delivery === "post_office" && !POST_OFFICE_SHIPS.includes(m.value)) return false;
   return true;
 }
 
-/** 箱ごとに選べる配送方法（購入の画面の選択肢） */
-export function shipMethodsFor(delivery: Delivery, unit: ShipUnit): ShipMethodInfo[] {
-  return OFFERED_SHIP_METHODS.filter((m) => shipAllowed(m.value, delivery, unit));
-}
-
-/** 選べる配送方法が1つもない箱の理由（購入の画面に出す）。選べるなら null */
-export function shipBlockReason(delivery: Delivery, unit: ShipUnit): string | null {
-  if (shipMethodsFor(delivery, unit).length > 0) return null;
-  const po = delivery === "post_office";
-  const what = [unit.anonymous ? PROXY_NAME : null, po ? "郵便局留め" : null].filter(Boolean).join("・");
-  const home = "受け取り方を「自宅などで受け取る」にする";
-  const fix = unit.anonymous && po ? `商品のページで${PROXY_NAME}を外し、${home}` : unit.anonymous ? `商品のページで${PROXY_NAME}を外す` : home;
-  return `クール便の商品は、クール ヤマト宅急便（送料着払い）だけで送ります。${what}とは一緒に選べません。${fix}と買えます。`;
+/** 選べる配送方法（購入の画面の選択肢） */
+export function shipMethodsFor(delivery: Delivery): ShipMethodInfo[] {
+  return OFFERED_SHIP_METHODS.filter((m) => shipAllowed(m.value, delivery));
 }
 
 /** 購入の画面の選択肢の名前（代理配送の箱は「代理配送＋」を頭に付ける） */
@@ -117,10 +135,13 @@ export function shipChoiceLabel(m: ShipMethodInfo, anonymous: boolean): string {
   return anonymous ? `${PROXY_NAME}＋${m.label}` : m.label;
 }
 
-/** 送料の書き方（購入の画面の選択肢・注文の詳細）。代理配送のライトは2枚分と書く */
-export function shipFeeText(m: ShipMethodInfo, anonymous = false): string {
+/** 送料の書き方（購入の画面の選択肢・注文の詳細）。購入者の負担の代理配送のライトは2枚分と書く */
+export function shipFeeText(m: ShipMethodInfo, anonymous = false, proxyBy: ProxyBy | null = "buyer"): string {
   if (m.cod) return `送料 ${yen(0)}（着払い。${COD_NOTE}）`;
-  if (anonymous) return `送料 ${yen(boxShipFee(m.value, true))}（${yen(m.fee)} × 2枚。出品者 → 運営・運営 → お届け先）`;
+  if (anonymous && by(proxyBy) === "buyer") {
+    return `送料 ${yen(boxShipFee(m.value, true, "buyer"))}（${yen(m.fee)} × 2枚。出品者 → 運営・運営 → お届け先）`;
+  }
+  if (anonymous) return `送料 ${yen(m.fee)}（${PROXY_NAME}の費用は出品者の負担）`;
   return `送料 ${yen(m.fee)}`;
 }
 
@@ -132,7 +153,7 @@ export function autoCompleteDaysFor(delivery: string | null | undefined, days: n
 
 /** 郵便局留めの注意書き（購入の画面のフォームの下・購入者の注文の詳細） */
 export const POST_OFFICE_NOTES: readonly string[] = [
-  "配送方法は、日本郵便のレターパックライトだけ選べます（代理配送でも選べます）。クール便の商品は郵便局留めにできません。",
+  "配送方法は、日本郵便のレターパックライトだけ選べます（代理配送でも選べます）。",
   "受け取りのときに、本人確認書類（運転免許証・マイナンバーカードなど）が要ります。受取人の氏名は、書類と同じフルネームにしてください。",
   "郵便局での保管期限は、原則10日間です。期限を過ぎると、出品者へ戻ります。",
 ];
@@ -140,10 +161,22 @@ export const POST_OFFICE_NOTES: readonly string[] = [
 /** 出品者への一言（郵便局留めの注文） */
 export const SELLER_POST_OFFICE_NOTE = "日本郵便（購入者が選んだレターパックライト）で発送してください。";
 
-/** 出品者への一言（代理配送＋着払いの注文）。【仮】社長に聞いている（出品者は運営へ着払いで送り、運営が払う）。替えるときはここだけ */
+/** 出品者への一言（代理配送＋着払いの注文。どちらの負担でも同じ）。替えるときはここだけ */
 export const SELLER_PROXY_COD_NOTE = "運営の送り先へ、着払いで送ってください（送料は運営が払います）。";
-/** 出品者への一言（代理配送＋ライトの注文） */
+/** 出品者への一言（購入者の負担の代理配送＋ライトの注文） */
 export const SELLER_PROXY_LIGHT_NOTE = "レターパックライトで、運営の送り先へ送ってください（ライト1枚分の送料は売上に入っています）。";
+/** 出品者への一言（出品者の負担の代理配送＋ライトの注文） */
+export const SELLER_PROXY_LIGHT_SELF_NOTE =
+  "レターパックライトで、運営の送り先へ送ってください（ライト1枚分の送料は売上に入り、代理配送料と運営からお届け先への1枚分は売上から引きます）。";
+
+/** 代理配送の注文の、出品者への一言（配送方法と負担から選ぶ）。代理配送でない・配送方法なしは null */
+export function sellerProxyNote(value: unknown, anonymous: boolean, proxyBy: ProxyBy | null): string | null {
+  if (!anonymous) return null;
+  const m = shipMethodOf(value);
+  if (!m) return null;
+  if (m.cod) return SELLER_PROXY_COD_NOTE;
+  return by(proxyBy) === "seller" ? SELLER_PROXY_LIGHT_SELF_NOTE : SELLER_PROXY_LIGHT_NOTE;
+}
 
 /** 郵便局名をそろえる（前後の空白・末尾の「留」「留め」を落とす）。「〇〇郵便局」の形・30字までなければ null */
 export function normalizePostOffice(s: string): string | null {
@@ -164,12 +197,12 @@ export function postOfficeLabel(name: string): string {
 export function shippingChargeText(proxyFee?: number): string {
   const proxy = proxyFee === undefined ? PROXY_FEE_NAME : `${PROXY_FEE_NAME}（${yen(proxyFee)}）`;
   return (
-    `送料は、購入の手続きで選ぶ配送方法で決まります。レターパックライトは ${yen(LIGHT_FEE)} で、商品の代金と一緒にお支払いいただきます。` +
-    `着払い（ゆうパック・ヤマト宅急便・クール ヤマト宅急便）は、受け取りのときに配送会社へお支払いいただきます。` +
-    `${PROXY_NAME}（運営の送り先を経由して、出品者に住所を知らせずに届ける）を選ぶと${proxy}がかかり、` +
-    `${PROXY_NAME}＋レターパックライトの送料は2枚分の ${yen(LIGHT_FEE * 2)}（出品者 → 運営・運営 → お届け先）です。` +
+    `送料は、購入の手続きで選ぶ配送方法で決まります。配送方法は、日本郵便のゆうパック（送料着払い）とレターパックライトの2つです。` +
+    `レターパックライトは ${yen(LIGHT_FEE)} で、商品の代金と一緒にお支払いいただきます。ゆうパックの着払いは、受け取りのときに配送会社へお支払いいただきます。` +
+    `${PROXY_NAME}（運営の送り先を経由して、出品者に住所を知らせずに届ける）は、${PROXY_BURDEN_RULE}。` +
+    `購入者の負担のときは${proxy}がかかり、${PROXY_NAME}＋レターパックライトの送料は2枚分の ${yen(LIGHT_FEE * 2)}（出品者 → 運営・運営 → お届け先）です。` +
     `同じ出品者の商品は、まとめて1回です（1つの箱で届きます。${PROXY_NAME}の商品は別の箱）。` +
-    `郵便局留めはレターパックライトだけ選べます。クール便の商品が入るときは、クール ヤマト宅急便だけで送ります（郵便局留め・${PROXY_NAME}とは一緒に選べません）`
+    `郵便局留めはレターパックライトだけ選べます`
   );
 }
 
@@ -185,17 +218,27 @@ export function shipBoxKey(sellerId: string | null, anonymous: boolean): string 
   return `${sellerId ?? ""}:${anonymous}`;
 }
 
-/** 物ごとの見積もり（quote_listing の答え。total は代理配送料を含む） */
-export type BoxLine = { sellerId: string | null; anonymous: boolean; anonymousFee: number; total: number };
+/** 物ごとの見積もり（quote_listing の答え。total は購入者の負担の代理配送料を含む）。
+    anonymousBy は物の負担（"seller" = 出品者が「代理配送で送る」を選んだ物。DB の listing_quote の anonymous_by） */
+export type BoxLine = {
+  sellerId: string | null;
+  anonymous: boolean;
+  anonymousFee: number;
+  total: number;
+  anonymousBy?: ProxyBy | null;
+};
 
 /** 代理配送料を箱に1回にした、物ごとの額（DB の create_checkout と同じ付け方。並べた順で箱の最初の物にだけ付け、
-    同じ箱のほかの物は ¥0）。返す並びは lines と同じ */
+    同じ箱のほかの物は ¥0。出品者の負担の箱は、どの物も ¥0）。返す並びは lines と同じ */
 export function chargeByBox(lines: readonly BoxLine[]): { anonymousFee: number; total: number }[] {
+  const sellerBoxes = new Set(
+    lines.filter((l) => l.anonymous && l.anonymousBy === "seller").map((l) => shipBoxKey(l.sellerId, true)),
+  );
   const charged = new Set<string>();
   return lines.map((l) => {
     if (!l.anonymous || l.anonymousFee <= 0) return { anonymousFee: l.anonymousFee, total: l.total };
     const key = shipBoxKey(l.sellerId, true);
-    if (charged.has(key)) return { anonymousFee: 0, total: l.total - l.anonymousFee };
+    if (sellerBoxes.has(key) || charged.has(key)) return { anonymousFee: 0, total: l.total - l.anonymousFee };
     charged.add(key);
     return { anonymousFee: l.anonymousFee, total: l.total };
   });
@@ -241,10 +284,11 @@ export function boxOrderOf(o: {
 
 const ACTIVE = new Set(["paid", "preparing", "shipped"]);
 
-/** 返金する取り消しで、同じ箱のほかの注文へ移る料金（DB の public.box_fee_target・box_fee_give と同じ決まり）。
+/** 返金する取り消しで、同じ箱のほかの注文へ移る、購入者が払った料金（DB の public.box_fee_target・box_fee_give と同じ決まり）。
     ・移す先は同じ箱の取引中（支払い済み〜発送済み）の注文のうち最初の1件。残りが無い・全部完了なら移さない（null）
     ・送料は全部移す（運営の分も一緒に）。代理配送料は、移す先が代理配送の注文でまだ料金が無いときだけ移す（0032 より前の箱で二重にしない）
-    ・送料の無い注文は、代理配送料を受け取れる注文だけを移す先にする */
+    ・送料の無い注文は、代理配送料を受け取れる注文だけを移す先にする
+    ・出品者の負担（orders.seller_charge）も DB は同じ先へ移すが、返金の額は変わらないのでここでは見ない */
 export function boxFeeMove(from: BoxOrder, others: readonly BoxOrder[]): BoxFeeMove | null {
   if (from.shippingFee <= 0 && from.anonymousFee <= 0) return null;
   const to = [...others]
