@@ -78,3 +78,24 @@ test("注記: 郵便局留めがあれば、その日数も書く", () => {
   assert.ok(pendingSalesNote(7, null, true).includes("郵便局留めは14日"));
   assert.ok(!pendingSalesNote(7, null).includes("郵便局留め"));
 });
+
+test("代理配送の行は額に入れ、目安には入れない（0036。自動の取引完了は運営からの再発送から数え、出品者には再発送の時刻を見せない）", () => {
+  const r = pendingSales(
+    [
+      { seller_net: 1000, shipped_at: "2026-11-01T03:00:00Z", anonymous: true },
+      { seller_net: 500, shipped_at: "2026-11-11T03:00:00Z", anonymous: false },
+    ],
+    7,
+    NOW,
+  );
+  assert.equal(r.amount, 1500);
+  assert.equal(r.count, 2);
+  // 代理配送の 11/1 発送ではなく、ふつうの 11/11 発送（7日 → 11/18 の 0:20 の回）で決める
+  assert.equal(iso(r.earliest), "2026-11-18T15:20:00.000Z");
+  assert.equal(pendingSales([{ seller_net: 1, shipped_at: "2026-11-01T03:00:00Z", anonymous: true }], 7, NOW).earliest, null);
+});
+
+test("注記: 代理配送があれば、運営からの発送から数えると書く", () => {
+  assert.ok(pendingSalesNote(7, null, false, true).includes("代理配送の注文は、運営からお届け先へ発送した日から数えます"));
+  assert.ok(!pendingSalesNote(7, null).includes("代理配送"));
+});

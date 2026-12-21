@@ -302,6 +302,37 @@
   border: 3px solid #fff;
 }
 
+/* ── アイコンの丸を押すと大きく見る（components/catalogue/AvatarPhoto.tsx）──
+   2026-12-21 社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」。
+   丸（88px。スマホでも押せる 44px を超える）を押すと、頭の写真と同じ窓で開く。左下の小さい虫眼鏡が押せる印 */
+.pg-seller-profile .avatar-photo {
+  position: relative;
+  padding: 0;
+  font: inherit;
+  /* 押すと開くが、カーソルは虫眼鏡にせず矢印のまま（改修リスト 行17・tests/unit/cursor.test.ts） */
+  cursor: default;
+}
+/* 印を丸の縁にかけて出すので、丸く切るのは写真の方でする（catalogue.css の .profile-avatar の overflow: hidden より強く書く） */
+.pg-seller-profile .avatar-wrap .avatar-photo { overflow: visible; }
+.pg-seller-profile .avatar-photo img { border-radius: 50%; }
+.pg-seller-profile .avatar-photo-hint {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(20, 16, 22, 0.62);
+  font-size: 12px;
+  line-height: 1;
+}
+.pg-seller-profile .avatar-photo:hover .avatar-photo-hint { background: var(--primary); }
+.pg-seller-profile .avatar-photo:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+
 .pg-seller-profile .profile-name { font-size: 22px; font-weight: 900; color: var(--text-main); margin-bottom: 4px; }
 .pg-seller-profile .profile-handle { font-size: 12px; color: var(--text-muted); margin-bottom: 12px; font-weight: 600; }
 
@@ -559,8 +590,14 @@ html:has(dialog.pt-photo-viewer[open]) { overflow: hidden; }
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 中の写真の大きさを、この箱の幅と高さ（cqw・cqh）で決める */
+  container-type: size;
 }
 .pt-photo-viewer-body img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+/* 読み込んで縦横の比（--pt-photo-ratio）が分かったら、比を保って箱の幅か高さいっぱいまで広げる（元より小さい写真も）。
+   箱いっぱいの width/height: 100% にしないのは、写真の横の暗い所を押して閉じられるように、写真の枠を見えている写真と同じにするため。
+   元の大きさより大きく出さないままだと、64×64 のアイコンは元の 88px の丸より小さく出ていた（#42 の点検 P2） */
+.pt-photo-viewer-body img.is-fit { width: min(100cqw, 100cqh * var(--pt-photo-ratio)); height: auto; }
 .pt-photo-viewer-nav { display: flex; justify-content: center; gap: 12px; }
 .pt-photo-viewer-close,
 .pt-photo-viewer-nav button {

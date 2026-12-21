@@ -1558,6 +1558,83 @@ export type Database = {
           },
         ]
       }
+      proxy_reships: {
+        Row: {
+          arrived_at: string | null
+          arrived_by: string | null
+          buyer_id: string
+          carrier: string | null
+          check_note: string
+          created_at: string
+          legacy: boolean
+          order_id: string
+          reshipped_at: string | null
+          reshipped_by: string | null
+          shipment_id: string
+          tracking_no: string | null
+          updated_at: string
+        }
+        Insert: {
+          arrived_at?: string | null
+          arrived_by?: string | null
+          buyer_id: string
+          carrier?: string | null
+          check_note?: string
+          created_at?: string
+          legacy?: boolean
+          order_id: string
+          reshipped_at?: string | null
+          reshipped_by?: string | null
+          shipment_id: string
+          tracking_no?: string | null
+          updated_at?: string
+        }
+        Update: {
+          arrived_at?: string | null
+          arrived_by?: string | null
+          buyer_id?: string
+          carrier?: string | null
+          check_note?: string
+          created_at?: string
+          legacy?: boolean
+          order_id?: string
+          reshipped_at?: string | null
+          reshipped_by?: string | null
+          shipment_id?: string
+          tracking_no?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "proxy_reships_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_buyer_id_fkey"
+            columns: ["buyer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_arrived_by_fkey"
+            columns: ["arrived_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_reshipped_by_fkey"
+            columns: ["reshipped_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ranking_pins: {
         Row: {
           kind: string
@@ -1868,6 +1945,7 @@ export type Database = {
       }
       site_settings: {
         Row: {
+          admin_mail_to: string
           anonymous_fee: number
           auto_complete_days: number
           banned_words: string[]
@@ -1896,6 +1974,7 @@ export type Database = {
           video_fee: number
         }
         Insert: {
+          admin_mail_to?: string
           anonymous_fee?: number
           auto_complete_days?: number
           banned_words?: string[]
@@ -1924,6 +2003,7 @@ export type Database = {
           video_fee?: number
         }
         Update: {
+          admin_mail_to?: string
           anonymous_fee?: number
           auto_complete_days?: number
           banned_words?: string[]
@@ -2200,13 +2280,34 @@ export type Database = {
         Args: { p_admin: string; p_kind: string; p_position: number; p_target: string }
         Returns: undefined
       }
+      admin_proxy_address: {
+        Args: { p_admin: string; p_order: string }
+        Returns: Json
+      }
+      admin_proxy_arrived: {
+        Args: { p_admin: string; p_note: string; p_order: string }
+        Returns: Json
+      }
       admin_proxy_link_issued: {
         Args: { p_admin: string; p_user: string }
         Returns: number
       }
+      admin_proxy_orders: {
+        Args: { p_admin: string; p_page: number; p_state: string }
+        Returns: Json
+      }
       admin_proxy_register: {
         Args: { p_admin: string; p_note: string; p_user: string }
         Returns: undefined
+      }
+      admin_proxy_reship: {
+        Args: {
+          p_admin: string
+          p_carrier: string
+          p_order: string
+          p_tracking: string
+        }
+        Returns: Json
       }
       admin_report_update: {
         Args: {
@@ -2228,6 +2329,10 @@ export type Database = {
           p_reason: string
           p_req: string
         }
+        Returns: undefined
+      }
+      admin_set_admin_mail_to: {
+        Args: { p_admin: string; p_to: string }
         Returns: undefined
       }
       admin_set_listing_published_at: {
@@ -2352,6 +2457,17 @@ export type Database = {
       character_mark_password_set: { Args: { p_user: string }; Returns: boolean }
       admin_user_balance: { Args: { p_admin: string; p_user: string }; Returns: number }
       delete_my_listing: { Args: { p_listing: string }; Returns: undefined }
+      claim_admin_mail_batch: {
+        Args: { p_limit?: number }
+        Returns: {
+          body: string
+          id: number
+          kind: string
+          link: string | null
+          subject: string
+          to_address: string
+        }[]
+      }
       claim_mail_batch: {
         Args: { p_limit?: number }
         Returns: {
@@ -2374,6 +2490,16 @@ export type Database = {
           p_method: string
         }
         Returns: Json
+      }
+      enqueue_admin_mail: {
+        Args: {
+          p_body: string
+          p_dedupe_key?: string
+          p_kind: string
+          p_link?: string
+          p_subject: string
+        }
+        Returns: boolean
       }
       ensure_thread: {
         Args: { p_buyer: string; p_seller: string }

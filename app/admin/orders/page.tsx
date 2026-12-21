@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionButton from "@/components/admin/ActionButton";
 import AdminShell from "@/components/admin/AdminShell";
+import ProxyReshipLink from "@/components/admin/ProxyReshipLink";
 import TestRevertButton from "@/components/admin/TestRevertButton";
 import { orderBadge } from "@/components/admin/badges";
 import { Badge, Empty, FilterBar, Pager, TableTitle } from "@/components/admin/parts";
@@ -153,6 +154,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
 
   return (
     <AdminShell active="orders" title="注文管理">
+      <ProxyReshipLink />
       {transfers.length > 0 && (
         <div className="table-card" data-testid="transfer-table">
           <div className="table-toolbar">

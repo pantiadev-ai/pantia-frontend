@@ -26,7 +26,9 @@ with
     -- 0023 運営が会話を見る
     ('thread_view_grants'),
     -- 0027 週間ランキングの固定
-    ('ranking_pins')
+    ('ranking_pins'),
+    -- 0039 運営あての知らせのメール
+    ('admin_mail_queue')
   ),
   new_functions(name) as (values
     ('admin_cancel_order'), ('admin_dashboard'), ('admin_kyc_allow_resubmit'), ('admin_kyc_decide'), ('admin_kyc_start_review'), ('admin_ledger_adjust'),
@@ -66,7 +68,9 @@ with
     -- 0023 運営が会話を見る
     ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread'),
     -- 0027 週間ランキングの固定
-    ('admin_pin_ranking'), ('admin_unpin_ranking')
+    ('admin_pin_ranking'), ('admin_unpin_ranking'),
+    -- 0039 運営あての知らせのメール
+    ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail')
   ),
   new_buckets(id) as (values
     ('avatars'), ('chat-images'), ('kyc-documents'), ('listing-images'), ('post-images')
@@ -501,4 +505,107 @@ select 46, 'つぶやきの動画と、管理画面のキャラとしてのつ�
          or has_function_privilege('authenticated', 'public.post_media_orphans(integer)', 'EXECUTE')
          or has_function_privilege('anon', 'public.post_video_stored(text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
+union all
+select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通（ニックネームは「. : / @」を全角に）。拾うのは同じ種類を1時間に1回分。表は RLS つきで利用者も service_role も直には触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
+  case when to_regclass('public.admin_mail_queue') is null
+         or to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)') is null
+         or to_regprocedure('public.claim_admin_mail_batch(integer)') is null
+         or to_regprocedure('public.admin_set_admin_mail_to(uuid,text)') is null
+         or to_regprocedure('public.kyc_applications_admin_mail()') is null then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings' and column_name = 'admin_mail_to') then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.kyc_applications'::regclass and tgname = 'kyc_applications_admin_mail' and tgenabled <> 'D') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%enqueue_admin_mail(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%exception when others%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%birth_date%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%document_paths%'
+         -- ニックネームの「. : / @」を全角にしてから載せる（リンクにさせない）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%translate(%' then 'NG'
+       -- 同じ種類は1時間に1回分だけ拾う（運営あての通数の上限）。30日より前の行は消す
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.claim_admin_mail_batch(integer)')) not like '%interval ''1 hour''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_admin_mail_batch(integer)')) not like '%interval ''30 days''%' then 'NG'
+       when not coalesce((select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.admin_mail_queue')), false) then 'NG'
+       when has_table_privilege('anon', 'public.admin_mail_queue', 'SELECT') or has_table_privilege('authenticated', 'public.admin_mail_queue', 'SELECT')
+         or has_table_privilege('authenticated', 'public.admin_mail_queue', 'INSERT')
+         -- service_role も直には触れない（関数だけ。SECURITY.md）
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'SELECT')
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'INSERT')
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'UPDATE')
+         or has_column_privilege('anon', 'public.site_settings', 'admin_mail_to', 'SELECT')
+         or has_column_privilege('authenticated', 'public.site_settings', 'admin_mail_to', 'SELECT') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)'),
+                      to_regprocedure('public.claim_admin_mail_batch(integer)'), to_regprocedure('public.admin_set_admin_mail_to(uuid,text)'),
+                      to_regprocedure('public.kyc_applications_admin_mail()'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('anon', 'public.enqueue_admin_mail(text,text,text,text,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.enqueue_admin_mail(text,text,text,text,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or not has_function_privilege('service_role', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_set_admin_mail_to(uuid,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_set_admin_mail_to(uuid,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.kyc_applications_admin_mail()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.kyc_applications_admin_mail()', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 宛先が入っているか（アドレスは出さない）と、待っている知らせの数。0039 の前でも止まらないように、文にしてから流す
+  coalesce((xpath('/row/c/text()', query_to_xml(
+    case when to_regclass('public.admin_mail_queue') is not null
+              and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings' and column_name = 'admin_mail_to')
+         then 'select (case when (select admin_mail_to from public.site_settings limit 1) = '''' then ''宛先なし（管理画面のサイト設定で入れる）'' else ''宛先あり'' end)'
+              || ' || '' / 待ち '' || (select count(*) from public.admin_mail_queue where mailed_at is null and created_at > now() - interval ''3 days'') || '' 件'' as c'
+         else 'select ''0039 が未適用'' as c' end, false, true, '')))[1]::text, '')
+union all
+select 44, '代理配送の到着と再発送（0036）。記録の表 proxy_reships は RLS で購入者本人だけ（照合のメモ・登録した管理者の列は許さない・出品者は読めない・service_role も直に書けない）。管理の4つの関数は service_role だけで search_path を固定。自動の取引完了と受け取りは再発送のあと（移行前の注文は今までどおり）',
+  case when to_regclass('public.proxy_reships') is null then 'NG'
+       when not (select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.proxy_reships')) then 'NG'
+       -- 方針は購入者本人だけ（出品者の条件を足していない）
+       when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'proxy_reships') <> 1
+         or not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'proxy_reships' and cmd = 'SELECT'
+                          and qual like '%buyer_id = %auth.uid()%' and qual not like '%seller_id%') then 'NG'
+       when has_table_privilege('anon', 'public.proxy_reships', 'SELECT')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'INSERT')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'UPDATE')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'DELETE')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'check_note', 'SELECT')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'arrived_by', 'SELECT')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'reshipped_by', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.proxy_reships', 'tracking_no', 'SELECT') then 'NG'
+       when has_table_privilege('service_role', 'public.proxy_reships', 'INSERT')
+         or has_table_privilege('service_role', 'public.proxy_reships', 'UPDATE')
+         or has_table_privilege('service_role', 'public.proxy_reships', 'DELETE')
+         or not has_table_privilege('service_role', 'public.proxy_reships', 'SELECT') then 'NG'
+       -- 注文の表（出品者が行ごと読める）に再発送の列を足していない
+       when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                      and (column_name like '%reship%' or column_name like '%arrived%' or column_name like '%check_note%')) then 'NG'
+       when to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)') is null
+         or to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)') is null
+         or to_regprocedure('public.admin_proxy_address(uuid,uuid)') is null
+         or to_regprocedure('public.admin_proxy_orders(uuid,text,integer)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)'),
+                      to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)'), to_regprocedure('public.admin_proxy_address(uuid,uuid)'),
+                      to_regprocedure('public.admin_proxy_orders(uuid,text,integer)'))
+                    and (not p.prosecdef or p.prosrc not like '%assert_admin(p_admin)%'
+                         or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when exists (select 1 from unnest(array['public.admin_proxy_arrived(uuid,uuid,text)', 'public.admin_proxy_reship(uuid,uuid,text,text)',
+                                               'public.admin_proxy_address(uuid,uuid)', 'public.admin_proxy_orders(uuid,text,integer)']) f
+                    where has_function_privilege('anon', f, 'EXECUTE') or has_function_privilege('authenticated', f, 'EXECUTE')
+                       or not has_function_privilege('service_role', f, 'EXECUTE')) then 'NG'
+       -- 再発送のお知らせは購入者だけ。チャット（出品者も見る）に書かない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%運営から商品を発送しました%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) like '%post_system_message%' then 'NG'
+       -- 到着は同じ荷物（追跡番号が同じ）の注文だけ（箱を別々の荷物で送ったとき、届いていない方を到着にしない）
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)')) not like '%tracking_no is not distinct from%' then 'NG'
+       -- 自動の取引完了（0031 の郵便局留めの日数を残したまま）と受け取りは、代理配送なら再発送のあと
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%proxy_reships%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%reshipped_at%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%post_office_auto_complete_days()%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.complete_order(uuid)')) not like '%pantia:not_reshipped%' then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.auto_complete_orders()'), to_regprocedure('public.complete_order(uuid)'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('authenticated', 'public.auto_complete_orders()', 'EXECUTE')
+         or has_function_privilege('anon', 'public.complete_order(uuid)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.complete_order(uuid)', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 移行前に発送済みだった代理配送の注文（今までどおり発送から数える）の件数。0 でもよい（行の中身は読まない）
+  '移行前の印: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s where legacy',
+    coalesce(to_regclass('public.proxy_reships')::text, '(select false as legacy where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
 order by no;
