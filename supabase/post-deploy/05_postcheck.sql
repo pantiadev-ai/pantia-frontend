@@ -466,6 +466,43 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
+select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。設定の保存が shop_fee_rate を受ける',
+  case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles'
+                          and column_name = 'is_shop' and is_nullable = 'NO' and column_default = 'false') then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings'
+                          and column_name = 'shop_fee_rate' and is_nullable = 'NO') then 'NG'
+       -- 本人（authenticated）も匿名も、is_shop を書けない・読めない
+       when has_column_privilege('authenticated', 'public.profiles', 'is_shop', 'UPDATE')
+         or has_column_privilege('authenticated', 'public.profiles', 'is_shop', 'INSERT')
+         or has_column_privilege('authenticated', 'public.profiles', 'is_shop', 'SELECT')
+         or has_column_privilege('anon', 'public.profiles', 'is_shop', 'UPDATE')
+         or has_column_privilege('anon', 'public.profiles', 'is_shop', 'INSERT')
+         or has_column_privilege('anon', 'public.profiles', 'is_shop', 'SELECT') then 'NG'
+       when not has_column_privilege('anon', 'public.site_settings', 'shop_fee_rate', 'SELECT')
+         or has_column_privilege('authenticated', 'public.site_settings', 'shop_fee_rate', 'UPDATE') then 'NG'
+       -- 守りの二重: 列の権限をうっかり渡しても trigger が止める
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.profiles'::regclass and tgname = 'profiles_guard_shop' and tgenabled <> 'D')
+         or to_regprocedure('public.profiles_guard_shop()') is null
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.profiles_guard_shop()')) not like '%is_end_user()%'
+         or (select prosecdef from pg_proc where oid = to_regprocedure('public.profiles_guard_shop()')) then 'NG'
+       when to_regprocedure('public.seller_fee_rate(uuid)') is null or to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_fee_rate(uuid)'), to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)'),
+                      to_regprocedure('public.profiles_guard_shop()'), to_regprocedure('public.admin_update_settings(uuid,jsonb)'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when not (select prosecdef from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)'))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)')) not like '%assert_admin(p_admin)%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)')) not like '%user.shop_on%' then 'NG'
+       when has_function_privilege('anon', 'public.seller_fee_rate(uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.seller_fee_rate(uuid)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_set_shop(uuid,uuid,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_set_shop(uuid,uuid,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.profiles_guard_shop()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_update_settings(uuid,jsonb)', 'EXECUTE') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%shop_fee_rate%' then 'NG'
+       else 'OK' end,
+  -- 店舗の数（記録。行の中身は読まない）
+  '店舗 ' || coalesce((select count(*)::text from public.profiles where is_shop), '?') || ' 人'
+union all
 select 43, '配送仕様書 1221（0035）。レターパックプラスは選べない。代理配送のライトは2枚分（出品者の分と運営の分）で、代理配送の着払いを選べる。値は画面（lib/shipping.ts）と同じ。送料のうち運営の分の列と売上の決まり。「代理配送のみ」とクール便は一緒に付けられない。部品は search_path を固定して画面から呼べない',
   case when to_regprocedure('public.ship_method_offered(text)') is null or to_regprocedure('public.ship_box_fee(text,boolean)') is null
          or to_regprocedure('public.ship_operator_fee(text,boolean)') is null then 'NG'

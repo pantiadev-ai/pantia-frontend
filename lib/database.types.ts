@@ -1422,6 +1422,7 @@ export type Database = {
           following_count: number
           height_cm: number | null
           id: string
+          is_shop: boolean
           kyc_status: string
           last_seen_at: string | null
           ng_note: string
@@ -1457,6 +1458,7 @@ export type Database = {
           following_count?: number
           height_cm?: number | null
           id: string
+          is_shop?: boolean
           kyc_status?: string
           last_seen_at?: string | null
           ng_note?: string
@@ -1492,6 +1494,7 @@ export type Database = {
           following_count?: number
           height_cm?: number | null
           id?: string
+          is_shop?: boolean
           kyc_status?: string
           last_seen_at?: string | null
           ng_note?: string
@@ -1884,6 +1887,7 @@ export type Database = {
           notice: string
           payout_fee: number
           registration_open: boolean
+          shop_fee_rate: number
           show_presence: boolean
           transfer_bank: string
           transfer_branch: string
@@ -1912,6 +1916,7 @@ export type Database = {
           notice?: string
           payout_fee?: number
           registration_open?: boolean
+          shop_fee_rate?: number
           show_presence?: boolean
           transfer_bank?: string
           transfer_branch?: string
@@ -1940,6 +1945,7 @@ export type Database = {
           notice?: string
           payout_fee?: number
           registration_open?: boolean
+          shop_fee_rate?: number
           show_presence?: boolean
           transfer_bank?: string
           transfer_branch?: string
@@ -2236,6 +2242,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      admin_set_shop: {
+        Args: { p_admin: string; p_is_shop: boolean; p_user: string }
+        Returns: undefined
+      }
       admin_set_user_status: {
         Args: {
           p_admin: string
@@ -2455,6 +2465,7 @@ export type Database = {
           following_count: number
           height_cm: number | null
           id: string
+          is_shop: boolean
           kyc_status: string
           last_seen_at: string | null
           ng_note: string
@@ -2568,6 +2579,7 @@ export type Database = {
         Args: { p_order: string; p_reason: string }
         Returns: undefined
       }
+      seller_fee_rate: { Args: { p_seller: string }; Returns: number }
       seller_is_public: { Args: { p_uid: string }; Returns: boolean }
       seller_listing_option_flags: {
         Args: { p_seller: string }

@@ -10,6 +10,7 @@ import "@/components/listings/listing-form.css";
 import CharacterListingForm from "@/components/admin/CharacterListingForm";
 import type { ListingFormValues } from "@/components/listings/ListingForm";
 import { requireAdminPage } from "@/lib/admin";
+import { feeRateFor } from "@/lib/fee-rate";
 import { displayName } from "@/lib/format";
 import { SHIP_ESTIMATES } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -28,7 +29,7 @@ export default async function AdminCharacterNewListingPage({ params }: PageProps
     service.from("character_accounts").select("user_id").eq("user_id", id).maybeSingle(),
     service
       .from("profiles")
-      .select("id, nickname, public_name, role, status, kyc_status, ship_estimate, supported_options")
+      .select("id, nickname, public_name, role, status, kyc_status, ship_estimate, supported_options, is_shop")
       .eq("id", id)
       .maybeSingle(),
     getSettings(),
@@ -97,7 +98,7 @@ export default async function AdminCharacterNewListingPage({ params }: PageProps
         characterId={id}
         initial={initial}
         kycOk={canPublish}
-        feeRate={settings.feeRate}
+        feeRate={feeRateFor(p.is_shop, settings)}
         anonymousFee={settings.anonymousFee}
         videoFee={settings.videoFee}
         extendFeePerDay={settings.extendFeePerDay}

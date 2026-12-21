@@ -9,6 +9,7 @@ import { n, obj } from "@/components/admin/json";
 import LedgerAdjustForm from "@/components/admin/LedgerAdjustForm";
 import { Badge, Card, Empty, Initial, Kpi, Pager, TableTitle, Tabs, hrefOf } from "@/components/admin/parts";
 import { nicknamesOf, pageOf, param, pick, rangeOf, requireAdminPage } from "@/lib/admin";
+import { feePercentLabel } from "@/lib/fee-rate";
 import { dateTimeJst, last4, num, san, yen } from "@/lib/format";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -41,7 +42,7 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
 
   const [dash, settings, payouts] = await Promise.all([
     service.rpc("admin_dashboard", { p_admin: me.id, p_months: 1 }),
-    service.from("site_settings").select("fee_rate, payout_fee, min_payout").limit(1).maybeSingle(),
+    service.from("site_settings").select("fee_rate, shop_fee_rate, payout_fee, min_payout").limit(1).maybeSingle(),
     query.range(from, to),
   ]);
   if (dash.error) console.error("[admin] dashboard", dash.error.message);
@@ -70,8 +71,12 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
         <Kpi
           tone="blue"
           label="📊 手数料率"
-          value={feeRate == null ? "-" : `${Math.round(feeRate * 1000) / 10}%`}
-          sub={settings.data ? `振込手数料 ${yen(settings.data.payout_fee)}・最低 ${yen(settings.data.min_payout)}` : "サイト設定で変えられます"}
+          value={feeRate == null ? "-" : feePercentLabel(feeRate)}
+          sub={
+            settings.data
+              ? `店舗 ${feePercentLabel(settings.data.shop_fee_rate)}・振込手数料 ${yen(settings.data.payout_fee)}・最低 ${yen(settings.data.min_payout)}`
+              : "サイト設定で変えられます"
+          }
         />
       </div>
 

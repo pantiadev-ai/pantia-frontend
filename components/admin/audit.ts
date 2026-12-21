@@ -1,6 +1,7 @@
 /* 操作の記録（audit_logs）を、管理画面で読める1行の文にする。ダッシュボードとログの画面で使う。
    detail は DB が決まった形で入れる jsonb。形が違っても落ちないよう、1つずつ型を確かめて読む。 */
 import { REPORT_TYPES } from "@/lib/labels";
+import { feePercentLabel } from "@/lib/fee-rate";
 import { dateTimeJst, san, yen } from "@/lib/format";
 import { REPORT_STATUS_LABEL } from "./badges";
 
@@ -125,6 +126,14 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     }
     case "user.character_unmark":
       return v("🎭", "yellow", "キャラ", `${by}キャラを外しました`);
+    // 店舗の印（0034）。detail は {fee_rate}（替えたあとの率）
+    case "user.shop_on":
+    case "user.shop_off": {
+      const rate = typeof d.fee_rate === "number" && Number.isFinite(d.fee_rate) ? `（販売手数料 ${feePercentLabel(d.fee_rate)}）` : "";
+      return row.action === "user.shop_on"
+        ? v("🏪", "blue", "店舗", `${by}出品者を店舗にしました${rate}`)
+        : v("🏪", "yellow", "店舗", `${by}店舗の印を外しました${rate}`);
+    }
     case "listing.publish":
       return v("📦", "pk", "出品", `${by}「${str(d.title)}」を出品しました`);
     case "listing.hidden":

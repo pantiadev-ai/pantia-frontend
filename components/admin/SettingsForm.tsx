@@ -8,7 +8,7 @@ import { BANNED_WORD_MAX, BANNED_WORDS_MAX, bannedWordsError, parseBannedWords }
 import { useFlash } from "./Flash";
 import { Modal } from "./Modal";
 
-type NumKey = "feePercent" | "anonymousFee" | "videoFee" | "extendFeePerDay" | "minPayout" | "payoutFee" | "autoCompleteDays";
+type NumKey = "feePercent" | "shopFeePercent" | "anonymousFee" | "videoFee" | "extendFeePerDay" | "minPayout" | "payoutFee" | "autoCompleteDays";
 type BoolKey = "registrationOpen" | "maintenance" | "mailOrder" | "mailKyc" | "mailPayout" | "modSpamFilter" | "showPresence" | "transferEnabled";
 type TextKey = "notice" | "forwardingAddress" | "transferBank" | "transferBranch" | "transferType" | "transferNumber" | "transferHolder";
 
@@ -16,6 +16,7 @@ export type SettingsValues = { [K in NumKey]: number } & { [K in BoolKey]: boole
 
 const LABELS: Record<NumKey | BoolKey | TextKey, string> = {
   feePercent: "手数料率（%）",
+  shopFeePercent: "店舗の手数料率（%）",
   anonymousFee: "代理配送料（円）",
   videoFee: "動画オプションの料金（円）",
   extendFeePerDay: "着用日数の延長料金（円／日）",
@@ -48,7 +49,7 @@ function wordList(list: string[]): string {
 
 const ACCOUNT_TYPES = { ordinary: "普通", checking: "当座" } as const;
 
-const NUM_KEYS: NumKey[] = ["feePercent", "anonymousFee", "videoFee", "extendFeePerDay", "minPayout", "payoutFee", "autoCompleteDays"];
+const NUM_KEYS: NumKey[] = ["feePercent", "shopFeePercent", "anonymousFee", "videoFee", "extendFeePerDay", "minPayout", "payoutFee", "autoCompleteDays"];
 const BOOL_KEYS: BoolKey[] = ["registrationOpen", "maintenance", "mailOrder", "mailKyc", "mailPayout", "modSpamFilter", "showPresence", "transferEnabled"];
 const TEXT_KEYS: TextKey[] = ["notice", "forwardingAddress", "transferBank", "transferBranch", "transferType", "transferNumber", "transferHolder"];
 
@@ -150,6 +151,7 @@ export default function SettingsForm({
     const v = current();
     const input: SettingsInput = {
       feePercent: v.feePercent,
+      shopFeePercent: v.shopFeePercent,
       anonymousFee: v.anonymousFee,
       videoFee: v.videoFee,
       extendFeePerDay: v.extendFeePerDay,
@@ -275,6 +277,8 @@ export default function SettingsForm({
           <div className="adm-form">
             {readOnly("サービス名（環境変数で決まります）", env.siteName, "set-site")}
             {numField("feePercent", { step: "0.1", min: 0, max: 49.9 })}
+            {/* 店舗の印は、ユーザーの詳細（/admin/users/[id]）で出品者ごとに付ける（0034） */}
+            {numField("shopFeePercent", { step: "0.1", min: 0, max: 49.9 })}
             {numField("minPayout", { min: 1 })}
             {toggle("registrationOpen", "ユーザー登録を受け付ける")}
             {toggle("maintenance", "管理者以外の利用を一時停止する")}
