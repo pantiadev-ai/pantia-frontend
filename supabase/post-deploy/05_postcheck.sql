@@ -594,6 +594,11 @@ select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパ�
          or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_target(public.orders)')) not like '%seller_charge%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%seller_charge%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%seller_charge%' then 'NG'
+       -- 出品者の負担の残りは、同じ箱の完了した注文の売上まで台帳から引く（clawed）。取り消しと遅れた入金の両方で数える
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%clawed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%pantia.payout:%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%clawed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%clawed%' then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_operator%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%seller_charge%' then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%anonymous_only%'

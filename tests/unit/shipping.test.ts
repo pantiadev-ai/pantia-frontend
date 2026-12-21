@@ -290,7 +290,7 @@ test("取り消しで移る料金: 同じ箱の取引中の最初の注文へ、
     order({ id: "x", orderNo: 9, status: "cancelled" }),
     order({ id: "b", orderNo: 11 }),
   ]);
-  assert.equal(move?.to.id, "b");
+  assert.equal(move?.to?.id, "b");
   assert.equal(move?.shipping, 860);
   assert.equal(move?.operator, 430);
   assert.equal(move?.anonymous, 600);
@@ -308,15 +308,54 @@ test("取り消しで移る料金: 残りが無い・全部完了・料金が無
 test("取り消しで移る料金: 移す先にもう代理配送料があれば（0032 より前の箱）、送料だけ移す", () => {
   const from = order({ id: "a", orderNo: 10, anonymousFee: 600, shippingFee: 430 });
   const move = boxFeeMove(from, [order({ id: "b", orderNo: 11, anonymousFee: 600 })]);
-  assert.deepEqual([move?.to.id, move?.shipping, move?.anonymous], ["b", 430, 0]);
+  assert.deepEqual([move?.to?.id, move?.shipping, move?.anonymous], ["b", 430, 0]);
   assert.equal(boxFeeMoveText(move!, 3600), "送料 ¥430 は同じ箱の注文 #11 へ移し、返金は ¥3,600 です");
   assert.equal(boxFeeMove(order({ id: "b", orderNo: 11, anonymousFee: 600 }), [order({ id: "a", orderNo: 10, anonymousFee: 600 })]), null);
 });
 
 test("取り消しで移る料金: 送料の無い箱でも、代理配送料は移す", () => {
   const move = boxFeeMove(order({ id: "a", orderNo: 10, anonymousFee: 600 }), [order({ id: "b", orderNo: 11 })]);
-  assert.deepEqual([move?.to.id, move?.shipping, move?.anonymous], ["b", 0, 600]);
+  assert.deepEqual([move?.to?.id, move?.shipping, move?.anonymous], ["b", 0, 600]);
   assert.equal(boxFeeMoveText(move!, 3000), "代理配送料 ¥600 は同じ箱の注文 #11 へ移し、返金は ¥3,000 です");
+});
+
+test("取り消しで移る料金: 出品者の負担＋着払い（送料も代理配送料も 0）でも、出品者の負担の移り先と入金額を出す", () => {
+  const from = order({ id: "a", orderNo: 10, sellerCharge: 600, sellerNet: 2800 });
+  const move = boxFeeMove(from, [order({ id: "b", orderNo: 11, sellerNet: 2550 })]);
+  assert.ok(move);
+  assert.deepEqual(move.charges.map((c) => [c.to.id, c.amount, c.netAfter]), [["b", 600, 1950]]);
+  assert.equal(
+    boxFeeMoveText(move, 4000),
+    "返金は ¥4,000 です。出品者の負担（代理配送の費用）¥600 は注文 #11 に移り、その注文の入金額は ¥1,950 になります",
+  );
+});
+
+test("取り消しで移る料金: 出品者の負担は、入金額の大きい注文から受ける（DB の box_fee_target と同じ。注文の順ではない）", () => {
+  const from = order({ id: "a", orderNo: 10, sellerCharge: 600, sellerNet: 2800 });
+  const move = boxFeeMove(from, [order({ id: "small", orderNo: 11, sellerNet: 425 }), order({ id: "big", orderNo: 12, sellerNet: 2550 })]);
+  assert.equal(move?.to?.id, "big");
+  assert.deepEqual(move?.charges.map((c) => [c.to.id, c.amount, c.netAfter]), [["big", 600, 1950]]);
+  assert.equal(move?.waived, 0);
+});
+
+test("取り消しで移る料金: 1件で受けきれない出品者の負担は、同じ箱のほかの注文へ分ける", () => {
+  const from = order({ id: "a", orderNo: 10, shippingFee: 430, sellerCharge: 1030, sellerNet: 2800 });
+  const move = boxFeeMove(from, [order({ id: "y10", orderNo: 12, sellerNet: 425 }), order({ id: "y9", orderNo: 11, sellerNet: 510 })]);
+  assert.equal(move?.to?.id, "y9");
+  assert.equal(move?.shipping, 430);
+  assert.deepEqual(move?.charges.map((c) => [c.to.id, c.amount, c.netAfter]), [["y9", 940, 0], ["y10", 90, 335]]);
+  assert.deepEqual([move?.clawed, move?.waived], [0, 0]);
+});
+
+test("取り消しで移る料金: 同じ箱の残りが完了済みだけなら、出品者の負担は完了した注文の売上から差し引く（その売上まで）", () => {
+  const from = order({ id: "a", orderNo: 10, shippingFee: 430, sellerCharge: 1030, sellerNet: 2800 });
+  const move = boxFeeMove(from, [order({ id: "b", orderNo: 11, status: "completed", sellerNet: 2550 })]);
+  assert.ok(move);
+  assert.deepEqual([move.to, move.shipping, move.charges.length, move.clawed, move.waived], [null, 0, 0, 1030, 0]);
+  assert.equal(boxFeeMoveText(move, 4430), "返金は ¥4,430 です。出品者の負担 ¥1,030 は、同じ箱の完了した注文の売上から差し引きます");
+  const small = boxFeeMove(from, [order({ id: "b", orderNo: 11, status: "completed", sellerNet: 425 })]);
+  assert.deepEqual([small?.clawed, small?.waived], [425, 605]);
+  assert.match(boxFeeMoveText(small!, 4430), /出品者の負担のうち ¥605 は運営が負担します$/);
 });
 
 test("代理配送料の決まりの一言（規約・ヘルプ・購入の流れ・特商法・商品ページで同じ）", () => {

@@ -280,8 +280,25 @@ export type BoxOrder = {
   anonymousFee: number;
   shippingFee: number;
   shippingFeeOperator: number;
+  /** 出品者の負担（orders.seller_charge）と入金額（orders.seller_net）。読まない画面では 0 */
+  sellerCharge?: number;
+  sellerNet?: number;
 };
-export type BoxFeeMove = { to: BoxOrder; shipping: number; operator: number; anonymous: number };
+/** 出品者の負担の行き先（移す額と、移したあとのその注文の入金額） */
+export type ChargeMove = { to: BoxOrder; amount: number; netAfter: number };
+export type BoxFeeMove = {
+  /** 送料・代理配送料の移す先（出品者の負担だけを台帳から引くときは null） */
+  to: BoxOrder | null;
+  shipping: number;
+  operator: number;
+  anonymous: number;
+  /** 出品者の負担を受ける注文（入金額の大きい順） */
+  charges: ChargeMove[];
+  /** 出品者の台帳から差し引く見込み（同じ箱の完了した注文の売上まで） */
+  clawed: number;
+  /** 運営がかぶる見込み */
+  waived: number;
+};
 
 /** DB の注文の行（列の名前のまま）を BoxOrder にする */
 export function boxOrderOf(o: {
@@ -292,6 +309,8 @@ export function boxOrderOf(o: {
   anonymous_fee: number;
   shipping_fee: number;
   shipping_fee_operator?: number | null;
+  seller_charge?: number | null;
+  seller_net?: number | null;
 }): BoxOrder {
   return {
     id: o.id,
@@ -301,31 +320,56 @@ export function boxOrderOf(o: {
     anonymousFee: o.anonymous_fee,
     shippingFee: o.shipping_fee,
     shippingFeeOperator: o.shipping_fee_operator ?? 0,
+    sellerCharge: o.seller_charge ?? 0,
+    sellerNet: o.seller_net ?? 0,
   };
 }
 
 const ACTIVE = new Set(["paid", "preparing", "shipped"]);
+const net = (o: BoxOrder) => o.sellerNet ?? 0;
 
-/** 返金する取り消しで、同じ箱のほかの注文へ移る、購入者が払った料金（DB の public.box_fee_target・box_fee_give と同じ決まり）。
-    ・移す先は同じ箱の取引中（支払い済み〜発送済み）の注文のうち最初の1件。残りが無い・全部完了なら移さない（null）
+/** 返金する取り消しで、同じ箱のほかの注文へ移る料金（DB の public.box_fee_target・box_fee_give と同じ決まり）。
+    ・移す先は同じ箱の取引中（支払い済み〜発送済み）の注文のうち最初の1件。出品者の負担の付いた注文からは、入金額の大きい1件
     ・送料は全部移す（運営の分も一緒に）。代理配送料は、移す先が代理配送の注文でまだ料金が無いときだけ移す（0032 より前の箱で二重にしない）
     ・送料の無い注文は、代理配送料を受け取れる注文だけを移す先にする
-    ・出品者の負担（orders.seller_charge）も DB は同じ先へ移すが、返金の額は変わらないのでここでは見ない */
+    ・出品者の負担（orders.seller_charge）は、移す先 → 同じ箱のほかの取引中の注文（入金額の大きい順）の順に、入金額が 0 を下回らない
+      所まで移す。残りは出品者の台帳から引く（同じ箱の完了した注文の売上まで。DB は台帳のその箱の行の合計で決める）。それでも
+      残る分は運営がかぶる。返金の額は変わらない
+    ・残りが無い・全部完了・料金が無いなら null（出品者の負担があって完了した注文があれば、台帳から引く見込みを返す） */
 export function boxFeeMove(from: BoxOrder, others: readonly BoxOrder[]): BoxFeeMove | null {
-  if (from.shippingFee <= 0 && from.anonymousFee <= 0) return null;
-  const to = [...others]
-    .filter((o) => o.id !== from.id && ACTIVE.has(o.status))
-    .filter((o) => from.shippingFee > 0 || (from.anonymousFee > 0 && o.anonymous && o.anonymousFee === 0))
-    .sort((a, b) => a.orderNo - b.orderNo)[0];
-  if (!to) return null;
-  const anonymous = to.anonymous && to.anonymousFee === 0 ? from.anonymousFee : 0;
-  if (from.shippingFee <= 0 && anonymous <= 0) return null;
-  const shipping = Math.max(from.shippingFee, 0);
-  const operator = Math.min(Math.max(from.shippingFeeOperator, 0), shipping);
-  return { to, shipping, operator, anonymous };
+  const want = Math.max(from.sellerCharge ?? 0, 0);
+  if (from.shippingFee <= 0 && from.anonymousFee <= 0 && want <= 0) return null;
+  const active = others.filter((o) => o.id !== from.id && ACTIVE.has(o.status));
+  const to =
+    [...active]
+      .filter((o) => from.shippingFee > 0 || want > 0 || (from.anonymousFee > 0 && o.anonymous && o.anonymousFee === 0))
+      .sort((a, b) => (want > 0 ? net(b) - net(a) : 0) || a.orderNo - b.orderNo)[0] ?? null;
+  const anonymous = to && to.anonymous && to.anonymousFee === 0 ? from.anonymousFee : 0;
+  const shipping = to ? Math.max(from.shippingFee, 0) : 0;
+  const operator = to ? Math.min(Math.max(from.shippingFeeOperator, 0), shipping) : 0;
+  if (shipping <= 0 && anonymous <= 0 && want <= 0) return null;
+
+  const charges: ChargeMove[] = [];
+  let left = want;
+  if (to && left > 0) {
+    const room = Math.max(net(to) + (shipping - operator), 0);
+    const amount = Math.min(left, room);
+    if (amount > 0) charges.push({ to, amount, netAfter: net(to) + (shipping - operator) - amount });
+    left -= amount;
+  }
+  for (const o of active.filter((x) => x.id !== to?.id && net(x) > 0).sort((a, b) => net(b) - net(a) || a.orderNo - b.orderNo)) {
+    if (left <= 0) break;
+    const amount = Math.min(left, net(o));
+    charges.push({ to: o, amount, netAfter: net(o) - amount });
+    left -= amount;
+  }
+  const earned = others.filter((o) => o.id !== from.id && o.status === "completed").reduce((sum, o) => sum + Math.max(net(o), 0), 0);
+  const clawed = Math.min(left, earned);
+  if (!to && clawed <= 0 && charges.length === 0) return null;
+  return { to, shipping, operator, anonymous, charges, clawed, waived: left - clawed };
 }
 
-/** 取り消しの確認の一言（移る料金と、実際の返金の額）。refund は移したあとの返金の額 */
+/** 取り消しの確認の一言（移る料金と、実際の返金の額。出品者の負担の移り先・台帳から引く額も）。refund は移したあとの返金の額 */
 export function boxFeeMoveText(move: BoxFeeMove, refund: number): string {
   const what = [
     move.shipping > 0 ? `送料 ${yen(move.shipping)}` : "",
@@ -333,5 +377,13 @@ export function boxFeeMoveText(move: BoxFeeMove, refund: number): string {
   ]
     .filter(Boolean)
     .join("・");
-  return `${what} は同じ箱の注文 ${orderNo(move.to.orderNo)} へ移し、返金は ${yen(refund)} です`;
+  const parts = [
+    what && move.to ? `${what} は同じ箱の注文 ${orderNo(move.to.orderNo)} へ移し、返金は ${yen(refund)} です` : `返金は ${yen(refund)} です`,
+    ...move.charges.map(
+      (c) => `出品者の負担（${PROXY_NAME}の費用）${yen(c.amount)} は注文 ${orderNo(c.to.orderNo)} に移り、その注文の入金額は ${yen(c.netAfter)} になります`,
+    ),
+    move.clawed > 0 ? `出品者の負担 ${yen(move.clawed)} は、同じ箱の完了した注文の売上から差し引きます` : "",
+    move.waived > 0 ? `出品者の負担のうち ${yen(move.waived)} は運営が負担します` : "",
+  ];
+  return parts.filter(Boolean).join("。");
 }

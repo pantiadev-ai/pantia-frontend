@@ -81,6 +81,7 @@ declare
   d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid; d7 uuid; d8 uuid; d9 uuid; d10 uuid; d11 uuid; dlow uuid;
   r text; g uuid; oa uuid; ob uuid; v_sum integer; v_before integer; v_after integer; v_got text; m text;
   x1 uuid; x2 uuid; x3 uuid; x4 uuid; x5 uuid; x6 uuid; x7 uuid; x8 uuid; x9 uuid; z1 uuid; z2 uuid; zb uuid; zb2 uuid; zs integer;
+  y1 uuid; y2 uuid; y3 uuid; y4 uuid; y5 uuid; y6 uuid; y7 uuid; y8 uuid; y9 uuid; y10 uuid; oc uuid; v_bal integer;
 begin
   -- 仕様書の例の値にする（試験の終わりに全部取り消される）
   update public.site_settings set anonymous_fee = 600, fee_rate = 0.15, shop_fee_rate = 0.10 where id;
@@ -414,6 +415,71 @@ begin
   perform pg_temp.chk('M14d 返金になる注文から、支払い済みの注文へ出品者の負担を移す（3,000−450−600＝1,950）',
     pg_temp.is_self(ob, 0, 600, 3000, 450, 1950) and (select o.seller_charge = 0 and o.seller_net = 3400 from public.orders o where o.id = oa),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
+
+  -- 出品者の負担の箱で、ほかの注文が先に完了してから料金の付いた注文を取り消す（Codex の再点検 P1）。移す先が無いので、
+  -- 出品者の台帳に差し引きの行を入れる（次の入金から引く）。差し引くのは、その箱で出品者が受け取った額まで
+  y1 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y2 := pg_temp.listing(s2, 'published', 'price = 3000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y1, 'letterpack_light', 430), pg_temp.an(y2, 'letterpack_light', 430)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
+  perform pg_temp.chk('Y01 下ごしらえ（出品者の負担の2点・入金・料金の付いていない方だけ完了）',
+    pg_temp.pay(g) = 'paid' and pg_temp.is_self(oa, 430, 1030, 4430, 600, 2800) and pg_temp.is_self(ob, 0, 0, 3000, 450, 2550),
+    r || ' ' || coalesce(pg_temp.money(oa), '') || ' / ' || coalesce(pg_temp.money(ob), ''));
+  update public.orders set status = 'shipped', shipped_at = now() where id = ob;
+  perform public.finish_order(ob, false);
+  select coalesce(sum(e.amount), 0) into v_bal from public.ledger_entries e where e.user_id = s2;
+  perform pg_temp.ok('Y01b 出品者が料金の付いた注文を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  perform pg_temp.chk('Y01c 同じ箱の残りが完了済みだけなら、出品者の負担 1,030 を台帳から差し引く（次の入金から引く）',
+    exists (select 1 from public.ledger_entries e where e.user_id = s2 and e.order_id = oa and e.kind = 'adjustment' and e.amount = -1030)
+      and (select coalesce(sum(e.amount), 0) from public.ledger_entries e where e.user_id = s2) = v_bal - 1030
+      and (select o.seller_charge = 0 and o.status = 'cancelled' from public.orders o where o.id = oa),
+    pg_temp.money(oa) || format(' bal %s → %s', v_bal, (select sum(e.amount) from public.ledger_entries e where e.user_id = s2)));
+  perform pg_temp.chk('Y01d 監査ログに台帳から引いた額を残し、出品者に知らせる',
+    exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
+              and (a.detail ->> 'seller_charge')::integer = 0 and (a.detail ->> 'clawed')::integer = 1030 and (a.detail ->> 'waived')::integer = 0)
+      and exists (select 1 from public.notifications n where n.user_id = s2 and n.title = '代理配送の費用を売上から差し引きました'
+                    and n.body like '%¥1,030%'), '');
+  -- 差し引くのは、その箱で出品者が受け取った額まで（超えた分は運営がかぶる。移すときと同じ決まり）
+  y3 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y4 := pg_temp.listing(s2, 'published', 'price = 500');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y3, 'letterpack_light', 430), pg_temp.an(y4, 'letterpack_light', 430)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
+  perform pg_temp.chk('Y02 下ごしらえ（¥4,000 の「代理配送で送る」と ¥500・入金）', pg_temp.pay(g) = 'paid', r);
+  update public.orders set status = 'shipped', shipped_at = now() where id = ob;
+  perform public.finish_order(ob, false);
+  perform pg_temp.ok('Y02b 出品者が料金の付いた注文を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  perform pg_temp.chk('Y02c 台帳から引くのは、その箱の売上 425 まで（残りの 605 は運営がかぶる）',
+    exists (select 1 from public.ledger_entries e where e.order_id = oa and e.kind = 'adjustment' and e.amount = -425)
+      and exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
+                    and (a.detail ->> 'clawed')::integer = 425 and (a.detail ->> 'waived')::integer = 605), pg_temp.money(oa));
+
+  -- 移す先は、引いても入金額が 0 を下回りにくい注文（入金額の大きい方）から（Codex の再点検 P2。前は注文の順で、¥500 に移った）
+  y5 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y6 := pg_temp.listing(s2, 'published', 'price = 500');
+  y7 := pg_temp.listing(s2, 'published', 'price = 3000');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y5, 'yupack_cod', 0), pg_temp.an(y6, 'yupack_cod', 0), pg_temp.an(y7, 'yupack_cod', 0)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
+  perform pg_temp.chk('Y03 下ごしらえ（4,000・500・3,000 の順の箱・着払い・入金）', pg_temp.pay(g) = 'paid' and pg_temp.is_self(oa, 0, 600, 4000, 600, 2800), r);
+  perform pg_temp.ok('Y03b 出品者が料金の付いた ¥4,000 を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  perform pg_temp.chk('Y03c 出品者の負担 600 は ¥3,000 の注文へ全部移る（3,000−450−600＝1,950）。¥500 の注文と運営の負担はそのまま',
+    pg_temp.is_self(oc, 0, 600, 3000, 450, 1950) and pg_temp.is_self(ob, 0, 0, 500, 75, 425)
+      and exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
+                    and (a.detail ->> 'seller_charge')::integer = 600 and (a.detail ->> 'waived')::integer = 0),
+    pg_temp.money(ob) || ' / ' || pg_temp.money(oc));
+  -- 1件で受けきれなければ、残りを同じ箱のほかの注文へ分ける
+  y8 := pg_temp.listing(s2, 'published', 'price = 4000, anonymous_only = true');
+  y9 := pg_temp.listing(s2, 'published', 'price = 600');
+  y10 := pg_temp.listing(s2, 'published', 'price = 500');
+  r := pg_temp.co2(pg_temp.nb(), jsonb_build_array(pg_temp.it(y8, 'letterpack_light', 430), pg_temp.an(y9, 'letterpack_light', 430),
+                                                   pg_temp.an(y10, 'letterpack_light', 430)));
+  g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
+  perform pg_temp.chk('Y04 下ごしらえ（4,000・600・500 の箱・ライト・入金）', pg_temp.pay(g) = 'paid', r);
+  perform pg_temp.ok('Y04b 出品者が料金の付いた ¥4,000 を取り消す', s2, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
+  perform pg_temp.chk('Y04c ¥600 の注文が送料 430 と負担 940 を受け（入金 0）、残りの 90 は ¥500 の注文へ（入金 335）。運営の負担は 0',
+    pg_temp.is_self(ob, 430, 940, 1030, 90, 0) and pg_temp.is_self(oc, 0, 90, 500, 75, 335)
+      and exists (select 1 from public.audit_logs a where a.action = 'order.seller_charge_moved' and a.target_id = oa::text
+                    and (a.detail ->> 'seller_charge')::integer = 1030 and (a.detail ->> 'waived')::integer = 0),
+    pg_temp.money(ob) || ' / ' || pg_temp.money(oc));
 
   -- 取り消しで箱の料金を移す（購入者の負担。送料の運営の分も一緒に）-----------------------------------------------------------
   r := pg_temp.co2(b1, jsonb_build_array(pg_temp.an(l16, 'letterpack_light', 860), pg_temp.an(l17, 'letterpack_light', 860)));

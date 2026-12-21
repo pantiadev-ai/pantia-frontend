@@ -3,7 +3,9 @@
    値段の計算は DB（quote_listing）だけが行う。選び直すたびにサーバーに聞き直し、画面では足し算しない。
    代理配送（配送仕様書 2026-12-21）: どの商品でも選べる。出品者が「代理配送で送る」を選んだ商品（anonymousOnly）は選択を出さず、
    代理配送で届く（費用は出品者の負担）と固定で出す。そうでない商品は「代理配送にする」のチェック（費用は購入者の負担）。
-   クール便はやめた。 */
+   クール便はやめた。
+   ページを開いたあとに出品者が指定を変えたときは、最新の見積もりの負担（anonymousBy）を正にする。出品者の負担だと思って
+   代理配送で聞いたのに購入者の負担が返ってきたら、黙って足さずに「代理配送にする／直接配送にする」を選び直してもらう。 */
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -76,6 +78,10 @@ export default function PurchasePanel(p: Props) {
   const [adds, setAdds] = useState<Record<AddKey, boolean>>({ photo: false, letter: false, video: false });
   /** 購入者が代理配送を選んだか（「代理配送で送る」の商品では使わない） */
   const [proxy, setProxy] = useState(false);
+  /** 出品者の負担の代理配送に決まっているか（初めは出品の印。そのあとは最新の見積もりの anonymousBy） */
+  const [fixedProxy, setFixedProxy] = useState(p.anonymousOnly || p.initialQuote?.anonymousBy === "seller");
+  /** 出品者が代理配送の指定を外したので、購入者に選び直してもらう */
+  const [needProxyChoice, setNeedProxyChoice] = useState(false);
   const [extras, setExtras] = useState<string[]>([]);
   const [quote, setQuote] = useState<Quote | null>(p.initialQuote);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -87,24 +93,24 @@ export default function PurchasePanel(p: Props) {
   // 出品が対応している物だけを並べる（対応していない物は出さない）
   const visibleAdds = ADDS.filter((a) => p.supports[a.key]);
   const fee = (k: AddKey) => (k === "video" ? p.videoFee : 0);
-  // 「代理配送で送る」の商品（見積もりの答えが出品者の負担と言うときも同じ）
-  const sellerProxy = p.anonymousOnly || quote?.anonymousBy === "seller";
+  // 「代理配送で送る」の商品（最新の見積もりで決める。選び直しを待つ間は出さない）
+  const sellerProxy = fixedProxy && !needProxyChoice;
   // 購入者の負担の代理配送＋レターパックライトの送料（2枚分）
   const proxyLightFee = boxShipFee("letterpack_light", true, "buyer");
 
-  function optionsOf(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean): QuoteOptions {
+  function optionsOf(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean, fixed: boolean): QuoteOptions {
     const o: QuoteOptions = {};
     if (d !== null) o.worn_days = d;
     for (const k of Object.keys(a) as AddKey[]) if (a[k] && p.supports[k]) o[k] = true;
     // 「代理配送で送る」の商品は、選ばなくても代理配送（カートの箱の分け方を DB と同じにするため、印も付けて渡す）
-    if (px || p.anonymousOnly) o.anonymous = true;
+    if (px || fixed) o.anonymous = true;
     // 出品の並びの順で渡す（選んだ順にしない）
     const picked = p.paidOptions.filter((po) => x.includes(po.id)).map((po) => po.id);
     if (picked.length) o.extras = picked;
     return o;
   }
 
-  function requote(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean) {
+  function requote(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean, fixed: boolean = fixedProxy) {
     setDays(d);
     setAdds(a);
     setExtras(x);
@@ -116,18 +122,34 @@ export default function PurchasePanel(p: Props) {
     const mine = ++seq.current;
     startQuote(async () => {
       try {
-        const r = await quoteListing(p.listingId, optionsOf(d, a, x, px));
+        const r = await quoteListing(p.listingId, optionsOf(d, a, x, px, fixed));
         if (mine !== seq.current) return;
-        if (r.ok && r.data) setQuote(r.data);
-        else if (!r.ok) setQuoteError(r.error);
+        if (r.ok && r.data) {
+          setQuote(r.data);
+          if (r.data.anonymousBy === "seller") {
+            // 出品者が「代理配送で送る」にした（開いたあとに付けたときも）。費用は出品者の負担
+            setFixedProxy(true);
+            setNeedProxyChoice(false);
+          } else if (fixed) {
+            // 出品者の負担だと思って聞いたのに、購入者の負担が返ってきた（出品者が指定を外した）。選び直してもらう
+            setFixedProxy(false);
+            setProxy(false);
+            setNeedProxyChoice(true);
+          }
+        } else if (!r.ok) setQuoteError(r.error);
       } catch {
         if (mine === seq.current) setQuoteError("値段を計算できませんでした。通信の良い所でもう一度お試しください。");
       }
     });
   }
 
-  const opts = optionsOf(days, adds, extras, proxy);
-  const canOrder = p.mode === "buy" && !!quote && !quoteError && !quoting;
+  const opts = optionsOf(days, adds, extras, proxy, fixedProxy);
+  const canOrder = p.mode === "buy" && !!quote && !quoteError && !quoting && !needProxyChoice;
+  /** 選び直しのボタン（どちらも見積もりを取り直す） */
+  function chooseProxy(px: boolean) {
+    setNeedProxyChoice(false);
+    requote(days, adds, extras, px, false);
+  }
 
   // DB の listing_quote と同じ範囲: 延長できる出品は 1〜上限、できない出品は標準の日数だけ
   const std = p.wornDays;
@@ -251,9 +273,24 @@ export default function PurchasePanel(p: Props) {
           <div className="opt-group" data-testid="proxy-choice">
             <div className="opt-label">
               配送
-              <span className="opt-optional">{sellerProxy ? "出品者が決めています" : "任意"}</span>
+              <span className="opt-optional">{needProxyChoice ? "選び直してください" : sellerProxy ? "出品者が決めています" : "任意"}</span>
             </div>
-            {sellerProxy ? (
+            {needProxyChoice ? (
+              <div data-testid="proxy-rechoose">
+                <p className="pt-msg error" role="alert">
+                  出品者が{PROXY_NAME}の指定を外しました。{PROXY_NAME}にするなら{PROXY_FEE_NAME} {yen(p.anonymousFee)}
+                  （レターパックライトは送料2枚分 {yen(proxyLightFee)}）は購入者の負担です。どちらで届けるかを選び直してください。
+                </p>
+                <div className="opt-chips" role="group" aria-label="配送の選び直し">
+                  <button type="button" className="opt-chip" onClick={() => chooseProxy(true)}>
+                    📦 {PROXY_NAME}にする（＋{yen(p.anonymousFee)}）
+                  </button>
+                  <button type="button" className="opt-chip" onClick={() => chooseProxy(false)}>
+                    🚚 直接配送にする
+                  </button>
+                </div>
+              </div>
+            ) : sellerProxy ? (
               <div className="opt-proxy-fixed">📦 {PROXY_NAME}で届きます（費用は出品者の負担）</div>
             ) : (
               <label className="opt-proxy">

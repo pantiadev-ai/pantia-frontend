@@ -40,8 +40,13 @@
 --   ・create_checkout は物ごとに "ship_fee"（画面に出した、その箱の送料）を受け、DB の額と違えば pantia:ship_fee_changed で止める。
 --     ship_fee を送らない呼び出し（migration を当ててから新しいアプリを出すまでの前の画面）は、代理配送で送料のかかる箱だけ
 --     pantia:bad_ship で止める（前の画面は 430 と見せていて、購入者の負担なら 860 を取ることになるため）
---   ・取り消し・遅れた入金で箱の料金を移すとき（box_fee_give）、運営の分の送料と出品者の負担も一緒に移す。出品者の負担は、移す先の
---     売上が 0 を下回らない所までにする（残りは運営がかぶる。監査ログに残す）。返金の文（refund_notice）は「代理配送料」と書く
+--   ・取り消し・遅れた入金で箱の料金を移すとき（box_fee_give）、運営の分の送料と出品者の負担も一緒に移す。出品者の負担は、
+--     (1) 移す先（出品者の負担の付いた注文からは、入金額の大きい取引中の注文）へ、売上が 0 を下回らない所まで
+--     (2) 同じ箱のほかの取引中の注文へ、入金額の大きい順に分けて
+--     (3) それでも残る分は、同じ箱の完了した注文の売上（台帳のその箱の行の合計）まで、出品者の台帳に差し引きの行（adjustment）を足す
+--         （次の振込から引く。振込の鍵をかけてから。出品者に通知する）
+--     (4) 残りは運営がかぶる。どれも監査ログ（order.seller_charge_moved の clawed・waived）に残す
+--     返金の文（refund_notice）は「代理配送料」と書く
 --   ・集計: 出品者の売上（seller_stats）は 小計 ＋ 出品者の分の送料。運営の受け取り（admin_dashboard の fee_month）に、運営の分の送料と
 --     出品者の負担を足す
 --   ・関数の引数・戻り値・権限は前のまま（create_checkout は service_role だけ）。新しい関数は search_path を固定し、画面から呼べない
@@ -275,7 +280,9 @@ revoke all on function public.listing_quote(public.listings, jsonb, integer, int
 -- -----------------------------------------------------------------------------
 -- 5. 箱の料金を移す部品: 送料のうち運営の分と、出品者の負担も一緒に移す（0032 の中身に足した。引数・戻り値の型・権限は同じ）
 -- -----------------------------------------------------------------------------
--- 移す先: 同じ箱の取引中の注文のうち最初の1件（0032 のまま）。出品者の負担だけが付いた注文（着払いの代理配送）も移す元にする
+-- 移す先: 同じ箱の取引中の注文のうち最初の1件（0032 のまま）。出品者の負担だけが付いた注文（着払いの代理配送）も移す元にする。
+-- 出品者の負担の付いた注文から移すときは、入金額の大きい注文を先にする（引いても入金額が 0 を下回りにくい物。購入のときに
+-- 小計のいちばん大きい物に付けるのと同じ考え。注文の順にすると ¥500 の注文に移って、受けきれない分を運営がかぶった）
 create or replace function public.box_fee_target(p_from public.orders)
 returns public.orders
 language plpgsql
@@ -288,7 +295,7 @@ begin
   where o.shipment_id = p_from.shipment_id and o.id <> p_from.id and o.status in ('paid', 'preparing', 'shipped')
     and (p_from.shipping_fee > 0 or p_from.seller_charge > 0
          or (p_from.anonymous_fee > 0 and o.anonymous and o.anonymous_fee = 0))
-  order by o.created_at, o.order_no
+  order by case when p_from.seller_charge > 0 then o.seller_net end desc nulls last, o.created_at, o.order_no
   limit 1
   for update;
   return v_to;
@@ -296,9 +303,14 @@ end;
 $$;
 revoke all on function public.box_fee_target(public.orders) from public, anon, authenticated;
 
--- 移す先に料金を足し（合計・手数料・売上を出し直す）、監査ログを残す。移した額 {shipping, operator, anonymous, seller_charge, waived}
--- を返す。operator は shipping のうち運営の分。出品者の負担は、移す先の売上が 0 を下回らない所まで移し、残り（waived）は運営がかぶる。
--- 移す元の行は呼ぶ側が直す（trigger は new を書き換え、mark_group_paid は行を書き換える。出品者の負担は移した分もかぶった分も 0 にする）
+-- 移す先に料金を足し（合計・手数料・売上を出し直す）、監査ログを残す。移した額 {shipping, operator, anonymous, seller_charge, clawed,
+-- waived} を返す。operator は shipping のうち運営の分。出品者の負担は次の順で受ける（同じ箱は同じ出品者）:
+--   1. 移す先（p_to）へ、売上が 0 を下回らない所まで
+--   2. 残りは、同じ箱のほかの取引中の注文へ、入金額の大きい順に、それぞれ売上が 0 を下回らない所まで
+--   3. まだ残れば、出品者の台帳から差し引く（clawed。次の入金から引く）。引くのは、その箱の注文で出品者が受け取った額
+--      （台帳のその箱の行の合計）まで。同じ箱のほかの注文が先に完了していて、移す先が無いとき（p_to が null）もここで引く
+--   4. それでも残る分（waived）は運営がかぶる
+-- 移す元の行は呼ぶ側が直す（trigger は new を書き換え、mark_group_paid は行を書き換える。出品者の負担は 0 にする）
 create or replace function public.box_fee_give(p_actor uuid, p_from public.orders, p_to public.orders, p_via text)
 returns jsonb
 language plpgsql
@@ -310,12 +322,22 @@ declare
   v_anon  integer := case when p_to.anonymous and p_to.anonymous_fee = 0 then greatest(coalesce(p_from.anonymous_fee, 0), 0) else 0 end;
   v_want  integer := greatest(coalesce(p_from.seller_charge, 0), 0);
   v_chg   integer := 0;
+  v_left  integer;
+  v_add   integer;
+  v_cap   integer;
+  v_claw  integer := 0;
+  v_o     public.orders;
   v_money jsonb;
 begin
-  if p_to.id is null or p_to.shipment_id is distinct from p_from.shipment_id or p_to.id = p_from.id then
-    return jsonb_build_object('shipping', 0, 'operator', 0, 'anonymous', 0, 'seller_charge', 0, 'waived', 0);
+  if p_to.id is null then
+    -- 移す先が無い: 出品者の負担だけを、台帳から差し引く（3・4）。送料と代理配送料は移さない（今までどおり返金する）
+    v_ship := 0;
+    v_op := 0;
+    v_anon := 0;
+  elsif p_to.shipment_id is distinct from p_from.shipment_id or p_to.id = p_from.id then
+    return jsonb_build_object('shipping', 0, 'operator', 0, 'anonymous', 0, 'seller_charge', 0, 'clawed', 0, 'waived', 0);
   end if;
-  if v_ship > 0 or v_anon > 0 or v_want > 0 then
+  if p_to.id is not null and (v_ship > 0 or v_anon > 0 or v_want > 0) then
     -- 手数料と売上は、出品者の分の送料で出す
     v_money := public.order_money(p_to.subtotal, (p_to.shipping_fee + v_ship) - (p_to.shipping_fee_operator + v_op),
                                   p_to.fee_rate, p_to.shipping_fee_to);
@@ -340,14 +362,48 @@ begin
         jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
                            'anonymous_fee', v_anon, 'via', p_via));
     end if;
-    if v_want > 0 then
-      perform public.audit(p_actor, 'order.seller_charge_moved', 'order', p_from.id::text,
-        jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
-                           'seller_charge', v_chg, 'waived', v_want - v_chg, 'via', p_via));
+  end if;
+  if v_want > 0 then
+    -- 2. 残りを同じ箱のほかの取引中の注文へ（入金額の大きい順）
+    v_left := v_want - v_chg;
+    for v_o in
+      select * from public.orders o
+      where o.shipment_id = p_from.shipment_id and o.id <> p_from.id and o.id is distinct from p_to.id
+        and o.status in ('paid', 'preparing', 'shipped') and o.seller_net > 0
+      order by o.seller_net desc, o.created_at, o.order_no
+      for update
+    loop
+      exit when v_left <= 0;
+      v_add := least(v_left, v_o.seller_net);
+      update public.orders
+      set seller_charge = seller_charge + v_add, seller_net = seller_net - v_add, anonymous_by = 'seller'
+      where id = v_o.id;
+      v_chg := v_chg + v_add;
+      v_left := v_left - v_add;
+    end loop;
+    -- 3. まだ残れば、出品者の台帳から差し引く（振込の申請と同じ鍵で、残高の読み書きを1本ずつにする）
+    if v_left > 0 then
+      perform pg_advisory_xact_lock(hashtext('pantia.payout:' || p_from.seller_id::text));
+      select greatest(coalesce(sum(e.amount), 0), 0)::integer into v_cap
+      from public.ledger_entries e
+      where e.user_id = p_from.seller_id
+        and e.order_id in (select o.id from public.orders o where o.shipment_id = p_from.shipment_id);
+      v_claw := least(v_left, v_cap);
+      if v_claw > 0 then
+        insert into public.ledger_entries (user_id, kind, amount, order_id, note)
+        values (p_from.seller_id, 'adjustment', -v_claw, p_from.id,
+                left('注文 #' || p_from.order_no || ' の取り消し: 同じ箱の代理配送の費用', 100));
+        perform public.notify(p_from.seller_id, 'order', '代理配送の費用を売上から差し引きました',
+          '注文 #' || p_from.order_no || ' を取り消したので、同じ箱で届いた注文の代理配送の費用 ¥'
+            || to_char(v_claw, 'FM999,999,990') || ' を売上から差し引きました。', '/mypage/sales');
+      end if;
     end if;
+    perform public.audit(p_actor, 'order.seller_charge_moved', 'order', p_from.id::text,
+      jsonb_build_object('order_no', p_from.order_no, 'to_order', p_to.id, 'to_order_no', p_to.order_no,
+                         'seller_charge', v_chg, 'clawed', v_claw, 'waived', v_want - v_chg - v_claw, 'via', p_via));
   end if;
   return jsonb_build_object('shipping', v_ship, 'operator', case when v_ship > 0 then v_op else 0 end, 'anonymous', v_anon,
-                            'seller_charge', v_chg, 'waived', v_want - v_chg);
+                            'seller_charge', v_chg, 'clawed', v_claw, 'waived', v_want - v_chg - v_claw);
 end;
 $$;
 revoke all on function public.box_fee_give(uuid, public.orders, public.orders, text) from public, anon, authenticated;
@@ -367,13 +423,15 @@ begin
   if new.status = 'cancelled' and old.status in ('paid', 'preparing', 'shipped') and new.needs_refund
      and (old.shipping_fee > 0 or old.anonymous_fee > 0 or old.seller_charge > 0) then
     v_to := public.box_fee_target(old);
-    if v_to.id is not null then
+    -- 移す先が無くても、出品者の負担は box_fee_give が台帳から差し引く（同じ箱のほかの注文が先に完了したとき）
+    if v_to.id is not null or old.seller_charge > 0 then
       v_mv := public.box_fee_give((select auth.uid()), old, v_to, 'cancel');
-      -- 取り消す注文: 移した料金を除いた額を返金する。出品者の負担は、移した分もかぶった分も外す
+      -- 取り消す注文: 移した料金を除いた額を返金する。出品者の負担は、移した分も台帳から引いた分もかぶった分も外す
       new.shipping_fee := old.shipping_fee - (v_mv ->> 'shipping')::integer;
       new.shipping_fee_operator := old.shipping_fee_operator - (v_mv ->> 'operator')::integer;
       new.anonymous_fee := old.anonymous_fee - (v_mv ->> 'anonymous')::integer;
-      new.seller_charge := old.seller_charge - (v_mv ->> 'seller_charge')::integer - (v_mv ->> 'waived')::integer;
+      new.seller_charge := old.seller_charge - (v_mv ->> 'seller_charge')::integer - (v_mv ->> 'clawed')::integer
+                           - (v_mv ->> 'waived')::integer;
       new.total := new.subtotal + new.anonymous_fee + new.shipping_fee;
       v_money := public.order_money(new.subtotal, new.shipping_fee - new.shipping_fee_operator, new.fee_rate, new.shipping_fee_to);
       new.fee := (v_money ->> 'fee')::integer;
@@ -792,7 +850,7 @@ begin
         v_ship := (v_mv ->> 'shipping')::integer;
         v_op := (v_mv ->> 'operator')::integer;
         v_anon := (v_mv ->> 'anonymous')::integer;
-        v_chg := (v_mv ->> 'seller_charge')::integer + (v_mv ->> 'waived')::integer;
+        v_chg := (v_mv ->> 'seller_charge')::integer + (v_mv ->> 'clawed')::integer + (v_mv ->> 'waived')::integer;
         if v_ship > 0 or v_anon > 0 or v_chg > 0 then
           v_money := public.order_money(v_o.subtotal, (v_o.shipping_fee - v_ship) - (v_o.shipping_fee_operator - v_op),
                                         v_o.fee_rate, v_o.shipping_fee_to);

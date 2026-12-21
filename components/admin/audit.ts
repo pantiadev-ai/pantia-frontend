@@ -186,17 +186,19 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "order.buyer_cancel_pending":
       return v("❌", "yellow", "注文", `${by}支払い前の注文を${int(d.count) ?? ""}件取り消しました`);
     case "order.seller_charge_moved": {
-      // 出品者の負担（代理配送）を同じ箱の注文へ移した（0035）。detail は {order_no, to_order_no, seller_charge（移した額）, waived（運営がかぶった額）, via}
+      // 出品者の負担（代理配送）を同じ箱の注文へ移した（0035）。detail は {order_no, to_order_no, seller_charge（取引中の注文へ移した額）,
+      // clawed（同じ箱の完了した注文の売上から台帳で引いた額）, waived（運営がかぶった額）, via}
       const moved = int(d.seller_charge) ?? 0;
+      const clawed = int(d.clawed) ?? 0;
       const waived = int(d.waived) ?? 0;
       const to = int(d.to_order_no);
-      const toLabel = to != null ? `注文 #${to}` : "注文";
       const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
-      const text =
-        moved <= 0 && waived > 0
-          ? `${orderLabel}の出品者の負担 ${yen(waived)} は、同じ箱の${toLabel}の売上が足りないため運営の負担にしました`
-          : `${orderLabel}の出品者の負担${moved > 0 ? ` ${yen(moved)}` : ""}を、同じ箱の${toLabel}へ移しました` +
-            (waived > 0 ? `（残りの ${yen(waived)} は売上が足りないため運営の負担）` : "");
+      const bits = [
+        moved > 0 ? `${yen(moved)} を同じ箱の取引中の注文${to != null ? `（注文 #${to} から）` : ""}へ移しました` : "",
+        clawed > 0 ? `${yen(clawed)} を同じ箱の完了した注文の売上から差し引きました` : "",
+        waived > 0 ? `${yen(waived)} は売上が足りないため運営の負担にしました` : "",
+      ].filter(Boolean);
+      const text = `${orderLabel}の出品者の負担: ${bits.length ? bits.join("。") : "移す額はありませんでした"}`;
       return v("📦", "blue", "注文", `${text}${when}`);
     }
     case "payment.amount_mismatch":

@@ -56,7 +56,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
     // 同じ箱（同じ購入・同じ出品者・同じ代理配送か）の注文（0030）。取り消しで箱の料金が移るかを見る（0032）
     service
       .from("orders")
-      .select("id, order_no, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator")
+      .select("id, order_no, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator, seller_charge, seller_net")
       .eq("shipment_id", o.shipment_id)
       .neq("id", id)
       .order("order_no")
@@ -304,7 +304,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
                   o.status === "pending"
                     ? "支払い前の注文を取り消します。出品者・購入者に通知が届きます。"
                     : cancelMove
-                      ? `元に戻せません。${boxFeeMoveText(cancelMove, refundAmount)}（購入者に返金し、出品者の売上から取り消します）。出品者・購入者に通知が届きます。`
+                      ? `元に戻せません。購入者に返金し、出品者の売上から取り消します。${boxFeeMoveText(cancelMove, refundAmount)}。出品者・購入者に通知が届きます。`
                       : `元に戻せません。支払い済みの ${yen(o.total)} を購入者に返金し、出品者の売上から取り消します。出品者・購入者に通知が届きます。`
                 }
                 reason="required"

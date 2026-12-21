@@ -854,4 +854,36 @@ test.describe("対応オプションの見え方", () => {
       await setListingStatus([plain, sellerPays], "deleted");
     }
   });
+
+  test("商品のページを開いたあとに出品者が「代理配送で送る」を外すと、見積もりのやり直しで選び直しを求め、選ぶまで買えない", async ({ page, context }) => {
+    const seller = await freshUser("b-opt2", { role: "seller" });
+    const id = await seedListing(seller, { price: 3000, set: "opt_photo = true, opt_letter = false, same_day = false, anonymous_only = true" });
+    const buyer = await freshUser("b-opt2", { role: "buyer" });
+    const [st] = await sql<{ anonymous_fee: number }>("select anonymous_fee from public.site_settings where id");
+    const fee = Number(st!.anonymous_fee);
+    const y = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    try {
+      await loginAs(context, buyer);
+      await page.goto(`/items/${id}`);
+      await expect(page.getByTestId("proxy-choice")).toContainText("代理配送で届きます（費用は出品者の負担）");
+      await expect(page.locator(".pt-price")).toHaveText(y(3000));
+      // 開いたあとに出品者が指定を外す
+      await sql(`update public.listings set anonymous_only = false where id = ${lit(id)}`);
+      await page.getByRole("button", { name: /着用写真/ }).click();
+      const again = page.getByTestId("proxy-rechoose");
+      await expect(again.getByRole("alert")).toContainText("出品者が代理配送の指定を外しました");
+      await expect(page.getByTestId("proxy-choice")).not.toContainText("費用は出品者の負担");
+      await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeDisabled();
+      await again.getByRole("button", { name: "🚚 直接配送にする" }).click();
+      await expect(page.getByTestId("proxy-rechoose")).toHaveCount(0);
+      const check = page.getByRole("checkbox", { name: /代理配送にする/ });
+      await expect(check).not.toBeChecked();
+      await expect(page.locator(".pt-price")).toHaveText(y(3000));
+      await expect(page.getByRole("button", { name: /カートに入れる/ })).toBeEnabled();
+      await check.check();
+      await expect(page.locator(".pt-price")).toHaveText(y(3000 + fee));
+    } finally {
+      await setListingStatus([id], "deleted");
+    }
+  });
 });

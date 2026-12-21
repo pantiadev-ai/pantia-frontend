@@ -88,7 +88,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     // 同じ箱で届く注文（同じ購入・同じ出品者・同じ代理配送か。0030）。RLS で当事者の分だけ
     supabase
       .from("orders")
-      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator")
+      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator, seller_charge, seller_net")
       .eq("shipment_id", order.shipment_id)
       .neq("id", id)
       .order("order_no"),
