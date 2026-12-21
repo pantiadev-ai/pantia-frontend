@@ -3,20 +3,22 @@
    投稿者・紐づいた商品・自分のいいねは .in でまとめて読む。 */
 import "server-only";
 import { displayName } from "@/lib/format";
-import { avatarImage, listingImage, postImage } from "@/lib/storage";
+import { avatarImage, listingImage, postImage, postVideo } from "@/lib/storage";
 import type { createClient } from "@/lib/supabase/server";
 
 export type Supa = Awaited<ReturnType<typeof createClient>>;
 
 /** posts から読む列（全部、anon・authenticated に select の GRANT がある列） */
 export const POST_COLUMNS =
-  "id, author_id, body, image_paths, listing_id, category, tags, pinned, like_count, comment_count, status, created_at, edited_at" as const;
+  "id, author_id, body, image_paths, video_path, video_poster_path, listing_id, category, tags, pinned, like_count, comment_count, status, created_at, edited_at" as const;
 
 export type PostRow = {
   id: string;
   author_id: string;
   body: string;
   image_paths: string[];
+  video_path: string | null;
+  video_poster_path: string | null;
   listing_id: string | null;
   category: string | null;
   tags: string[];
@@ -52,6 +54,8 @@ export type PostView = {
   body: string;
   images: string[];
   imagePaths: string[];
+  /** 動画（1本まで。写真とは一緒にしない） */
+  video: { url: string; posterUrl: string | null } | null;
   listingId: string | null;
   createdAt: string;
   editedAt: string | null;
@@ -69,6 +73,12 @@ const PROFILE_COLUMNS = "id, public_name, avatar_path, age, occupation, kyc_stat
 
 function toStatus(s: string): PostView["status"] {
   return s === "held" || s === "hidden" ? s : "visible";
+}
+
+/** 動画の URL と、最初のコマの絵の URL（どちらも公開の箱）。動画が無ければ null */
+export function videoOf(path: string | null | undefined, poster: string | null | undefined): PostView["video"] {
+  const url = postVideo(path);
+  return url ? { url, posterUrl: postImage(poster) } : null;
 }
 
 function uniq(xs: (string | null)[]): string[] {
@@ -118,6 +128,7 @@ export async function enrichPosts(supabase: Supa, rows: PostRow[], viewerId: str
       body: r.body,
       images: r.image_paths.map((p) => postImage(p)).filter((u): u is string => !!u),
       imagePaths: r.image_paths,
+      video: videoOf(r.video_path, r.video_poster_path),
       listingId: r.listing_id,
       createdAt: r.created_at,
       editedAt: r.edited_at,

@@ -571,6 +571,9 @@ export type PostView = {
   authorId: string;
   body: string;
   imagePaths: string[];
+  /** 動画と最初のコマの絵のパス（動画は1本まで。写真とは一緒にしない） */
+  videoPath: string | null;
+  posterPath: string | null;
   pinned: boolean;
   likeCount: number;
   commentCount: number;
@@ -578,13 +581,15 @@ export type PostView = {
   editedAt: string | null;
 };
 
-const POST_COLS = "id, author_id, body, image_paths, pinned, like_count, comment_count, created_at, edited_at";
+const POST_COLS = "id, author_id, body, image_paths, video_path, video_poster_path, pinned, like_count, comment_count, created_at, edited_at";
 
 type PostRow = {
   id: string;
   author_id: string;
   body: string;
   image_paths: string[] | null;
+  video_path: string | null;
+  video_poster_path: string | null;
   pinned: boolean;
   like_count: number;
   comment_count: number;
@@ -597,6 +602,8 @@ const toPost = (r: PostRow): PostView => ({
   authorId: r.author_id,
   body: r.body ?? "",
   imagePaths: r.image_paths ?? [],
+  videoPath: r.video_path,
+  posterPath: r.video_poster_path,
   pinned: r.pinned,
   likeCount: r.like_count ?? 0,
   commentCount: r.comment_count ?? 0,

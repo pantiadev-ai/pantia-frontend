@@ -1,0 +1,30 @@
+/* つぶやきの動画（PostVideo）と、動画を選ぶ欄（VideoPicker）。どの画面でも同じ見た目 */
+.pp-video { position: relative; margin: 0 0 12px; border-radius: 12px; overflow: hidden; background: #111; max-width: 100%; }
+.pp-video video { display: block; width: 100%; max-height: 420px; object-fit: contain; background: #111; }
+.pp-video.small video { max-height: 220px; }
+
+.pp-vpick { margin: 10px 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pp-vpick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pp-vpick-btn {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px; border-radius: 999px; box-sizing: border-box;
+  border: 1.5px dashed var(--primary, #e8679a); background: var(--primary-light, #fff0f6); color: var(--primary, #e8679a);
+  font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.pp-vpick-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.pp-vpick-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* 指で押す所は高さ 44px 以上 */
+.pp-vpick-remove { min-height: 44px; border: 1px solid #ddd; background: #fff; color: #c0392b; border-radius: 999px; padding: 6px 14px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.pp-vpick-note { font-size: 11.5px; line-height: 1.6; color: var(--text-muted, #888); margin: 0; overflow-wrap: anywhere; }
+.pp-vpick-busy { font-size: 12.5px; font-weight: 700; color: var(--primary, #e8679a); }
+.pp-vpick-error { font-size: 12.5px; font-weight: 700; color: #c0392b; margin: 0; }
+
+/* 投稿欄の下の段: 🎬 のボタンが増えても、狭い画面で「つぶやく」が2行に折れないように */
+:is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-footer { gap: 8px; }
+:is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-right { flex: none; }
+:is(.pg-tweets, .pg-timeline, .pg-mypage) .btn-post { white-space: nowrap; }
+@media (max-width: 400px) {
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-tools { gap: 0; min-width: 0; }
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-tool { width: 32px; height: 32px; }
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .comp-right { gap: 6px; }
+  :is(.pg-tweets, .pg-timeline, .pg-mypage) .btn-post { padding: 9px 16px; }
+}

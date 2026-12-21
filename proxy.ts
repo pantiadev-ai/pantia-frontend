@@ -57,6 +57,8 @@ function buildCsp(nonce: string, supabaseUrl: string, dev: boolean): string {
     // 見本の CSS と React の style 属性のため、style はインラインを許す
     `style-src 'self' 'unsafe-inline'`,
     `img-src 'self' data: blob: ${supabase.origin}`,
+    // つぶやきの動画（公開の箱 post-videos）と、上げる前の手元の確かめ（blob:）
+    `media-src 'self' blob: ${supabase.origin}`,
     `font-src 'self'`,
     `connect-src 'self' ${supabase.origin} ${ws}${dev ? " ws: http://localhost:*" : ""} https://api.stripe.com`,
     `frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com`,

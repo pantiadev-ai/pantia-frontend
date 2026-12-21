@@ -8,6 +8,7 @@ const MESSAGES: Record<string, string> = {
   unavailable: "この商品は今は購入できません。",
   not_allowed: "この操作の権限がありません。",
   bad_request: "入力の内容を確かめてください。",
+  media_expired: "写真や動画を選んでから時間がたちました。選び直してください。",
   bad_reason: "理由を入力してください。",
   open_orders: "取引中の注文があるため、この操作はできません。取引が終わってからお試しください。",
   payout_open: "振込の申請中のため、この操作はできません。",

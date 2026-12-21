@@ -51,6 +51,10 @@ export const RULES = {
   payoutUser: { name: "payout.user", windowSec: 24 * HOUR, max: 3 },
   // 画像の上げ直しは10分60枚まで。
   uploadUser: { name: "upload.user", windowSec: 10 * MIN, max: 60 },
+  // 動画の上げは1時間20本まで（1本 50MB まで。選び直しを数回しても届かない。置き場を埋める連投は止める）。
+  videoUser: { name: "video.user", windowSec: HOUR, max: 20 },
+  // 上げた動画の確かめ（1回ごとに 50MB まで読み出す）は1時間20回まで。ふつうは署名つきの URL 1本に1回なので、同じ数にする。
+  videoCheckUser: { name: "video.check.user", windowSec: HOUR, max: 20 },
   // フォロー・いいねの連打（業者の自動フォロー）を止める。普通の操作では届かない。
   reactUser: { name: "react.user", windowSec: 10 * MIN, max: 200 },
   // お問い合わせは1つの回線から1時間5件まで（運営のメール箱を埋める嫌がらせを止める）。

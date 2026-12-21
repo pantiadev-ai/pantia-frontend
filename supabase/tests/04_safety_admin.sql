@@ -31,7 +31,7 @@ declare
   k1 uuid; k2 uuid; k3 uuid; k4 uuid; k5 uuid; k6 uuid; w1 uuid; rc uuid; u1 uuid;
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; ll uuid; ld uuid; lrc uuid; lw uuid;
   o1 uuid; o2 uuid; o3 uuid; o4 uuid;
-  th uuid; mm uuid; rv uuid; req uuid; req2 uuid; app uuid; app2 uuid; pid uuid;
+  th uuid; mm uuid; rv uuid; req uuid; req2 uuid; app uuid; app2 uuid; pid uuid; wimg text;
   n bigint; r text; j jsonb;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -318,7 +318,10 @@ begin
   w1 := pg_temp.mkuser('たいかい', 'seller');
   update public.profiles set avatar_path = w1::text || '/' || gen_random_uuid()::text || '.webp' where id = w1;
   lw := pg_temp.listing(w1);
-  perform pg_temp.val(w1, 'authenticated', format('insert into public.posts (body, image_paths) values (%L, array[%L]) returning id', 'さようなら', w1::text || '/' || gen_random_uuid()::text || '.webp'));
+  -- つぶやきに付けられる写真は、置き場にある物だけ（0038）
+  wimg := w1::text || '/' || gen_random_uuid()::text || '.webp';
+  insert into storage.objects (bucket_id, name) values ('post-images', wimg);
+  perform pg_temp.val(w1, 'authenticated', format('insert into public.posts (body, image_paths) values (%L, array[%L]) returning id', 'さようなら', wimg));
   perform pg_temp.val(b1, 'authenticated', format('insert into public.follows (seller_id) values (%L) returning seller_id', w1));
   insert into public.kyc_applications (user_id, provider, doc_type, document_paths, birth_date, status, decided_at)
   values (w1, 'manual', 'license', array[pg_temp.doc(w1)], '1990-01-01', 'approved', now()),

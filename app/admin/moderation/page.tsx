@@ -8,7 +8,8 @@ import { n, obj } from "@/components/admin/json";
 import { Card, Empty, Initial, Pager, Tabs, hrefOf } from "@/components/admin/parts";
 import { nicknamesOf, pageOf, param, pick, rangeOf, requireAdminPage } from "@/lib/admin";
 import { dateTimeJst, num, stars } from "@/lib/format";
-import { postImage } from "@/lib/storage";
+import PostVideo from "@/components/posts/PostVideo";
+import { postImage, postVideo } from "@/lib/storage";
 import { signedUrls } from "@/lib/storage-server";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -24,6 +25,8 @@ type Item = {
   title: string | null;
   body: string;
   images: string[];
+  /** つぶやきの動画（1本まで） */
+  video?: { url: string; poster: string | null } | null;
   at: string;
   link: string | null;
   status: string;
@@ -56,10 +59,10 @@ export default async function AdminModerationPage({ searchParams }: PageProps<"/
   let total = 0;
   let loadError = false;
   if (type === "post") {
-    const r = await service.from("posts").select("id, author_id, body, image_paths, status, created_at", { count: "exact" }).eq("status", view).order("created_at", { ascending: view === "held" }).range(from, to);
+    const r = await service.from("posts").select("id, author_id, body, image_paths, video_path, video_poster_path, status, created_at", { count: "exact" }).eq("status", view).order("created_at", { ascending: view === "held" }).range(from, to);
     loadError = !!r.error;
     total = r.count ?? 0;
-    items = (r.data ?? []).map((x) => ({ id: x.id, author: x.author_id, title: null, body: x.body, images: (x.image_paths ?? []).map((p) => postImage(p)).filter((u): u is string => !!u), at: x.created_at, link: `/tweets/${x.id}`, status: x.status }));
+    items = (r.data ?? []).map((x) => ({ id: x.id, author: x.author_id, title: null, body: x.body, images: (x.image_paths ?? []).map((p) => postImage(p)).filter((u): u is string => !!u), video: postVideo(x.video_path) ? { url: postVideo(x.video_path)!, poster: postImage(x.video_poster_path) } : null, at: x.created_at, link: `/tweets/${x.id}`, status: x.status }));
   } else if (type === "comment") {
     const r = await service.from("post_comments").select("id, post_id, author_id, body, status, created_at", { count: "exact" }).eq("status", view).order("created_at", { ascending: view === "held" }).range(from, to);
     loadError = !!r.error;
@@ -227,6 +230,7 @@ export default async function AdminModerationPage({ searchParams }: PageProps<"/
                             ))}
                           </div>
                         )}
+                        {it.video && <PostVideo url={it.video.url} posterUrl={it.video.poster} className="small" />}
                         {it.link && (
                           <Link href={it.link} className="adm-link adm-hint">
                             {type === "review" ? "注文を見る →" : type === "message" ? "前後の会話を見る →" : "つぶやきを開く →"}

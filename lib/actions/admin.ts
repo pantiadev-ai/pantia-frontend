@@ -29,6 +29,7 @@ import { adminCancelBody, cancelShownText, parseCancelShown, type CancelShown } 
 import { SITE_NAME } from "@/lib/site";
 import { publicImageUrl } from "@/lib/storage";
 import { putImage, removeImages, signedUrls, type Bucket } from "@/lib/storage-server";
+import { purgeWithdrawnVideos } from "@/lib/post-video-server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { shownProfileOptions } from "@/lib/listing-options";
@@ -210,6 +211,8 @@ export async function withdrawUser(userId: string, reason: string): Promise<Acti
     const buckets: Bucket[] = ["avatars", "listing-images", "post-images", "kyc-documents"];
     let failed = 0;
     for (const b of buckets) failed += await purge(b, strings(paths[b]));
+    // つぶやきの動画（post-videos）も消す
+    failed += await purgeWithdrawnVideos(data);
 
     // Auth の利用者も止める（同じアカウントで入り直せないように）
     const { error: banErr } = await service.auth.admin.updateUserById(input.userId, { ban_duration: "876000h" });
@@ -217,7 +220,7 @@ export async function withdrawUser(userId: string, reason: string): Promise<Acti
 
     refresh();
     const notes: string[] = [];
-    if (failed > 0) notes.push(`画像・書類のうち ${failed} 件を消せませんでした（Supabase の Storage から手で消してください）`);
+    if (failed > 0) notes.push(`画像・動画・書類のうち ${failed} 件を消せませんでした（Supabase の Storage から手で消してください）`);
     if (banErr) notes.push("ログインの停止に失敗しました（Supabase の Authentication から手で止めてください）");
     return { ok: true, message: notes.length ? `退会にしました。ただし、${notes.join("。")}。` : "退会にしました。" };
   });

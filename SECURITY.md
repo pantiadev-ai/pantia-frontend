@@ -42,7 +42,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 | ログインなし | 公開の出品・出品者・つぶやき・ランキング・規約 | なし | anon は RLS の公開の行だけ。profiles は列ごとの許可で公開の列だけ |
 | 購入者（buyer） | 上に加えて、自分の注文・カート・お気に入り・フォロー・チャット・お知らせ | 購入（本人確認済み）・レビュー・コメント・いいね・フォロー・通報・チャット | RLS の `= auth.uid()`。お金と状態の変更は DB の関数の中で本人と状態を確かめる |
 | 出品者（seller） | 上に加えて、自分の売上・振込・出品の管理・自分宛ての注文の配送先（支払い後〜発送まで。代理配送（前の匿名配送）は見えない。郵便局留めは自宅ではなく局の住所・郵便局名・受取人の氏名）。代理配送の到着・再発送の記録（再発送の追跡番号・照合のメモ）は見えない（0036） | 出品（公開は本人確認済み）・つぶやき・発送・振込申請 | 出品・つぶやきは seller/author = auth.uid() を方針と関数で二重に。配送先は order_addresses の方針で期間を絞る |
-| 運営者（admin_users） | 全部（本人確認の書類は期限つきURL） | 本人確認の審査・停止・警告・退会・出品の非表示・取消と返金・振込・銀行振込の入金の確認（口座で見た入金額を入れ、請求額と違えば確定しない。admin_confirm_transfer）・設定（禁止ワード・メールの文面を含む）・キャラの口座を全桁で見る（記録が残る）・代理配送の到着と再発送の登録（admin_proxy_arrived・admin_proxy_reship。監査ログに残る）と、再発送の宛先を見る（代理配送の注文で出品者が発送済みの間だけ、注文の詳細の「宛先を表示」を押したとき。見るたびに `order.proxy_address_view` を記録。admin_proxy_address。ほかの注文の住所は管理画面に出さない）・代理登録（本人に頼まれたときだけ。下の「代理登録」）・会話を見る（通報か保留・非表示のあるメッセージからだけ。下の「メッセージの守り」） | 管理の関数は service_role だけが呼べ、最初に assert_admin(p_admin) で確かめる。画面は requireAdmin() で、運営者でなければ 404 |
+| 運営者（admin_users） | 全部（本人確認の書類は期限つきURL） | 本人確認の審査・停止・警告・退会・出品の非表示・取消と返金・振込・銀行振込の入金の確認（口座で見た入金額を入れ、請求額と違えば確定しない。admin_confirm_transfer）・設定（禁止ワード・メールの文面を含む）・キャラの口座を全桁で見る（記録が残る）・代理配送の到着と再発送の登録（admin_proxy_arrived・admin_proxy_reship。監査ログに残る）と、再発送の宛先を見る（代理配送の注文で出品者が発送済みの間だけ、注文の詳細の「宛先を表示」を押したとき。見るたびに `order.proxy_address_view` を記録。admin_proxy_address。ほかの注文の住所は管理画面に出さない）・代理登録（本人に頼まれたときだけ。下の「代理登録」）・キャラとしてつぶやく／キャラのつぶやきを消す（運営のキャラだけ。本物の売手の名前ではつぶやけない。admin_create_character_post・admin_delete_character_post。監査ログに管理者が残る）・会話を見る（通報か保留・非表示のあるメッセージからだけ。下の「メッセージの守り」） | 管理の関数は service_role だけが呼べ、最初に assert_admin(p_admin) で確かめる。画面は requireAdmin() で、運営者でなければ 404 |
 
 役割・所属・運営者の印を、利用者が自分で書き換えられない仕組み（28 §A2）: profiles の更新の許可は列ごと（ニックネーム・自己紹介など）で、role・kyc_status・status は許可に無い。役割の変更は申請（request_role_change）→運営者の承認だけ。運営者の印は別の表 admin_users にあり、利用者からは読めも書けもしない。
 
@@ -64,7 +64,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 | 公開の画面（/・/items・/items/[id]・/sellers・/sellers/[id]・/ranking・/tweets・/tweets/[id]・/terms・/privacy・/legal・/help・/contact） | 不要 | なし（RLS の公開の行だけ） | なし | proxy.ts の一覧に無いパスはログインが要る側に倒す |
 | ログイン・登録・再設定（/auth・/auth/reset・/auth/update-password・/auth/callback・/auth/start・/auth/suspended） | 不要 | なし | loginEmail・loginIp・signupIp・resetEmail・resetIp | 戻り先は safeNext で自サイトの中だけ。/auth/start（代理登録の人に送るリンク）は開いただけではトークンを使わず、ボタン（GET のフォーム）で /auth/callback へ送る。noindex・no-referrer |
 | 利用者の画面（/mypage・/timeline・/messages・/cart・/checkout・/orders/[id]・/notifications・/kyc・/listings/new・/listings/[id]/edit） | 要 | requireViewer（停止・退会は /auth/suspended へ） | 操作ごと（下） | 他人の注文などは RLS で 0 件 → 404 |
-| server action（出品・カート・購入・発送・受取・レビュー・つぶやき・コメント・いいね・フォロー・ブロック・通報・チャット・本人確認・振込申請・プロフィール・退会・画像の上げ） | 要 | actionViewer＋役割・本人確認（assertKyc）。DB の関数でも同じ確認 | listingUser・checkoutUser・messageUser・postUser・commentUser・reactUser・reportUser・kycUser・payoutUser・uploadUser | 入力は zod で形を確かめる。formData をそのまま DB に書かない（O4） |
+| server action（出品・カート・購入・発送・受取・レビュー・つぶやき・コメント・いいね・フォロー・ブロック・通報・チャット・本人確認・振込申請・プロフィール・退会・画像の上げ） | 要 | actionViewer＋役割・本人確認（assertKyc）。DB の関数でも同じ確認 | listingUser・checkoutUser・messageUser・postUser・commentUser・reactUser・reportUser・kycUser・payoutUser・uploadUser・videoUser | 入力は zod で形を確かめる。formData をそのまま DB に書かない（O4） |
 | 管理画面（/admin 以下）と管理の server action | 要（運営者は MFA） | requireAdmin／actionAdmin → service_role で管理の関数（中で assert_admin） | なし（運営者だけ） | 管理画面があること自体を見せない（404） |
 | webhook（/api/webhooks/stripe・/api/webhooks/paypay・/api/webhooks/kyc） | 不要 | 署名の照合（鍵が未設定なら 503 で拒否） | なし | 同じ通知の二度受けは payment_events の一意で止める。金額も照合する |
 | cron（/api/cron/expire-orders・/api/cron/auto-complete・/api/cron/retry-refunds・/api/cron/cleanup） | 不要 | CRON_SECRET の照合（未設定・16文字未満なら 503・違えば 401） | なし | 最後まで走った時刻を cron_runs に残す |
@@ -122,6 +122,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 | 出品の写真（listing-images・公開） | サーバー経由（server action）。ブラウザで長辺2048pxに縮めてから送る | sharp で開けた物だけ（開けなければ拒否） | 1枚 8MB・4000万画素まで。1出品5枚 | sharp で webp に作り直し、メタデータを付けない。長辺720px・画質35で、わざと粗くする（運営の依頼。2026-11-30 に1080px・55から強めた。lib/images.ts の IMAGE_SPEC） | `<出品者のid>/<uuid>.webp`。DB の paths_ok（check 制約）とアプリの両方で確かめる |
 | アイコン・表紙（avatars・公開） | 同上 | 同上 | 各1枚 | sharp で webp に作り直し、メタデータを付けない（粗くはしない） | `<本人のid>/<uuid>.webp`（profiles の check 制約） |
 | つぶやきの写真（post-images・公開） | 同上 | 同上 | 1投稿4枚 | 出品の写真と同じ（わざと少し粗くする） | `<投稿者のid>/<uuid>.webp` |
+| つぶやきの動画（post-videos-incoming・非公開 → post-videos・公開） | 署名URLで直接（Vercel の関数は 4.5MB までなので）。サーバーが決めた1つのパスにだけ書ける署名つきの URL を、本人確認済みの出品者（管理画面はキャラだけ）に出す。上がった物はサーバーが読み直して、通ったら、確かめた中身そのものを公開の箱へ書く（incoming のパスを移さない。確かめの最中に上げ直されても、確かめていない中身は公開されない。lib/post-video-publish.ts） | する。MP4・MOV（ftyp）だけ（WebM は受けない。2026-12-22 の決め）。拡張子・置いたときの Content-Type と中身が合わなければ拒否 | 1本 50MB・60秒まで（アプリの lib/video-meta.ts と箱の file_size_limit・allowed_mime_types の両方。postcheck 46。スマホの標準の画質では 60秒より前に 50MB になるので、目安を案内と断るときの文に出す）。1投稿1本、写真とは一緒にしない。署名つきの URL は1時間20本（videoUser）、確かめ（50MB まで読み出す）も1時間20回（videoCheckUser）。公開の箱に置き終えたパスは、読み出す前に断る（同じ署名つきの URL で上げ直して、確かめを繰り返させない） | ブラウザで箱を書き直す（moov/udta の ©xyz・loci、moov/meta の com.apple.quicktime.location.ISO6709・機種・日時、uuid の XMP、映像と音以外のトラック（中身も 0 で埋める）を消し、faststart の stco・co64 を直す）。映像の中の絵にならない NAL（SEI・詰め物・決まっていない種類。機械が撮った場所を書くことがある）は、種類を「決まっていない」に替えて中身を 0 で埋め（長さは変えない）、hvcC の SEI の配列と、説明の作った道具の名前（compressorname）も消す。形式は H.264・HEVC と AAC だけ（ほかの形式のトラック、たとえば iPhone の空間オーディオ apac は外して中身も 0 で埋め、控えだった AAC を有効にする。外して映像か音が無くなる動画は断る）、編集リスト（elst）は頭の間・頭の空きだけの形を受ける（切り取りで隠した所が残る動画は「書き出し直して」で断る）。サーバーは、残す箱だけの形でないか、位置の目印・絵にならない NAL の中身が残っていれば消して断る。最初のコマの絵は写真と同じ道で webp に作り直す | `<投稿者のid>/<uuid>.mp4`（`.mov` も）。DB の posts_video_path_ok（check）と posts_video_guard（post-videos にある物だけ・新しく付ける動画・絵・写真は、置き場にあり、置いてから 20 時間以内で、消す予定の印が無い物だけ）。外した・消したつぶやきの物は post_media_retire で印を付けてから、使っていない物だけ消す。使われなくなった物は毎日の cleanup が post_media_orphans で消す（1日より古い物だけ）。やめた・外した動画、投稿欄が消えたとき（キャラの切り替え・画面を離れる）に投稿していない動画はその場で消す（discardVideo）。箱の数・チャンクの数（表の見出しで先に照らす）・NAL の数に上限（細工した動画で読むのが長く回らない） |
 | チャットの写真（chat-images・非公開） | 同上。当事者かを確かめてから置く | 同上 | 1通4枚 | sharp で webp に作り直し、メタデータを付けない（粗くはしない） | `<会話のid>/<uuid>.webp`。見せるときは当事者だけに60分の期限つきURL |
 | 本人確認の書類（kyc-documents・非公開） | 同上 | 同上 | 1回3枚 | 同上 | `<本人のid>/<uuid>.webp`。運営者だけに5分の期限つきURL。結果から7日で消す。運営が代理で出すときも同じ道（lib/kyc-submit.ts）で、置き場は本人のフォルダ |
 
@@ -147,7 +148,7 @@ AI を使うなら（使わないなら「なし」）:
 | 守る物 | 夜間バックアップ（`C:\Users\OWNER\dev\ai-kakumei-backup\targets.json` など） | 載せる日 |
 |---|---|---|
 | DB | 客先の Supabase（swqrhatsooeqoqfzugaj）。客先の契約の PITR か、当社の夜間バックアップに載せるか。2026-10-18 の時点で、客先の契約は日次バックアップ0件・PITR なし（Management API で確認）。 仮（社長・公開前） | 本番の migration は 2026-10-18 に当てた（10本・事後確認 NG 0）。代理登録の 0010 は 2026-10-27 に当てた（事後確認 NG 0・Advisors の ERROR 0）。銀行振込・有料オプションの 0011 は 2026-11-01 に当てた（事後確認 NG 0・Advisors の ERROR 0・未検証の制約 0）。禁止ワード・メッセージの同意の 0012 は 2026-11-03 に当てた（事後確認 NG 0・Advisors の ERROR 0・未検証の制約 0）。アプリは 2026-10-19 に https://pantia-frontend-app.vercel.app へ出した。守り方が決まった日に載せる |
-| ファイル（Storage・VPS のファイル）。無ければ「なし」 | 出品・アイコン・つぶやき・チャットの写真（本人確認の書類は7日で消すので載せない）。 仮（社長・公開前） | 本番の migration を当てた日 |
+| ファイル（Storage・VPS のファイル）。無ければ「なし」 | 出品・アイコン・つぶやき・チャットの写真と、つぶやきの動画（本人確認の書類は7日で消すので載せない）。 仮（社長・公開前） | 本番の migration を当てた日 |
 
 - 外形監視に載せる URL（`uptime_targets.json`）: https://pantia-frontend-app.vercel.app/auth（200）・https://pantia-frontend-app.vercel.app/api/cron/health（合言葉なしで 200）・Supabase の入口。 仮（社長・客先の監視に載せるか公開前に決める）
 - cron があるなら、最後まで走った時刻の記録と `/api/cron/health`: あり。expire-orders・auto-complete・retry-refunds・cleanup（どれも1日1回。vercel.json）が cron_runs に残し、health が「最後に終わってから26時間を過ぎた物」を 503 で返す。期限切れの支払い待ちは、購入の手続きの中でもその場で取り消す（lib/order-sweep.ts）ので、1日1回でも売り場は詰まらない。2026-10-19 00:30 JST に retry-refunds が本番で初めて最後まで走り、cron_runs に成功が残った（サーバーの鍵と CRON_SECRET が正しい印）。health は4本が一度ずつ走るまで 503
@@ -176,3 +177,10 @@ AI を使うなら（使わないなら「なし」）:
 ## 9. 例外（型どおりにしない所）
 
 理由と期限（最長3か月）と、決めた人: 依存の例外は無い（security-exceptions.json は空。前の1件 braces は、注意報が 2026-10-23 に取り下げられたので 2026-10-26 に消した）。リポは客先（pantiadev-ai）の物なので、組織 Andsllc2016 の門・ブランチ保護は客先の設定に任せる（28 §0 の段2の例外）。 仮（社長・公開前に客先と取り決め）。
+
+動画で、直さずに受け入れた事（決めた人: 開発。2026-12-22、PR #47 の点検・Opus の5回目）:
+- 編集リスト（elst）は、始まりと終わりに 0.5 秒ずつの余裕を受けるので、その分だけ、再生されない所が動画に残りうる。損をするのは上げた本人だけで、量も小さい。ふつうの録画（AAC の頭の間・B フレームの遅れ）を断らないために、この値のままにする。
+- 運営が非表示にしたつぶやきの動画は、公開の箱の URL のまま残る（写真と同じ今の作り）。URL は推し量れない `<id>/<uuid>.<ext>` で、つぶやきを消すと置き場からも消える。
+- HEVC は変換しないので、HEVC を再生できない環境（Linux の Firefox など）では再生できない（iPhone の既定は HEVC）。
+
+DB の関数の例外: `post_video_stored(text)` と `post_media_fresh(text, text)`（0038）は、画面の利用者（authenticated）にも呼べるようにしている（anon には出さない）。つぶやきの trigger `posts_video_guard` は、`is_end_user()` を使うので security definer にできず、呼び手の権限で動く。本人がつぶやくときにこの関数を呼べないと、動画つきのつぶやきを保存できないため。返すのは「post-videos にそのパスの物があるか」「置き場にその物があり、20 時間より古くなく、消す予定の印が無いか」の true / false だけで（post_media_fresh は、消す側と順番を決めるため、そのパスの鍵を取引の終わりまで取る。画面の呼び出しは1回ごとの取引なので、すぐに外れる）、パスは推し量れない `<id>/<uuid>.<ext>`、置き場は公開の箱なので、呼べても新しく分かることは無い。期限 2027-03-22（trigger を作り直して、この関数を service_role だけにできるかを見直す）。決めた人: 開発（2026-12-22、点検の指摘で記録）。

@@ -1,10 +1,13 @@
 /* 保存期間を過ぎたものを消す（毎日）。
    ・DB の行（通知・回数制限の記録・期限切れの下書きなど）は cleanup_retention がまとめて消す。
    ・本人確認の書類の写真は、判定から7日で消す。先に画像を消し、消せたものだけ「消した」と記録する
-     （逆にすると、記録だけ残って写真が残る）。消せなかったものは翌日にやり直す。 */
+     （逆にすると、記録だけ残って写真が残る）。消せなかったものは翌日にやり直す。
+   ・つぶやきの動画・最初のコマの絵・写真のうち、どのつぶやきも使っていない1日より古い物を消す（post_media_orphans。0038）。
+     退会・やめた投稿・確かめを通らなかった上げの残りを拾う。1回に各500件まで（残りは翌日）。 */
 import { cronGuard, runCron } from "@/lib/cron";
 import { isUuid } from "@/lib/search";
 import { removeImages } from "@/lib/storage-server";
+import { assertSweepOk, sweepPostMedia } from "@/lib/post-media-sweep";
 import { createServiceClient } from "@/lib/supabase/service";
 import type { Json } from "@/lib/database.types";
 
@@ -51,6 +54,9 @@ export async function GET(req: Request) {
       purged++;
     }
     const counts = data && typeof data === "object" && !Array.isArray(data) ? { ...data, kyc_purge: null } : {};
-    return { ...counts, kyc_purged: purged, kyc_failed: failed };
+    const media = await sweepPostMedia(db);
+    // 置き場の掃除が失敗したら、ほかを済ませたうえで失敗として記録する（cron_runs の last_ok が false になり、続けば health が知らせる）
+    assertSweepOk(media);
+    return { ...counts, kyc_purged: purged, kyc_failed: failed, ...media };
   });
 }

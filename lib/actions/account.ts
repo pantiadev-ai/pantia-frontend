@@ -11,6 +11,7 @@ import { throwDb } from "@/lib/db-errors";
 import { publicEnv } from "@/lib/env";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { removeImages, type Bucket } from "@/lib/storage-server";
+import { purgeWithdrawnVideos } from "@/lib/post-video-server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import type { Database, Json } from "@/lib/database.types";
@@ -303,6 +304,8 @@ export async function withdraw(input: unknown): Promise<ActionResult> {
       const removed = await removeImages(bucket, paths);
       if (removed.error) console.error("[account] 退会の画像を消せませんでした", bucket, paths.length, removed.error);
     }
+    // つぶやきの動画（post-videos）も消す。消せなかった物は中でログに残す
+    await purgeWithdrawnVideos(data);
 
     // ④ Auth の利用者を止める（登録の時の名前なども消す）。止められなくても profiles が退会済みなので、次の操作から入れない
     const { error: banError } = await service.auth.admin.updateUserById(v.id, {

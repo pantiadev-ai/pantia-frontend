@@ -18,6 +18,7 @@ export type AdminPanel =
   | "users"
   | "proxy"
   | "characters"
+  | "tweets"
   | "items"
   | "orders"
   | "sales"
@@ -74,6 +75,7 @@ export default async function AdminShell({ active, title, children }: { active: 
         { key: "users", href: "/admin/users", icon: "👥", label: "ユーザー管理", badges: todo(c.roles, "blue") },
         { key: "proxy", href: "/admin/proxy", icon: "🤝", label: "代理登録" },
         { key: "characters", href: "/admin/characters", icon: "🎭", label: "キャラ" },
+        { key: "tweets", href: "/admin/tweets", icon: "💭", label: "つぶやき", sub: "キャラとして" },
         { key: "items", href: "/admin/items", icon: "📦", label: "商品管理" },
         // 先方の声 ㉝ 2026-12-01「週間ランキングを手動で変更できるように」
         { key: "ranking", href: "/admin/ranking", icon: "👑", label: "ランキング", sub: "順位の固定" },

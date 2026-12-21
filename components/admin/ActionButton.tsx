@@ -24,6 +24,7 @@ import {
   warnUser,
   withdrawUser,
 } from "@/lib/actions/admin";
+import { deleteCharacterPost } from "@/lib/actions/admin-posts";
 import type { ActionResult, RetryResult } from "@/lib/action-result";
 import { toneOf, useFlash } from "./Flash";
 import { Modal } from "./Modal";
@@ -55,7 +56,8 @@ export type AdminOp =
   | "mod.approve"
   | "mod.hide"
   | "kyc.resubmit"
-  | "thread.open";
+  | "thread.open"
+  | "post.delete";
 
 function call(op: AdminOp, id: string, sub: string, reason: string): Promise<ActionResult | RetryResult> {
   switch (op) {
@@ -113,6 +115,8 @@ function call(op: AdminOp, id: string, sub: string, reason: string): Promise<Act
       return kycAllowResubmit(id);
     case "thread.open":
       return openThreadForReview(id, reason);
+    case "post.delete":
+      return deleteCharacterPost(id, reason);
   }
 }
 

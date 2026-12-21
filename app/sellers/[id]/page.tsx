@@ -25,7 +25,8 @@ import {
 } from "@/lib/catalogue";
 import { optionLabel, sellerOptionKeys } from "@/lib/listing-options";
 import { isUuid } from "@/lib/search";
-import { avatarImage, postImage } from "@/lib/storage";
+import { avatarImage, postImage, postVideo } from "@/lib/storage";
+import PostVideo from "@/components/posts/PostVideo";
 import { BODY_TYPES, SHIP_ESTIMATES, labelOf } from "@/lib/labels";
 import { dateJst, displayName, excerpt, num, presenceView, ratingAvg, relTime } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
@@ -232,6 +233,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
         <div className="tweet-list">
           {posts.posts.map((p) => {
             const imgs = p.imagePaths.map((x) => postImage(x)).filter((u): u is string => !!u);
+            const video = postVideo(p.videoPath);
             return (
               <div className="tweet-item" key={p.id}>
                 <div className="tweet-item-header">
@@ -253,6 +255,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
                     ))}
                   </div>
                 ) : null}
+                {video ? <PostVideo url={video} posterUrl={postImage(p.posterPath)} /> : null}
                 <div className="tweet-item-footer">
                   <LikeButton
                     id={p.id}
