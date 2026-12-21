@@ -1954,6 +1954,7 @@ export type Database = {
       }
       site_settings: {
         Row: {
+          admin_mail_to: string
           anonymous_fee: number
           auto_complete_days: number
           banned_words: string[]
@@ -1983,6 +1984,7 @@ export type Database = {
           video_fee: number
         }
         Insert: {
+          admin_mail_to?: string
           anonymous_fee?: number
           auto_complete_days?: number
           banned_words?: string[]
@@ -2012,6 +2014,7 @@ export type Database = {
           video_fee?: number
         }
         Update: {
+          admin_mail_to?: string
           anonymous_fee?: number
           auto_complete_days?: number
           banned_words?: string[]
@@ -2324,6 +2327,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      admin_set_admin_mail_to: {
+        Args: { p_admin: string; p_to: string }
+        Returns: undefined
+      }
       admin_set_listing_published_at: {
         Args: { p_admin: string; p_at: string; p_listing: string }
         Returns: undefined
@@ -2450,6 +2457,17 @@ export type Database = {
       character_mark_password_set: { Args: { p_user: string }; Returns: boolean }
       admin_user_balance: { Args: { p_admin: string; p_user: string }; Returns: number }
       delete_my_listing: { Args: { p_listing: string }; Returns: undefined }
+      claim_admin_mail_batch: {
+        Args: { p_limit?: number }
+        Returns: {
+          body: string
+          id: number
+          kind: string
+          link: string | null
+          subject: string
+          to_address: string
+        }[]
+      }
       claim_mail_batch: {
         Args: { p_limit?: number }
         Returns: {
@@ -2472,6 +2490,16 @@ export type Database = {
           p_method: string
         }
         Returns: Json
+      }
+      enqueue_admin_mail: {
+        Args: {
+          p_body: string
+          p_dedupe_key?: string
+          p_kind: string
+          p_link?: string
+          p_subject: string
+        }
+        Returns: boolean
       }
       ensure_thread: {
         Args: { p_buyer: string; p_seller: string }
