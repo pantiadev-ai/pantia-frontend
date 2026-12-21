@@ -11,6 +11,10 @@
                             -bsf:v "h264_metadata=sei_user_data=086f3693-b7b3-4f2c-9653-21492feee5b8+GPS +35.6895+139.6917/"
    ・hevc.mp4     … HEVC（hvc1）。x265 が hvcC の SEI の配列に、作った道具の名前と設定（x265）を書く。1秒
                     作り方: -f lavfi -i color=…:s=64x64:r=10:d=1 -c:v libx265 -tag:v hvc1
+   ・spatial.mp4  … iPhone の空間オーディオの形: 映像・AAC の音（控え。有効の印なし）・apac の音（有効）。2本の音は同じ alternate_group。2秒
+                    作り方: -f lavfi -i color=…:s=64x64:r=10:d=2 -f lavfi -i sine=f=440:d=2 -f lavfi -i sine=f=880:d=2 -map 0 -map 1 -map 2
+                            -c:v libx264 -c:a aac -ac 1 -b:a 16k -metadata:s:a:1 title=APAC-TRACK で作り、2本目の音の stsd の項目の名前を apac に、
+                            AAC の tkhd の flags を 0、apac を 3、どちらの alternate_group も 1 に書き換える
    co64 と、映像・音以外のトラック（GoPro の位置のような中身）は、下の mkMp4 で箱を手で組んで試す。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -63,7 +67,9 @@ function mvhd(seconds: number, t = STAMP) {
   // v0: 作った日時・変えた日時・timescale・duration・のこり
   return full("mvhd", 0, u32b(t), u32b(t && t + 1), u32b(1000), u32b(Math.round(seconds * 1000)), zeros(80));
 }
-const tkhd = (t = STAMP) => full("tkhd", 0, u32b(t), u32b(t && t + 1), zeros(72));
+/** tkhd（v0）。id はトラックの番号、flags は有効（1）・映画に使う（2）などの印、group は alternate_group */
+const tkhd = (t = STAMP, id = 0, flags = 0, group = 0) =>
+  box("tkhd", Buffer.from([0, 0, 0, flags]), u32b(t), u32b(t && t + 1), u32b(id), zeros(4), u32b(0), zeros(8), u16b(0), u16b(group), zeros(48));
 const mdhd = (t = STAMP) => full("mdhd", 0, u32b(t), u32b(t && t + 1), u32b(1000), u32b(2000), zeros(4));
 const hdlr = (h: string) => full("hdlr", 0, zeros(4), Buffer.from(h, "latin1"), zeros(12), Buffer.from("x\0"));
 /** 古い QuickTime の音の説明（v0。stsz の大きさが 1 のときの本当の大きさは、チャンネル × ビット ÷ 8）。type は mp4a・sowt（PCM）など */
@@ -126,6 +132,11 @@ type Track = {
   rawStco?: Buffer;
   /** 編集リスト（elst）。entries は [区間の長さ（mvhd の単位）, media_time（-1 は空き）, 速さ（R1 が 1.0）] */
   elst?: { version?: 0 | 1; entries: [number, number, number][] };
+  /** tkhd の印（既定は 3＝有効・映画に使う）と alternate_group（既定は 0）。トラックの番号は1から順 */
+  flags?: number;
+  group?: number;
+  /** tref の箱（ほかのトラックの番号を指す） */
+  tref?: Buffer;
 };
 
 function elstBox(e: NonNullable<Track["elst"]>) {
@@ -179,7 +190,8 @@ function mkMp4(opts: { seconds?: number; tracks: Track[]; extraMoov?: Buffer[]; 
         const udta = t.udta ? [box("udta", box("\u00a9xyz", Buffer.from("\0\x12\0\0+35.6895+139.6917/")))] : [];
         return box(
           "trak",
-          tkhd(stampOf("tkhd")),
+          tkhd(stampOf("tkhd"), i + 1, t.flags ?? 3, t.group ?? 0),
+          ...(t.tref ? [t.tref] : []),
           ...(t.elst ? [elstBox(t.elst)] : []),
           box("mdia", mdhd(stampOf("mdhd")), hdlr(t.handler), box("minf", box("dinf", full("dref", 0, u32b(0))), stbl)),
           ...udta,
@@ -731,4 +743,103 @@ test("チャンクの数は、表の見出しで先に照らす（16MB の moov 
   // stsc の行の数がチャンクの数より多い
   const rows = mkMp4({ dated: [], tracks: [{ ...VIDEO(false), stsc: [[1, 2, 1], [2, 2, 1], [3, 2, 1]] }] });
   assert.equal(thrown(() => inspectVideo(rows, "mp4")).cause, "stsc count");
+});
+
+/* ── 点検の5回目（Opus の点検役）の指摘 ── */
+
+/** トラックごとの印（tkhd の v0 を読む）と tref の参照 */
+function tracksOf(b: Uint8Array) {
+  const buf = Buffer.from(b);
+  const kids = (o: number, e: number) => {
+    const xs: { type: string; o: number; e: number }[] = [];
+    while (o + 8 <= e) {
+      const s = buf.readUInt32BE(o);
+      xs.push({ type: buf.toString("latin1", o + 4, o + 8), o, e: o + s });
+      o += s;
+    }
+    return xs;
+  };
+  const moov = kids(0, buf.length).find((x) => x.type === "moov")!;
+  return kids(moov.o + 8, moov.e)
+    .filter((x) => x.type === "trak")
+    .map((t) => {
+      const tk = kids(t.o + 8, t.e);
+      const th = tk.find((x) => x.type === "tkhd")!;
+      const mdia = tk.find((x) => x.type === "mdia")!;
+      const h = kids(mdia.o + 8, mdia.e).find((x) => x.type === "hdlr")!;
+      const tref = tk.find((x) => x.type === "tref");
+      const refs = tref
+        ? kids(tref.o + 8, tref.e).map((r): [string, number[]] => [r.type, Array.from({ length: (r.e - r.o - 8) / 4 }, (_, i) => buf.readUInt32BE(r.o + 8 + i * 4))])
+        : [];
+      return { handler: buf.toString("latin1", h.o + 16, h.o + 20), id: buf.readUInt32BE(th.o + 20), enabled: buf[th.o + 11]! & 1, group: buf.readUInt16BE(th.o + 42), refs };
+    });
+}
+
+test("iPhone の空間オーディオ（AAC と apac の2本の音）: apac のトラックを外し（中身も 0）、控えだった AAC を有効にして通す", () => {
+  const src = fixture("spatial.mp4");
+  assert.deepEqual(
+    tracksOf(src).map((t) => [t.handler, t.enabled, t.group]),
+    [
+      ["vide", 1, 0],
+      ["soun", 0, 1],
+      ["soun", 1, 1],
+    ],
+    "試験の形: AAC は控え（有効の印なし）、apac が有効、2本の音は同じ組",
+  );
+  const { c, out } = cleaned(src);
+  assert.ok(c.removed.includes("trak(soun:apac)"), c.removed.join(","));
+  assert.ok(!hasBytes(out, text("apac")) && !hasBytes(out, text("APAC-TRACK")), "apac の説明と題名が残らない");
+  const after = tracksOf(out);
+  assert.deepEqual(
+    after.map((t) => t.handler),
+    ["vide", "soun"],
+  );
+  assert.equal(after[1]!.enabled, 1, "残した AAC は有効（Safari で音が出ない形を残さない）");
+  // 映像と AAC の中身はそのまま、apac の中身（mdat の中）は 0
+  const [v0, a0, p0] = trackChunks(src);
+  const [v1, a1] = trackChunks(out);
+  const shift = v1!.chunks[0]![0] - v0!.chunks[0]![0];
+  a0!.chunks.forEach(([off, len], i) => assert.deepEqual(Buffer.from(out.subarray(a1!.chunks[i]![0], a1!.chunks[i]![0] + len)), Buffer.from(src.subarray(off, off + len))));
+  for (const [off, len] of p0!.chunks) assert.ok(out.subarray(off + shift, off + shift + len).every((x) => x === 0), "apac の中身は 0");
+  assert.equal(code(() => inspectVideo(out, "mp4")), "ok");
+  assert.notEqual(code(() => inspectVideo(src, "mp4")), "ok", "サーバーは、mp4a でない音が残っていれば断る");
+});
+
+test("使えない形式のトラックは外す（音は mp4a 以外・映像は avc1・avc3・hvc1・hev1 以外）。外して音か映像が無くなる動画は断る。tref の参照も直す", () => {
+  const AAC: Track = { handler: "soun", per: 1, sizes: [8, 8], wide: false, data: [Buffer.from("a".repeat(8)), Buffer.from("b".repeat(8))] };
+  // 音が PCM（sowt）だけ: 外すと音が無くなるので断る
+  const pcm = mkMp4({ dated: [], tracks: [VIDEO(false), { ...AAC, stsd: sound("sowt", 1, 16), data: [Buffer.from("PCM-ONLY")] , sizes: [8], per: 1 }] });
+  assert.equal(code(() => cleanVideo(pcm)), "unsupported", "音が AAC でない物だけ");
+  // 使えない形式（mp4v）の映像のトラックが、もう1本ある: 外して通す。中身も 0
+  const extra = mkMp4({ dated: [], tracks: [VIDEO(false), { ...VIDEO(false), stsd: stsdOf(visual("mp4v")), data: [Buffer.from("MP4V-SECRET-0000-0000"), Buffer.from("MP4V-SECRET-1111-1111")] }] });
+  const e = cleaned(extra);
+  assert.ok(e.c.removed.includes("trak(vide:mp4v)"), e.c.removed.join(","));
+  assert.ok(!hasBytes(e.out, text("MP4V-SECRET")));
+  assert.equal(code(() => inspectVideo(e.out, "mp4")), "ok");
+  // 映像が使えない形式だけ: 断る
+  assert.equal(code(() => cleanVideo(mkMp4({ dated: [], tracks: [{ ...VIDEO(false), stsd: stsdOf(visual("mp4v")) }] }))), "unsupported");
+  // tref: 外したトラック（3番の apac）を指す参照を外し、残すトラックへの参照は残す
+  const refs = mkMp4({
+    dated: [],
+    tracks: [
+      { ...VIDEO(false), tref: box("tref", box("cdep", u32b(2), u32b(3)), box("vdep", u32b(3))) },
+      { ...AAC, flags: 0, group: 1, tref: box("tref", box("fall", u32b(3))) },
+      { ...AAC, stsd: stsdOf(box("apac", zeros(28))), group: 1, data: [Buffer.from("APAC-000"), Buffer.from("APAC-111")] },
+    ],
+  });
+  const r = cleaned(refs).out;
+  const t = tracksOf(r);
+  assert.deepEqual(t[0]!.refs, [["cdep", [2]]], "映像の参照は、残す音（2番）だけ");
+  assert.deepEqual(t[1]!.refs, [], "外した apac だけを指す tref は外す");
+  assert.equal(t[1]!.enabled, 1);
+  assert.ok(!hasBytes(r, text("APAC-")));
+  assert.equal(code(() => inspectVideo(r, "mp4")), "ok");
+});
+
+test("50MB の目安（スマホの標準の画質で iPhone は約50秒・Android は約20〜30秒）を、大きすぎるときの文に出す", () => {
+  const m = new VideoError("big").message;
+  assert.match(m, /50MB/);
+  assert.match(m, /iPhone は約50秒/);
+  assert.match(m, /Android は約20〜30秒/);
+  assert.match(m, /画質を下げるか短く切って/);
 });

@@ -13,6 +13,13 @@ test("枠の名前は重ならない・数は正", () => {
   }
 });
 
+test("動画の確かめ（50MB の読み出し）は、動画の枠で1時間に数えて止める（署名つきの URL と同じ数まで）", () => {
+  const r = (RULES as Record<string, { windowSec: number; max: number } | undefined>).videoCheckUser;
+  assert.ok(r, "確かめの枠がある");
+  assert.equal(r.windowSec, 3600);
+  assert.ok(r.max <= RULES.videoUser.max, `1時間 ${r.max} 回まで`);
+});
+
 test("台帳の名前に IP・メールアドレスをそのまま入れない", () => {
   const k = bucketKey({ rule: RULES.loginEmail, kind: "email", id: "Taro@Example.com " });
   assert.ok(!k.includes("taro"));

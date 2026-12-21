@@ -5,7 +5,7 @@
    どこかで断られたら、その文を出す（サーバーの文はそのまま、通信の失敗は言い換える）。
    欄が消えたら（編集をやめた・キャラを替えた）、次の送りはしない。上げ終わった物は、その場で消すよう送り先に頼む（discardVideo）。 */
 import { useEffect, useRef, useState } from "react";
-import { VIDEO_MAX_BYTES, VIDEO_MAX_SECONDS, VideoError } from "@/lib/video-meta";
+import { VIDEO_MAX_BYTES, VIDEO_MAX_SECONDS, VIDEO_SIZE_HINT, VideoError } from "@/lib/video-meta";
 import { posterOf, prepareVideoFile, uploadVideoBlob } from "@/lib/video-client";
 import type { PostComposerApi } from "./composer-api";
 import PostVideo from "./PostVideo";
@@ -158,7 +158,7 @@ export default function VideoPicker({
         </p>
       )}
       <p className="pp-vpick-note">
-        動画は1本・{VIDEO_MAX_SECONDS}秒・{VIDEO_MAX_BYTES / 1024 / 1024}MBまで（MP4・MOV）。撮った場所の情報（位置情報）は、上げる前にこの端末で消します。顔・住所・他人が写らないようにしてください。
+        動画は1本・{VIDEO_MAX_SECONDS}秒・{VIDEO_MAX_BYTES / 1024 / 1024}MBまで（MP4・MOV）。{VIDEO_SIZE_HINT}撮った場所の情報（位置情報）は、上げる前にこの端末で消します。顔・住所・他人が写らないようにしてください。
       </p>
     </div>
   );

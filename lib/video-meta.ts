@@ -24,6 +24,9 @@ export const VIDEO_SECONDS_SLACK = 0.5;
 export const VIDEO_MIME = { mp4: "video/mp4", mov: "video/quicktime" } as const;
 export type VideoExt = keyof typeof VIDEO_MIME;
 export const VIDEO_EXTS = Object.keys(VIDEO_MIME) as VideoExt[];
+/** 50MB の目安（投稿欄・ヘルプ・規約・大きすぎるときの文で同じ物を出す）。スマホの標準の画質（iPhone は 1080p・30fps の HEVC で約 60MB／分、
+   Android は 1080p の H.264 で約 100〜150MB／分）だと、60秒より前に 50MB になる */
+export const VIDEO_SIZE_HINT = `スマホの標準の画質では、iPhone は約50秒・Android は約20〜30秒で${VIDEO_MAX_BYTES / 1024 / 1024}MBになります。長いときは、画質を下げるか短く切ってください。`;
 
 export type VideoErrorCode = "format" | "broken" | "long" | "big" | "location" | "metadata" | "novideo" | "unsupported" | "edited";
 
@@ -31,7 +34,7 @@ export const VIDEO_MESSAGES: Record<VideoErrorCode, string> = {
   format: "MP4 か MOV の動画を選んでください。",
   broken: "動画を読み込めませんでした。別の動画でお試しください。",
   long: `動画は${VIDEO_MAX_SECONDS}秒までです。短くしてからお試しください。`,
-  big: `動画は${VIDEO_MAX_BYTES / 1024 / 1024}MBまでです。`,
+  big: `動画は${VIDEO_MAX_BYTES / 1024 / 1024}MBまでです。${VIDEO_SIZE_HINT}`,
   location: "動画に撮った場所の情報が残っています。この画面から動画を選び直してください。",
   metadata: "動画に撮った場所などの情報が残っている可能性があります。この画面から動画を選び直してください。",
   novideo: "映像の入っていない動画は使えません。",
@@ -743,8 +746,42 @@ function legacyAudioBytes(stbl: Node): (samples: number) => number {
 }
 
 /** moov の木から、残す物だけの木を作る。消した箱の名前を removed に足す */
+/** トラックの説明（stsd）の項目の形式の名前（読めなければ null。読めない説明は、あとの describe が壊れた動画として断る） */
+function codecsOf(trak: Node): string[] | null {
+  const stsd = path(trak, "mdia", "minf", "stbl", "stsd");
+  if (!stsd || stsd.bytes.length < 16) return null;
+  const b = stsd.bytes;
+  const count = u32(b, 12);
+  if (count < 1 || count > MAX_DESCRIPTIONS) return null;
+  const out: string[] = [];
+  let off = 16;
+  for (let i = 0; i < count; i++) {
+    if (off + 8 > b.length) return null;
+    const size = u32(b, off);
+    if (size < 8 || off + size > b.length) return null;
+    out.push(latin1(b, off + 4, off + 8));
+    off += size;
+  }
+  return out;
+}
+
+/** トラックの番号（tkhd の v0 は 20 バイト目、v1 は 28 バイト目）。印（flags）の下の8ビットは 11 バイト目 */
+const trackIdOf = (trak: Node): number => {
+  const t = kid(trak, "tkhd");
+  if (!t || t.bytes.length < 32) return 0;
+  return t.bytes[8] === 1 ? u32(t.bytes, 28) : u32(t.bytes, 20);
+};
+const TRACK_ENABLED = 0x1;
+const TRACK_IN_MOVIE = 0x2;
+
+/** moov の木から、残す物だけの木を作る。消した箱の名前を removed に足す。
+   トラックは映像（vide）と音（soun）だけ、そのうえ使える形式（映像は VIDEO_CODECS、音は AUDIO_CODECS）の物だけを残す。
+   iPhone の空間オーディオ（apac）の音のように、使えない形式のトラックは外し、中身も 0 で埋める（dropTracks）。
+   外して映像が無くなる・音が無くなる動画は断る。外した音の控えだった AAC は、有効の印を立てる（Safari で音が出ない形を残さない）。
+   残すトラックの tref の、外したトラックを指す参照も外す */
 function pruneMoov(moov: Node, removed: string[], dropTracks: Node[]): Node {
   const kids: Node[] = [];
+  const dropped = { vide: 0, soun: 0 };
   for (const k of moov.kids ?? []) {
     if (k.type === "mvex" || k.type === "cmov") throw new VideoError("unsupported", k.type);
     if (!MOOV_KEEP.has(k.type)) {
@@ -759,10 +796,72 @@ function pruneMoov(moov: Node, removed: string[], dropTracks: Node[]): Node {
         dropTracks.push(k);
         continue;
       }
+      const codecs = codecsOf(k);
+      const allowed = h === "vide" ? VIDEO_CODECS : AUDIO_CODECS;
+      if (codecs && codecs.some((c) => !allowed.has(c))) {
+        removed.push(`trak(${h}:${codecs.join("+")})`);
+        dropTracks.push(k);
+        dropped[h as "vide" | "soun"]++;
+        continue;
+      }
       kids.push(pruneTrak(k, removed));
     } else kids.push(k);
   }
+  const traks = kids.filter((k) => k.type === "trak");
+  const sounds = traks.filter((t) => handlerOf(t) === "soun");
+  if (dropped.vide > 0 && !traks.some((t) => handlerOf(t) === "vide")) throw new VideoError("unsupported", "video codec");
+  if (dropped.soun > 0 && sounds.length === 0) throw new VideoError("unsupported", "audio codec");
+  // 外した音の控えだった音（有効の印が無い）しか残らないときは、最初の音を有効にする
+  const flagsOf = (t: Node) => kid(t, "tkhd")?.bytes[11] ?? 0;
+  if (dropped.soun > 0 && !sounds.some((t) => (flagsOf(t) & TRACK_ENABLED) !== 0)) {
+    const tkhd = kid(sounds[0]!, "tkhd");
+    if (tkhd && tkhd.bytes.length >= 12) {
+      // pruneTrak の tkhd は写し（zeroTimes）なので、元の動画は書き換えない
+      tkhd.bytes[11] = tkhd.bytes[11]! | TRACK_ENABLED | TRACK_IN_MOVIE;
+      removed.push("soun/enabled");
+    }
+  }
+  if (dropTracks.length > 0) {
+    const kept = new Set(traks.map(trackIdOf));
+    for (const t of traks) fixRefs(t, kept, removed);
+  }
   return { type: "moov", bytes: moov.bytes, kids };
+}
+
+/** トラックの tref から、残さないトラックを指す番号を外す（参照の種類ごと。指す物が無くなった種類と、空になった tref は外す） */
+function fixRefs(trak: Node, kept: Set<number>, removed: string[]) {
+  const i = trak.kids!.findIndex((k) => k.type === "tref");
+  if (i < 0) return;
+  const b = trak.kids![i]!.bytes;
+  const refs: Uint8Array[] = [];
+  let changed = false;
+  for (const r of boxesIn(b, 8, b.length, { left: 64 })) {
+    const ids: number[] = [];
+    for (let o = r.start + r.header; o + 4 <= r.end; o += 4) ids.push(u32(b, o));
+    const keep = ids.filter((id) => kept.has(id));
+    if (keep.length !== ids.length) changed = true;
+    if (keep.length === 0) continue;
+    const out = new Uint8Array(8 + keep.length * 4);
+    putU32(out, 0, out.length);
+    out.set(b.subarray(r.start + 4, r.start + 8), 4);
+    keep.forEach((id, j) => putU32(out, 8 + j * 4, id));
+    refs.push(out);
+  }
+  if (!changed) return;
+  removed.push("trak/tref");
+  if (refs.length === 0) {
+    trak.kids!.splice(i, 1);
+    return;
+  }
+  const out = new Uint8Array(8 + refs.reduce((s, r) => s + r.length, 0));
+  putU32(out, 0, out.length);
+  out.set(ascii("tref"), 4);
+  let p = 8;
+  for (const r of refs) {
+    out.set(r, p);
+    p += r.length;
+  }
+  trak.kids![i] = { type: "tref", bytes: out };
 }
 
 function pruneTrak(trak: Node, removed: string[]): Node {

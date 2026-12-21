@@ -18,6 +18,7 @@ const VIDEO_DIR = join(__dirname, "..", "fixtures", "video");
 const LOC_MOV = readFileSync(join(VIDEO_DIR, "loc.mov"));
 const LOC_WEBM = readFileSync(join(VIDEO_DIR, "loc.webm"));
 const SEI_MP4 = readFileSync(join(VIDEO_DIR, "sei.mp4"));
+const SPATIAL_MP4 = readFileSync(join(VIDEO_DIR, "spatial.mp4"));
 const LAT = Buffer.from("139.6917");
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -222,6 +223,59 @@ test.describe("つぶやきの動画", () => {
     expect(played.time).toBeGreaterThan(2.5);
     expect(played.frames, "絵が出た").toBeGreaterThan(0);
     expect(played.corrupted, "壊れた絵が無い").toBe(0);
+  });
+
+  test("iPhone の空間オーディオ（AAC と apac）の動画: apac を外して上がり、ブラウザ（Chromium）で音つきで最後まで再生できる", async ({ page, context, request }) => {
+    test.setTimeout(120_000);
+    const seller = await freshSeller("pv-spatial");
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    const body = `空間オーディオ ${rnd()}`;
+    await page.getByRole("textbox", { name: "つぶやきの本文" }).fill(body);
+    await pickVideo(page, { name: "IMG_0016.MP4", mimeType: "video/mp4", buffer: SPATIAL_MP4 });
+    await page.getByRole("button", { name: "つぶやく" }).click();
+    await expect(page.locator(".pt-msg.ok")).toContainText("つぶやきました。");
+
+    const post = await postOf(seller.id, body);
+    const res = await request.get(publicVideo(post.video_path!));
+    expect(res.status()).toBe(200);
+    const bytes = await res.body();
+    expect(bytes.includes(Buffer.from("apac")), "apac のトラックは残らない").toBe(false);
+    expect(bytes.includes(Buffer.from("APAC-TRACK")), "その題名も残らない").toBe(false);
+
+    await page.goto(`/tweets/${post.id}`);
+    const video = page.locator(".tweet-card video");
+    await expect(video).toBeVisible();
+    const played = await video.evaluate(async (v: HTMLVideoElement) => {
+      v.muted = true;
+      const done = new Promise<string>((resolve) => {
+        const t = setTimeout(() => resolve(`終わらない（${v.currentTime}秒）`), 20_000);
+        v.addEventListener("ended", () => (clearTimeout(t), resolve("ended")));
+        v.addEventListener("error", () => (clearTimeout(t), resolve(`error ${v.error?.code}: ${v.error?.message}`)));
+      });
+      await v.play();
+      const how = await done;
+      // Chromium だけの数（音を読み解いたバイト数）
+      const audio = (v as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount ?? -1;
+      return { how, audio, frames: v.getVideoPlaybackQuality().totalVideoFrames };
+    });
+    expect(played.how, "最後まで再生できる").toBe("ended");
+    expect(played.frames, "絵が出た").toBeGreaterThan(0);
+    expect(played.audio, "音（AAC）を読み解いた").toBeGreaterThan(0);
+  });
+
+  test("動画の大きさの目安（iPhone は約50秒・Android は約20〜30秒）が、投稿欄・ヘルプ・規約に出る", async ({ page, context }) => {
+    const seller = await freshSeller("pv-hint");
+    await loginAs(context, seller);
+    await page.goto("/mypage/tweets");
+    await page.getByRole("button", { name: "動画を追加" }).click();
+    await expect(page.locator(".pp-vpick")).toContainText("iPhone は約50秒");
+    await expect(page.locator(".pp-vpick")).toContainText("Android は約20〜30秒");
+    await page.goto("/help");
+    await page.getByText("つぶやきに動画を付けられますか？").click();
+    await expect(page.getByText(/iPhone は約50秒/).first()).toBeVisible();
+    await page.goto("/terms");
+    await expect(page.getByText(/iPhone は約50秒/).first()).toBeVisible();
   });
 
   test("WebM の動画を選ぶと「MP4 か MOV」と出て、上がらない", async ({ page, context }) => {

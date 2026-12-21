@@ -16,6 +16,7 @@ import { shippingNetNote } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
 import { ANONYMOUS_FEE_PER_BOX, ANONYMOUS_FEE_PER_BOX_SHORT, autoCompleteDaysFor, shippingChargeText } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
+import { VIDEO_SIZE_HINT } from "@/lib/video-meta";
 
 export const metadata: Metadata = {
   title: "利用規約",
@@ -449,7 +450,7 @@ export default async function TermsPage() {
           <Rule kind="ng">第三者の権利（著作権・肖像権・プライバシー権等）を侵害するコンテンツの投稿は禁止します</Rule>
           <Rule kind="ng">他のユーザーの投稿をSNS等に無断で転載・拡散することは禁止します</Rule>
           <Rule kind="ng">画像・動画に、他人の顔や声、住所・表札・車のナンバーなど個人が分かる物を入れて投稿することは禁止します</Rule>
-          <Rule kind="note">つぶやきの動画は1本・60秒・50MBまでです。撮った場所の情報（位置情報）などは、上げる前に端末で消し、当サービスでも残っていないか確かめてから公開します</Rule>
+          <Rule kind="note">つぶやきの動画は1本・60秒・50MBまでです。{VIDEO_SIZE_HINT}撮った場所の情報（位置情報）などは、上げる前に端末で消し、当サービスでも残っていないか確かめてから公開します</Rule>
           <Rule kind="note">規約違反が疑われるコンテンツは、非表示・削除する場合があります</Rule>
         </RuleList>
       </Section>
