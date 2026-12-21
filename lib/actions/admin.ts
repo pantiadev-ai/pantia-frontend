@@ -1030,24 +1030,27 @@ const SettingsSchema = z.object({
   bannedWords: z
     .array(z.string().max(BANNED_WORD_MAX * 2), "禁止ワードを確かめてください。")
     .max(BANNED_WORDS_MAX * 2, `禁止ワードは${BANNED_WORDS_MAX}語までです。`),
-}).refine(
-  (s) => !s.transferEnabled || (s.transferBank !== "" && s.transferBranch !== "" && s.transferNumber !== "" && s.transferHolder !== ""),
-  "振込の受付をオンにするには、振込先をすべて入れてください。",
-);
+})
+  // 画面は変えた項目だけを送る（開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない。PR #43 の点検 P2）。
+  // 振込先がそろっているかは、今の値と合わせて DB の admin_update_settings が確かめる（pantia:transfer_incomplete）
+  .partial();
 
 export type SettingsInput = z.input<typeof SettingsSchema>;
 
-/** サイト設定の保存（決まった項目だけ。手数料率は % で受けて小数に直す） */
+/** サイト設定の保存（決まった項目のうち、送られてきた＝変えた項目だけ。手数料率は % で受けて小数に直す） */
 export async function updateSettings(raw: SettingsInput): Promise<ActionResult> {
   return runAction(async () => {
     const v = await begin();
     const s = parse(SettingsSchema, raw);
-    const wordsError = bannedWordsError(s.bannedWords);
-    if (wordsError) throw new ActionError(wordsError);
-    // 列を1つずつ選んで渡す（受け取った object をそのまま渡さない）
-    const patch = {
-      fee_rate: Math.round(s.feePercent * 10) / 1000,
-      shop_fee_rate: Math.round(s.shopFeePercent * 10) / 1000,
+    if (s.bannedWords !== undefined) {
+      const wordsError = bannedWordsError(s.bannedWords);
+      if (wordsError) throw new ActionError(wordsError);
+    }
+    const rate = (percent: number | undefined) => (percent === undefined ? undefined : Math.round(percent * 10) / 1000);
+    // 列を1つずつ選んで渡す（受け取った object をそのまま渡さない）。送られてこなかった項目（undefined）は下で落とす
+    const all = {
+      fee_rate: rate(s.feePercent),
+      shop_fee_rate: rate(s.shopFeePercent),
       anonymous_fee: s.anonymousFee,
       video_fee: s.videoFee,
       extend_fee_per_day: s.extendFeePerDay,
@@ -1073,6 +1076,8 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
       // 監査ログには語を残さず、語の数だけ（DB が書く）
       banned_words: s.bannedWords,
     };
+    const patch = Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined));
+    if (Object.keys(patch).length === 0) throw new ActionError("変えた項目がありません。");
     const { error } = await createServiceClient().rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
     adminThrowDb(error);
     refresh();

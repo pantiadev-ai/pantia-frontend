@@ -66,4 +66,34 @@ test.describe("店舗の販売手数料", () => {
     await page.goto("/admin/settings");
     await expect(page.getByLabel("店舗の手数料率（%）", { exact: true })).toHaveValue(String(Math.round(Number(r.shop_fee_rate) * 1000) / 10));
   });
+
+  test("開いたままの古い設定の画面でほかの項目だけ保存しても、ほかの管理者が替えた店舗の率を前の値に戻さない（PR #43 の点検 P2）", async ({ page, context }) => {
+    await asAdmin(context);
+    const [before] = await sql<{ shop_fee_rate: string; auto_complete_days: number }>(
+      "select shop_fee_rate, auto_complete_days from public.site_settings where id",
+    );
+    const days = before.auto_complete_days >= 30 ? before.auto_complete_days - 1 : before.auto_complete_days + 1;
+    const other = Number(before.shop_fee_rate) === 0.08 ? "0.090" : "0.080";
+    try {
+      await page.goto("/admin/settings");
+      await expect(page.getByLabel("店舗の手数料率（%）", { exact: true })).toHaveValue(String(Math.round(Number(before.shop_fee_rate) * 1000) / 10));
+      // 画面を開いたあとで、ほかの管理者が店舗の率を替えた
+      await sql(`update public.site_settings set shop_fee_rate = ${other} where id`);
+      // この画面では日数だけを替えて保存する（確認の窓に出るのは日数の1項目だけ）
+      await page.getByLabel("自動で取引完了にするまでの日数", { exact: true }).fill(String(days));
+      await page.getByRole("button", { name: "設定を保存（1項目）" }).click();
+      const dialog = page.getByRole("dialog", { name: "設定を変えますか？" });
+      await expect(dialog).toContainText("自動で取引完了にするまでの日数");
+      await expect(dialog).not.toContainText("店舗の手数料率");
+      await dialog.getByRole("button", { name: "保存する", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator(".adm-toasts").getByText("設定を保存しました。")).toBeVisible();
+      const [after] = await sql<{ shop_fee_rate: string; auto_complete_days: number }>(
+        "select shop_fee_rate, auto_complete_days from public.site_settings where id",
+      );
+      expect(after).toEqual({ shop_fee_rate: other, auto_complete_days: days });
+    } finally {
+      await sql(`update public.site_settings set shop_fee_rate = ${lit(before.shop_fee_rate)}, auto_complete_days = ${before.auto_complete_days} where id`);
+    }
+  });
 });

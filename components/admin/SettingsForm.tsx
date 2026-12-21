@@ -149,31 +149,39 @@ export default function SettingsForm({
 
   function submit() {
     const v = current();
+    // 変えた項目だけを送る。開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない（PR #43 の点検 P2）
+    const changed = (k: NumKey | BoolKey | TextKey) => {
+      const a = saved[k];
+      const b = v[k];
+      return typeof a === "string" && typeof b === "string" ? a.trim() !== b.trim() : a !== b;
+    };
+    const pick = <K extends NumKey | BoolKey | TextKey>(k: K) => (changed(k) ? v[k] : undefined);
+    const wordsChanged = v.bannedWords.join("\n") !== saved.bannedWords.join("\n");
     const input: SettingsInput = {
-      feePercent: v.feePercent,
-      shopFeePercent: v.shopFeePercent,
-      anonymousFee: v.anonymousFee,
-      videoFee: v.videoFee,
-      extendFeePerDay: v.extendFeePerDay,
-      minPayout: v.minPayout,
-      payoutFee: v.payoutFee,
-      autoCompleteDays: v.autoCompleteDays,
-      registrationOpen: v.registrationOpen,
-      maintenance: v.maintenance,
-      notice: v.notice,
-      mailOrder: v.mailOrder,
-      mailKyc: v.mailKyc,
-      mailPayout: v.mailPayout,
-      modSpamFilter: v.modSpamFilter,
-      showPresence: v.showPresence,
-      forwardingAddress: v.forwardingAddress,
-      transferEnabled: v.transferEnabled,
-      transferBank: v.transferBank,
-      transferBranch: v.transferBranch,
-      transferType: v.transferType === "checking" ? "checking" : "ordinary",
-      transferNumber: v.transferNumber,
-      transferHolder: v.transferHolder,
-      bannedWords: v.bannedWords,
+      feePercent: pick("feePercent"),
+      shopFeePercent: pick("shopFeePercent"),
+      anonymousFee: pick("anonymousFee"),
+      videoFee: pick("videoFee"),
+      extendFeePerDay: pick("extendFeePerDay"),
+      minPayout: pick("minPayout"),
+      payoutFee: pick("payoutFee"),
+      autoCompleteDays: pick("autoCompleteDays"),
+      registrationOpen: pick("registrationOpen"),
+      maintenance: pick("maintenance"),
+      notice: pick("notice"),
+      mailOrder: pick("mailOrder"),
+      mailKyc: pick("mailKyc"),
+      mailPayout: pick("mailPayout"),
+      modSpamFilter: pick("modSpamFilter"),
+      showPresence: pick("showPresence"),
+      forwardingAddress: pick("forwardingAddress"),
+      transferEnabled: pick("transferEnabled"),
+      transferBank: pick("transferBank"),
+      transferBranch: pick("transferBranch"),
+      transferType: changed("transferType") ? (v.transferType === "checking" ? "checking" : "ordinary") : undefined,
+      transferNumber: pick("transferNumber"),
+      transferHolder: pick("transferHolder"),
+      bannedWords: wordsChanged ? v.bannedWords : undefined,
     };
     start(async () => {
       try {
