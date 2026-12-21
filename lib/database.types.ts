@@ -1552,6 +1552,83 @@ export type Database = {
           },
         ]
       }
+      proxy_reships: {
+        Row: {
+          arrived_at: string | null
+          arrived_by: string | null
+          buyer_id: string
+          carrier: string | null
+          check_note: string
+          created_at: string
+          legacy: boolean
+          order_id: string
+          reshipped_at: string | null
+          reshipped_by: string | null
+          shipment_id: string
+          tracking_no: string | null
+          updated_at: string
+        }
+        Insert: {
+          arrived_at?: string | null
+          arrived_by?: string | null
+          buyer_id: string
+          carrier?: string | null
+          check_note?: string
+          created_at?: string
+          legacy?: boolean
+          order_id: string
+          reshipped_at?: string | null
+          reshipped_by?: string | null
+          shipment_id: string
+          tracking_no?: string | null
+          updated_at?: string
+        }
+        Update: {
+          arrived_at?: string | null
+          arrived_by?: string | null
+          buyer_id?: string
+          carrier?: string | null
+          check_note?: string
+          created_at?: string
+          legacy?: boolean
+          order_id?: string
+          reshipped_at?: string | null
+          reshipped_by?: string | null
+          shipment_id?: string
+          tracking_no?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "proxy_reships_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_buyer_id_fkey"
+            columns: ["buyer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_arrived_by_fkey"
+            columns: ["arrived_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_reshipped_by_fkey"
+            columns: ["reshipped_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ranking_pins: {
         Row: {
           kind: string
@@ -2181,13 +2258,34 @@ export type Database = {
         Args: { p_admin: string; p_kind: string; p_position: number; p_target: string }
         Returns: undefined
       }
+      admin_proxy_address: {
+        Args: { p_admin: string; p_order: string }
+        Returns: Json
+      }
+      admin_proxy_arrived: {
+        Args: { p_admin: string; p_note: string; p_order: string }
+        Returns: Json
+      }
       admin_proxy_link_issued: {
         Args: { p_admin: string; p_user: string }
         Returns: number
       }
+      admin_proxy_orders: {
+        Args: { p_admin: string; p_page: number; p_state: string }
+        Returns: Json
+      }
       admin_proxy_register: {
         Args: { p_admin: string; p_note: string; p_user: string }
         Returns: undefined
+      }
+      admin_proxy_reship: {
+        Args: {
+          p_admin: string
+          p_carrier: string
+          p_order: string
+          p_tracking: string
+        }
+        Returns: Json
       }
       admin_report_update: {
         Args: {

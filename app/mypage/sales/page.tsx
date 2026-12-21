@@ -50,7 +50,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
     ordersQuery.order("created_at", { ascending: false }).limit(ORDER_LIMIT),
     supabase.rpc("my_ledger", { p_limit: LEDGER_LIMIT }),
     // 受け取り待ち：発送済みで、まだ取引が完了していない（売上は完了したときに申請できる額に入る）
-    supabase.from("orders").select("seller_net, shipped_at, delivery").eq("seller_id", viewer.id).eq("status", "shipped"),
+    supabase.from("orders").select("seller_net, shipped_at, delivery, anonymous").eq("seller_id", viewer.id).eq("status", "shipped"),
   ]);
   if (ordersRes.error) console.error("[mypage] sales orders", ordersRes.error.message);
   if (ledgerRes.error) console.error("[mypage] ledger", ledgerRes.error.message);
@@ -96,7 +96,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
               受け取り待ち（発送済み）{yen(pending.amount)}
               {pending.count > 0 && `（${num(pending.count)}件）`}
             </div>
-            <div style={{ fontSize: 11, fontWeight: 500 }}>※ {pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"))}</div>
+            <div style={{ fontSize: 11, fontWeight: 500 }}>※ {pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"), (shippedRes.data ?? []).some((o) => o.anonymous))}</div>
           </div>
         )}
         <Link href="/payout" className="btn-payout">
