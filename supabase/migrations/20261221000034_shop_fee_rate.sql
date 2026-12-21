@@ -12,9 +12,10 @@
 --       - それでも、列の権限をうっかり渡したときのために trigger profiles_guard_shop が止める（守りの二重。28 §A）
 --         trigger の関数は security definer にしない（is_end_user() が definer の中では常に false になるため。0002 の注意）
 --       - 画面の利用者には select の権限も渡さない（ほかの人が店舗かは見せない）。本人は my_profile() で読む
---       - 替えるのは管理者だけ: admin_set_shop(p_admin, p_user, p_is_shop, p_rate)。service_role だけが呼べ、
---         p_rate は確認の窓に出した「替わったあとの率」。site_settings を押さえて今の率と比べ、違えば pantia:fee_rate_changed で断る
---         （窓を開いたあとでほかの管理者が率を変えたら、確かめていない率を当てない・記録にも残さない。PR #43 の再点検 3）。
+--       - 替えるのは管理者だけ: admin_set_shop(p_admin, p_user, p_is_shop, p_from, p_to)。service_role だけが呼べ、
+--         p_from・p_to は確認の窓に出した「替わる前の率」と「替わったあとの率」。site_settings を押さえて今の本人の率・替わったあとの率と比べ、
+--         どちらかが違えば pantia:fee_rate_changed で断る（窓を開いたあとでほかの管理者が率を変えたら、確かめていない引き上げ・引き下げを
+--         しない・記録にも残さない。PR #43 の再点検 3・4回目の点検）。
 --         assert_admin で管理者を確かめ直し、監査ログ user.shop_on / user.shop_off に残す（率も一緒に）
 --         自分自身は替えない（自分の手数料を下げさせない）・退会済みは替えない・店舗にできるのは出品者だけ・
 --         今と同じ値にはしない（bad_state。画面を読み込み直してもらう）
@@ -87,7 +88,7 @@ grant execute on function public.seller_fee_rate(uuid) to service_role;
 -- -----------------------------------------------------------------------------
 -- 4. 管理画面: 店舗の印を付ける・外す
 -- -----------------------------------------------------------------------------
-create or replace function public.admin_set_shop(p_admin uuid, p_user uuid, p_is_shop boolean, p_rate numeric)
+create or replace function public.admin_set_shop(p_admin uuid, p_user uuid, p_is_shop boolean, p_from numeric, p_to numeric)
 returns void
 language plpgsql
 security definer
@@ -96,18 +97,21 @@ as $$
 declare
   v_p    public.profiles;
   v_rate numeric;
+  v_s    public.site_settings;
 begin
   perform public.assert_admin(p_admin);
-  if p_user is null or p_is_shop is null or p_rate is null or p_user = p_admin then
+  if p_user is null or p_is_shop is null or p_from is null or p_to is null or p_user = p_admin then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
   select * into v_p from public.profiles where id = p_user for update;
   if not found or v_p.status = 'withdrawn' or v_p.is_shop = p_is_shop or (p_is_shop and v_p.role <> 'seller') then
     raise exception 'pantia:bad_state';
   end if;
-  -- 確認の窓に出した率と今の率を比べる（率の保存 admin_update_settings と並ばないよう、設定の行を押さえる）
-  select case when p_is_shop then s.shop_fee_rate else s.fee_rate end into v_rate from public.site_settings s where s.id for share;
-  if v_rate is distinct from p_rate then
+  -- 確認の窓に出した前と後の率を、今の率と比べる（率の保存 admin_update_settings と並ばないよう、設定の行を押さえる）。
+  -- 前の率は今の本人の率（今の印で決まる）、後の率は替えたあとの印の率
+  select * into v_s from public.site_settings s where s.id for share;
+  if (case when v_p.is_shop then v_s.shop_fee_rate else v_s.fee_rate end) is distinct from p_from
+     or (case when p_is_shop then v_s.shop_fee_rate else v_s.fee_rate end) is distinct from p_to then
     raise exception 'pantia:fee_rate_changed';
   end if;
   update public.profiles set is_shop = p_is_shop where id = p_user;
@@ -116,8 +120,8 @@ begin
     jsonb_build_object('fee_rate', v_rate));
 end;
 $$;
-revoke all on function public.admin_set_shop(uuid, uuid, boolean, numeric) from public, anon, authenticated;
-grant execute on function public.admin_set_shop(uuid, uuid, boolean, numeric) to service_role;
+revoke all on function public.admin_set_shop(uuid, uuid, boolean, numeric, numeric) from public, anon, authenticated;
+grant execute on function public.admin_set_shop(uuid, uuid, boolean, numeric, numeric) to service_role;
 
 -- -----------------------------------------------------------------------------
 -- 5. 管理画面: サイト設定に shop_fee_rate を足す（0021 の定義に1つ足した）。振込先は一組で、開いたときの振込先・受付の状態と比べる（PR #43 の点検 P1・再点検 P1・P2）

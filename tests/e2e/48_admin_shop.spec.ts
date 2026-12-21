@@ -108,6 +108,34 @@ test.describe("店舗の販売手数料", () => {
     }
   });
 
+  test("店舗にする確認の窓を開いたあとでほかの管理者が個人の率を変えたら、替わる前の率が違うので断る（PR #43 の4回目の点検）", async ({ page, context }) => {
+    await asAdmin(context);
+    const seller = await freshUser("e-shopf", { role: "seller" });
+    const rates = await ratesOf();
+    const [before] = await sql<{ fee_rate: string }>("select fee_rate from public.site_settings where id");
+    const other = Number(before.fee_rate) === 0.05 ? "0.060" : "0.050";
+    try {
+      await page.goto(`/admin/users/${seller.id}`);
+      const card = page.locator(".chart-card").filter({ has: page.locator(".card-title", { hasText: /販売手数料$/ }) });
+      await card.getByRole("button", { name: "店舗にする", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByText(`販売手数料が ${rates.base} から ${rates.shop} になります。`)).toBeVisible();
+      // 確認の窓を開いたあとで、ほかの管理者が個人の率を下げた（店舗にすると、実は引き上げになる）
+      await sql(`update public.site_settings set fee_rate = ${other} where id`);
+      await dialog.getByRole("button", { name: "店舗にする", exact: true }).click();
+      await expect(
+        dialog.getByRole("alert").filter({ hasText: "販売手数料の率が変わりました。画面を読み込み直して、今の率を確かめてから操作してください。" }),
+      ).toBeVisible();
+      expect(await isShop(seller.id)).toBe(false);
+      // 読み込み直すと今の率が出る
+      await page.reload();
+      await card.getByRole("button", { name: "店舗にする", exact: true }).click();
+      await expect(dialog.getByText(`販売手数料が ${pct(other)} から ${rates.shop} になります。`)).toBeVisible();
+    } finally {
+      await sql(`update public.site_settings set fee_rate = ${lit(before.fee_rate)} where id`);
+    }
+  });
+
   test("購入者の詳細には販売手数料の欄が出ず、サイト設定に店舗の手数料率がある", async ({ page, context }) => {
     await asAdmin(context);
     const buyer = await freshUser("e-shopb", { role: "buyer" });

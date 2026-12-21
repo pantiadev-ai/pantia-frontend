@@ -6,14 +6,15 @@
 --     自分自身・退会済みの人は替えられない。店舗にできるのは出品者だけ。今と同じ値にはしない（bad_state）
 --   ・site_settings.shop_fee_rate（既定 0.100・0 以上 0.5 未満）。誰でも読める（fee_rate と同じ）。変えるのは admin_update_settings
 --   ・seller_fee_rate(出品者) は、店舗なら shop_fee_rate、ほかは fee_rate。画面からは呼べない（create_checkout などの中から呼ぶ）
--- 印を替える。確認の窓に出した「替わったあとの率」を一緒に送る（再点検 3）。ここでは今の率をそのまま送る
+-- 印を替える。確認の窓に出した「替わる前の率」と「替わったあとの率」を一緒に送る（再点検 3・4）。ここでは今の率をそのまま送る
 create function pg_temp.shop(p_admin uuid, p_user uuid, p_on boolean) returns text language sql as $f$
-  select format('select public.admin_set_shop(%L, %L, %L, %L)', p_admin, p_user, p_on,
+  select format('select public.admin_set_shop(%L, %L, %L, %L, %L)', p_admin, p_user, p_on,
+    (select case when p_on then s.fee_rate else s.shop_fee_rate end from public.site_settings s where s.id),
     (select case when p_on then s.shop_fee_rate else s.fee_rate end from public.site_settings s where s.id));
 $f$;
--- 確認した率を決めて送る（空も送れる）
-create function pg_temp.shop_at(p_admin uuid, p_user uuid, p_on boolean, p_rate numeric) returns text language sql as $f$
-  select format('select public.admin_set_shop(%L, %L, %L, %L)', p_admin, p_user, p_on, p_rate);
+-- 確認した率（前と後）を決めて送る（空も送れる）
+create function pg_temp.shop_at(p_admin uuid, p_user uuid, p_on boolean, p_from numeric, p_to numeric) returns text language sql as $f$
+  select format('select public.admin_set_shop(%L, %L, %L, %L, %L)', p_admin, p_user, p_on, p_from, p_to);
 $f$;
 create function pg_temp.rate(p_user uuid) returns text language sql as $f$
   select format('select public.seller_fee_rate(%L)::text', p_user);
@@ -223,23 +224,38 @@ begin
   -- 店舗の印は、確認の窓に出した率で替える（PR #43 の再点検 Codex 3） -------------------------------
   -- 確認の窓を開いたあとで、ほかの管理者が率を変えていたら断る（確かめていない率を当てない・記録にも残さない）
   -- ここまでで全体の率は 0.120・店舗の率は 0.080。shop1 は店舗でない
-  perform pg_temp.ok('S17 確認した店舗の率（0.080）が今と同じなら、店舗にできる', null, 'service_role', pg_temp.shop_at(adm, shop1, true, 0.08));
-  perform pg_temp.ok('S17b 確認した個人の率（0.120）が今と同じなら、印を外せる', null, 'service_role', pg_temp.shop_at(adm, shop1, false, 0.12));
+  perform pg_temp.ok('S17 確認した店舗の率（0.080）が今と同じなら、店舗にできる', null, 'service_role', pg_temp.shop_at(adm, shop1, true, 0.12, 0.08));
+  perform pg_temp.ok('S17b 確認した個人の率（0.120）が今と同じなら、印を外せる', null, 'service_role', pg_temp.shop_at(adm, shop1, false, 0.08, 0.12));
   -- 確認の窓を開いたあとで、ほかの管理者が店舗の率を 0.200 にした
   update public.site_settings set shop_fee_rate = 0.200 where id;
-  perform pg_temp.ng('S17c 確認した率（0.080）と今の店舗の率が違えば断る', null, 'service_role', pg_temp.shop_at(adm, shop1, true, 0.08), 'pantia:fee_rate_changed');
+  perform pg_temp.ng('S17c 確認した率（0.080）と今の店舗の率が違えば断る', null, 'service_role', pg_temp.shop_at(adm, shop1, true, 0.12, 0.08), 'pantia:fee_rate_changed');
   perform pg_temp.eq('S17d 断ったので印は付かず、記録も増えない', null, 'postgres',
     format('select (select is_shop::text from public.profiles where id = %L) || %L || (select count(*)::text from public.audit_logs where action = %L and target_id = %L)',
       shop1, '/', 'user.shop_on', shop1::text), 'false/2');
-  perform pg_temp.ok('S17e 今の率（0.200）を確かめ直せば、店舗にできる', null, 'service_role', pg_temp.shop_at(adm, shop1, true, 0.2));
+  perform pg_temp.ok('S17e 今の率（0.200）を確かめ直せば、店舗にできる', null, 'service_role', pg_temp.shop_at(adm, shop1, true, 0.12, 0.2));
   perform pg_temp.eq('S17f 記録の率は確認した率（今の率）', null, 'postgres',
     format('select detail ->> %L from public.audit_logs where action = %L and target_id = %L order by id desc limit 1', 'fee_rate', 'user.shop_on', shop1::text), '0.200');
   -- 外すときも同じ。確認の窓を開いたあとで、全体の率が 0.130 になった
   update public.site_settings set fee_rate = 0.130 where id;
   perform pg_temp.ng('S17g 外すときも、確認した個人の率（0.120）と今の全体の率が違えば断る', null, 'service_role',
-    pg_temp.shop_at(adm, shop1, false, 0.12), 'pantia:fee_rate_changed');
+    pg_temp.shop_at(adm, shop1, false, 0.2, 0.12), 'pantia:fee_rate_changed');
   perform pg_temp.eq('S17h 断ったので印は付いたまま', null, 'postgres', format('select is_shop::text from public.profiles where id = %L', shop1), 'true');
-  perform pg_temp.ng('S17i 確認した率が空なら断る', null, 'service_role', pg_temp.shop_at(adm, solo, true, null), 'bad_request');
+  perform pg_temp.ng('S17i 確認した率が空なら断る', null, 'service_role', pg_temp.shop_at(adm, solo, true, 0.13, null), 'bad_request');
+  perform pg_temp.ng('S17j 確認した前の率が空でも断る', null, 'service_role', pg_temp.shop_at(adm, solo, true, null, 0.2), 'bad_request');
+
+  -- 替わる前の率も照らす（PR #43 の4回目の点検 P2） ------------------------------------------
+  -- 「13% から 20%」と確認したあとで、ほかの管理者が個人の率を 5% にした。そのままだと実は「5% から 20%」の引き上げになる
+  -- ここまでで全体の率は 0.130・店舗の率は 0.200。solo は店舗でない・shop1 は店舗
+  update public.site_settings set fee_rate = 0.050 where id;
+  perform pg_temp.ng('S19 確認した前の率（0.130）と今の本人の率（個人の率 0.050）が違えば、後の率が同じでも断る', null, 'service_role',
+    pg_temp.shop_at(adm, solo, true, 0.13, 0.2), 'pantia:fee_rate_changed');
+  perform pg_temp.eq('S19b 断ったので印は付かない', null, 'postgres', format('select is_shop::text from public.profiles where id = %L', solo), 'false');
+  perform pg_temp.ok('S19c 今の前の率（0.050）で確かめ直せば、店舗にできる', null, 'service_role', pg_temp.shop_at(adm, solo, true, 0.05, 0.2));
+  -- 外すときも同じ。「20% から 5%」と確認したあとで、店舗の率が 25% になった
+  update public.site_settings set shop_fee_rate = 0.250 where id;
+  perform pg_temp.ng('S19d 外すとき、確認した前の率（店舗の率 0.200）と今が違えば断る', null, 'service_role',
+    pg_temp.shop_at(adm, shop1, false, 0.2, 0.05), 'pantia:fee_rate_changed');
+  perform pg_temp.eq('S19e 断ったので印は付いたまま', null, 'postgres', format('select is_shop::text from public.profiles where id = %L', shop1), 'true');
 
   -- 振込先の5つは文字だけ（PR #43 の再点検 Codex 4） ---------------------------------------------
   -- キーがあるかだけを見ると、JSON の null が通り、前の値が残って新しい支店・口座番号と混ざる

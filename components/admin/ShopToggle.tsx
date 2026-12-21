@@ -1,7 +1,8 @@
 "use client";
 /* 出品者の「店舗」の印を付ける・外す（0034。ユーザーの詳細の「販売手数料」の欄）。
    押すと確認の窓に、替わる前と後の率を出す。印を替えるのは管理者だけ（DB の admin_set_shop が記録を残す）。
-   確認の窓に出した「替わったあとの率」を一緒に送る。窓を開いたあとでほかの管理者が率を変えていたら、DB が断る（PR #43 の再点検 3）。
+   確認の窓に出した「替わる前の率」と「替わったあとの率」を一緒に送る。窓を開いたあとでほかの管理者がどちらかの率を変えていたら、
+   DB が断る（PR #43 の再点検 3・4回目の点検）。
    ActionButton と同じ形だが、ほかの作業と同じファイルを触らないよう、部品を分けた。 */
 import { useCallback, useState, useTransition } from "react";
 import { setShop } from "@/lib/actions/admin";
@@ -40,7 +41,7 @@ export default function ShopToggle({
     setError(null);
     start(async () => {
       try {
-        const r = await setShop(userId, next, toRate);
+        const r = await setShop(userId, next, fromRate, toRate);
         if (r.ok) {
           setOpen(false);
           const msg = r.message ?? "済みました。";
@@ -55,9 +56,10 @@ export default function ShopToggle({
     });
   }
 
-  // 替わったあとの率（確認の窓に出し、そのまま送る）
+  // 替わる前と後の率（確認の窓に出し、そのまま送る）
+  const fromRate = isShop ? shopRate : baseRate;
   const toRate = isShop ? baseRate : shopRate;
-  const from = feePercentLabel(isShop ? shopRate : baseRate);
+  const from = feePercentLabel(fromRate);
   const to = feePercentLabel(toRate);
   // 文は iPhone mini の窓（約22字）でも語の途中で割れないよう、行を短く分ける（e2e 90 と同じ考え）
   const body = [

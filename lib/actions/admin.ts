@@ -393,23 +393,24 @@ export async function unmarkCharacter(userId: string): Promise<ActionResult> {
    店舗の印は管理者だけが替える（本人は書けない。DB の admin_set_shop が記録 user.shop_on / user.shop_off を残す）。 */
 
 /** 出品者に「店舗」の印を付ける（true）・外す（false）。店舗の販売手数料は site_settings.shop_fee_rate。
-    rate は確認の窓に出した「替わったあとの率」（小数）。今の率と違えば DB が pantia:fee_rate_changed で断る（PR #43 の再点検 3） */
-export async function setShop(userId: string, isShop: boolean, rate: number): Promise<ActionResult> {
+    fromRate・toRate は確認の窓に出した「替わる前の率」と「替わったあとの率」（小数）。
+    どちらかが今の率と違えば DB が pantia:fee_rate_changed で断る（PR #43 の再点検 3・4回目の点検） */
+export async function setShop(userId: string, isShop: boolean, fromRate: number, toRate: number): Promise<ActionResult> {
   return runAction(async () => {
     const v = await begin();
-    const input = parse(
-      z.object({
-        userId: Id,
-        isShop: z.boolean("操作が違います。"),
-        rate: z.number("画面を読み込み直してください。").min(0, "画面を読み込み直してください。").max(0.5, "画面を読み込み直してください。"),
-      }),
-      { userId, isShop, rate },
-    );
+    const rate = z.number("画面を読み込み直してください。").min(0, "画面を読み込み直してください。").max(0.5, "画面を読み込み直してください。");
+    const input = parse(z.object({ userId: Id, isShop: z.boolean("操作が違います。"), fromRate: rate, toRate: rate }), {
+      userId,
+      isShop,
+      fromRate,
+      toRate,
+    });
     const { error } = await createServiceClient().rpc("admin_set_shop", {
       p_admin: v.id,
       p_user: input.userId,
       p_is_shop: input.isShop,
-      p_rate: input.rate,
+      p_from: input.fromRate,
+      p_to: input.toRate,
     });
     const code = error ? dbCode(error) : null;
     if (code === "bad_state" || code === "bad_request") {
