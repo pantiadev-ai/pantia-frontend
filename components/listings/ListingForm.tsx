@@ -2,6 +2,10 @@
 /* 出品のフォーム（見本 item_form.html）。新規と編集の両方で使う。
    保存は saveListing（下書き・出品する・今の状態のまま）。公開には本人確認が要る（ここでは押せなくし、action と DB でも止める）。
    受け取り額の見込みは lib/price-estimate（DB の注文と同じ式）。有料オプションは1行ずつ出し、選ばれ方の幅で出す。
+   率は出品者ごと（店舗 10%・個人 15%。ページが lib/fee-rate.ts の feeRateFor で渡す）。代理配送料は設定から渡す。
+   配送仕様書 2026-12-21（社長の答え）: クール便はやめる（欄を外す）。代理配送は「購入者の希望に合わせる」と
+   「代理配送で送る（費用は出品者の負担）」の2択（listings.anonymous_only）。後者は受け取り額から代理配送料（ライトは2枚目の ¥430 も）
+   を引いた額を見せ、0 円を下回る価格は保存の前に止める（action と DB の trigger でも止める）。前の「匿名配送対応」の欄は外した。
    「プレビュー確認」で、フォームを隠して購入者から見た形（ListingPreview）に切り替える。
    キャラの出品（管理画面）では save・upload・doneHref を差し替える。そのときは新しく作るだけで、
    1回作ったら同じ画面からは作れない（重ねて作らない）。編集はキャラでログインして行う。 */
@@ -24,7 +28,9 @@ import {
   paidOptionsError,
   type PaidOption,
 } from "@/lib/paid-options";
-import { priceEstimate, rangeText, shippingNetNote } from "@/lib/price-estimate";
+import { proxyPriceError } from "@/lib/listing-input";
+import { priceEstimate, proxyChargeNote, rangeText, shippingNetNote } from "@/lib/price-estimate";
+import { LIGHT_FEE, PROXY_BURDEN_RULE, PROXY_CHOICE_BUYER, PROXY_CHOICE_SELLER, PROXY_FEE_NAME, PROXY_NAME, boxShipFee } from "@/lib/shipping";
 
 export type ListingFormValues = Omit<ListingInput, "image_paths">;
 export type ListingFormStatus = "draft" | "published" | "private";
@@ -35,7 +41,9 @@ type Props = {
   initial: ListingFormValues;
   initialImages: UploadedImage[];
   kycOk: boolean;
+  /** その出品者の販売手数料の率（lib/fee-rate.ts の feeRateFor） */
   feeRate: number;
+  /** 代理配送料（設定の anonymous_fee） */
   anonymousFee: number;
   videoFee: number;
   extendFeePerDay: number;
@@ -210,8 +218,11 @@ export default function ListingForm({
             ? { feePerDay: extendFeePerDay, days: f.max_worn_days - f.worn_days }
             : null,
         extras: validExtras,
+        proxyFee: f.anonymous_only ? anonymousFee : null,
       })
     : null;
+  // 「代理配送で送る」で受け取り額が 0 円を下回る価格（保存の前に止める。文は action と同じ）
+  const proxyError = priceOk(price) ? proxyPriceError({ anonymous_only: f.anonymous_only, price }, feeRate, anonymousFee) : null;
 
   /** 公開するときに足りない項目（DB の listings_complete と同じ） */
   function missing(): string[] {
@@ -249,6 +260,10 @@ export default function ListingForm({
     }
     if (extrasError) {
       setError(extrasError);
+      return;
+    }
+    if (proxyError) {
+      setError(proxyError);
       return;
     }
 
@@ -289,7 +304,7 @@ export default function ListingForm({
   if (f.same_day) badges.push("即日");
   if (f.opt_photo) badges.push("写真付");
   if (f.opt_video) badges.push("動画");
-  if (f.anonymous_ok) badges.push("匿名");
+  if (f.anonymous_only) badges.push(PROXY_NAME);
   if (f.followers_only) badges.push("フォロワー限定");
 
   const isNew = status === null;
@@ -308,11 +323,6 @@ export default function ListingForm({
   ];
   const toggles: { key: BoolKey; name: string; desc: string }[] = [
     { key: "same_day", name: "⚡ 即日発送対応", desc: "購入後24時間以内に発送できる場合はONにしてください" },
-    {
-      key: "anonymous_ok",
-      name: "📦 匿名配送対応",
-      desc: `会社経由の転送便で住所を秘匿できます（別途送料+${yen(anonymousFee)}）。匿名配送の注文は、レターパック（プラス・ライト）で転送先へ送ります`,
-    },
     { key: "pre_message_ok", name: "💬 購入前メッセージ可", desc: "購入前に購入者からメッセージを受け付けます" },
     // 「限定で公開」を「全員に出て、買えるのがフォロワーだけ」と取り違えた客先がいた（2026-11-10）。見えない範囲まで書く
     {
@@ -320,11 +330,20 @@ export default function ListingForm({
       name: "🔒 フォロワー限定公開",
       desc: "フォローしている人だけに見せます。フォローしていない人には、一覧にも商品のページにも出ません",
     },
-    // クール便の商品は、クール ヤマト宅急便だけで送る（社長の答え 2026-12-20。lib/shipping.ts の shipAllowed）
+  ];
+  // 代理配送の2択（listings.anonymous_only）
+  const proxyChoices: { value: boolean; id: string; name: string; desc: string }[] = [
     {
-      key: "cool_shipping",
-      name: "❄️ クール便で発送",
-      desc: "冷蔵・冷凍が必要な商品（体液系など）はONにしてください。ONの商品は、クール ヤマト宅急便（送料着払い）だけで送ります（匿名配送・郵便局留めでは買えません）",
+      value: false,
+      id: "lf-proxy-buyer",
+      name: PROXY_CHOICE_BUYER,
+      desc: `購入者が${PROXY_NAME}を選べます。選んだときの費用（${PROXY_FEE_NAME} ${yen(anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}）は購入者の負担です。`,
+    },
+    {
+      value: true,
+      id: "lf-proxy-seller",
+      name: PROXY_CHOICE_SELLER,
+      desc: `この商品は必ず${PROXY_NAME}で届きます。購入者が払う額は、直接届けるときと同じです。`,
     },
   ];
 
@@ -642,10 +661,26 @@ export default function ListingForm({
                 <span>手数料（{feePct}%）</span>
                 <span style={{ color: "var(--err)" }}>{estimate ? `- ${rangeText(estimate.fee)}` : "- ¥ ---"}</span>
               </div>
+              {f.anonymous_only && (
+                <div className="pp-row lf-pp-proxy">
+                  <span>{PROXY_FEE_NAME}（あなたの負担）</span>
+                  <span style={{ color: "var(--err)" }}>- {yen(estimate?.proxyCharge?.cod ?? anonymousFee)}</span>
+                </div>
+              )}
               <hr className="pp-divider" />
               <div className="pp-row">
-                <span style={{ fontWeight: 600 }}>あなたの受け取り額</span>
+                <span style={{ fontWeight: 600 }}>あなたの受け取り額（ゆうパック着払い）</span>
                 <span className="pp-total">{estimate ? rangeText(estimate.net) : "¥ ---"}</span>
+              </div>
+              <div className="pp-row lf-pp-light">
+                <span>
+                  レターパックライトのとき
+                  <span className="lf-pp-note">
+                    （送料 +{yen(LIGHT_FEE)}
+                    {f.anonymous_only ? `・運営がお届け先へ送る1枚分 -${yen(LIGHT_FEE)}` : ""}）
+                  </span>
+                </span>
+                <span className="lf-pp-light-total">{estimate ? rangeText(estimate.netLight) : "¥ ---"}</span>
               </div>
             </div>
             <div className="form-hint" style={{ marginTop: 8 }}>
@@ -830,6 +865,40 @@ export default function ListingForm({
                 </label>
               </div>
             ))}
+
+            <div className="form-row lf-proxy" style={{ marginTop: 16 }}>
+              <div className="form-group" role="radiogroup" aria-labelledby="lf-proxy-title">
+                <span className="form-label" id="lf-proxy-title">
+                  📦 {PROXY_NAME}
+                </span>
+                <div className="form-hint">
+                  {PROXY_NAME}は、運営の送り先を経由して届ける方法です（出品者 → 運営 → お届け先）。
+                </div>
+                {proxyChoices.map((c) => (
+                  <div className="lf-proxy-opt" key={c.id}>
+                    <input
+                      id={c.id}
+                      type="radio"
+                      name="lf-proxy"
+                      checked={f.anonymous_only === c.value}
+                      onChange={() => set("anonymous_only", c.value)}
+                      aria-describedby={`${c.id}-desc`}
+                    />
+                    <label htmlFor={c.id}>{c.name}</label>
+                    <div className="toggle-desc" id={`${c.id}-desc`}>
+                      {c.desc}
+                    </div>
+                  </div>
+                ))}
+                {f.anonymous_only && <div className="form-hint lf-proxy-note">※ {proxyChargeNote(anonymousFee)}</div>}
+                {proxyError && (
+                  <div className="lf-po-err" role="alert">
+                    {proxyError}
+                  </div>
+                )}
+                <div className="form-hint lf-proxy-note">※ {PROXY_BURDEN_RULE}。</div>
+              </div>
+            </div>
 
             <div className="form-row" style={{ marginTop: 16 }}>
               <div className="form-group">

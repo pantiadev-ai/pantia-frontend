@@ -444,9 +444,9 @@ test.describe("注文の見え方と権限", () => {
   });
 
   // 先方の声 ㊳（2026-12-04）「売り手のお知らせに届いたページを見ますとオプションが追加されてませんでした」。
-  // お知らせのリンクが商品ページで、商品の値段しか出なかった。入金前でも売手は注文ページを開け、オプション・内訳・売上になる額が出る。
+  // お知らせのリンクが商品ページで、商品の値段しか出なかった。入金前でも売手は注文ページを開け、オプション・内訳・入金額が出る。
   // 発送の操作・お届け先・購入者の名前・メッセージは、入金のあとだけ
-  test("振込の入金待ちの注文を出品者がお知らせから開くと、オプションと合計・売上になる額が出て、発送の操作とお届け先は出ない", async ({ page, context }) => {
+  test("振込の入金待ちの注文を出品者がお知らせから開くと、オプションと内訳・入金額が出て、発送の操作とお届け先は出ない", async ({ page, context }) => {
     const nickname = `kp${rand()}`;
     const { seller, buyer } = await freshPair({ buyerNickname: nickname });
     const title = `E2E入金待ち ${rand()}`;
@@ -461,8 +461,8 @@ test.describe("注文の見え方と権限", () => {
       const [c] = await sql<{ id: string }>(
         `select public.create_checkout(${lit(buyer.id)}, ${lit(items)}::jsonb, 'transfer', ${lit(JSON.stringify(ADDRESS))}::jsonb) -> 'order_ids' ->> 0 as id`,
       );
-      const [o] = await sql<{ total: number; fee: number; seller_net: number; anonymous_fee: number }>(
-        `select total, fee, seller_net, anonymous_fee from public.orders where id = ${lit(c.id)}`,
+      const [o] = await sql<{ total: number; fee: number; fee_rate: number; seller_net: number; anonymous_fee: number }>(
+        `select total, fee, fee_rate::float8 as fee_rate, seller_net, anonymous_fee from public.orders where id = ${lit(c.id)}`,
       );
       expect(o.anonymous_fee).toBeGreaterThan(0);
       expect(o.total).toBe(2800 + 2000 + o.anonymous_fee);
@@ -481,12 +481,16 @@ test.describe("注文の見え方と権限", () => {
           .locator("xpath=following-sibling::dd[1]");
       await expect(kv("商品")).toHaveText("¥2,800");
       await expect(kv("着用写真集")).toHaveText("¥2,000");
-      await expect(kv("匿名配送")).toHaveText(`¥${o.anonymous_fee.toLocaleString("ja-JP")}`);
-      await expect(kv("合計（税込）")).toHaveText(`¥${o.total.toLocaleString("ja-JP")}`);
-      // 合計から引いて売上になる額に合うように、運営が受け取る匿名配送の料金も出す
-      await expect(kv("匿名配送の料金（運営が受け取ります）")).toHaveText(`−¥${o.anonymous_fee.toLocaleString("ja-JP")}`);
-      await expect(kv("販売手数料")).toHaveText(`−¥${o.fee.toLocaleString("ja-JP")}`);
-      await expect(kv("売上になる額")).toHaveText(`¥${o.seller_net.toLocaleString("ja-JP")}`);
+      // 配送仕様書 2026-12-21: 出品者には 商品代金・販売手数料（率）・入金額。購入者が払った代理配送料は入金額の計算に入れず、一言で出す
+      await expect(kv("商品代金（小計）")).toHaveText("¥4,800");
+      await expect(kv(`販売手数料（${Math.round(o.fee_rate * 1000) / 10}%）`)).toHaveText(`−¥${o.fee.toLocaleString("ja-JP")}`);
+      await expect(kv("入金額")).toHaveText(`¥${o.seller_net.toLocaleString("ja-JP")}`);
+      await expect(page.locator("dt").filter({ hasText: /^代理配送料$/ })).toHaveCount(0);
+      await expect(
+        page.getByText(
+          `購入者のお支払いは ¥${o.total.toLocaleString("ja-JP")} です。うち代理配送料 ¥${o.anonymous_fee.toLocaleString("ja-JP")} は運営が受け取り、入金額には入りません。`,
+        ),
+      ).toBeVisible();
       expect(o.total - o.anonymous_fee - o.fee).toBe(o.seller_net);
 
       // 入金の前は出さない物
@@ -527,6 +531,14 @@ test.describe("注文の見え方と権限", () => {
       await page.goto(path);
       await expect(page.locator(`a.order-item[href="/orders/${c.id}"] .order-price`), path).toHaveText(`¥${c.total.toLocaleString("ja-JP")}`);
     }
+    // 売上の画面は1件ごとの内訳も出す（配送仕様書 2026-12-21。購入者が払った代理配送料は入れない）
+    const [o] = await sql<{ fee: number; fee_rate: number; seller_net: number }>(
+      `select fee, fee_rate::float8 as fee_rate, seller_net from public.orders where id = ${lit(c.id)}`,
+    );
+    const y = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    await expect(page.locator(`a.order-item[href="/orders/${c.id}"] [data-testid="order-breakdown"]`)).toHaveText(
+      `商品代金 ${y(2800)}・販売手数料 −${y(o.fee)}（${Math.round(o.fee_rate * 1000) / 10}%）・入金額 ${y(o.seller_net)}`,
+    );
   });
 
   test("出品者には購入者の名前が伏せ字で、お届け先は取引中だけ見え、完了後は消える", async ({ page, context }) => {
@@ -542,8 +554,8 @@ test.describe("注文の見え方と権限", () => {
     await expect(page.getByText(buyer.email)).toHaveCount(0);
     await expect(page.getByText(`〒${ADDRESS.postal}`)).toBeVisible();
     await expect(page.getByText(`${ADDRESS.name} 様`)).toBeVisible();
-    await expect(page.getByText("販売手数料")).toBeVisible();
-    await expect(page.getByText("売上になる額")).toBeVisible();
+    await expect(page.locator("dt").filter({ hasText: /^販売手数料（\d+(\.\d)?%）$/ })).toBeVisible();
+    await expect(page.locator("dt").filter({ hasText: /^入金額$/ })).toBeVisible();
 
     await seedCompleted(orderId);
     await page.reload();
@@ -804,6 +816,42 @@ test.describe("対応オプションの見え方", () => {
       await expect(page.getByRole("list", { name: "付いてくる物" })).toHaveCount(0);
     } finally {
       await setListingStatus([id], "deleted");
+    }
+  });
+
+  // 配送仕様書 2026-12-21: 代理配送はどの商品でも選べる（購入者の負担）。出品者が「代理配送で送る」を選んだ商品は、選択を出さず出品者の負担。
+  // クール便はやめた。名前は「代理配送」
+  test("商品のページは配送方法と追加料金を出し、代理配送はチェックで選べる。「代理配送で送る」の商品は出品者の負担と固定で出す", async ({ page, context }) => {
+    const seller = await freshUser("b-opt", { role: "seller" });
+    const plain = await seedListing(seller, { price: 3000, set: none });
+    const sellerPays = await seedListing(seller, { price: 3000, set: `${none}, anonymous_only = true` });
+    const buyer = await freshUser("b-opt", { role: "buyer" });
+    const [st] = await sql<{ anonymous_fee: number }>("select anonymous_fee from public.site_settings where id");
+    const fee = Number(st!.anonymous_fee);
+    const y = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    try {
+      await loginAs(context, buyer);
+      await page.goto(`/items/${plain}`);
+      const ship = page.getByTestId("ship-fees");
+      await expect(ship).toContainText("ゆうパック着払い");
+      await expect(ship).toContainText("受取時に別途送料がかかります");
+      await expect(ship).toContainText(`レターパックライト${y(430)}`);
+      await expect(ship).toContainText(`＋代理配送料 ${y(fee)}・レターパックライトは送料2枚分 ${y(860)}`);
+      await expect(page.locator("main").getByText(/クール|冷凍|匿名/)).toHaveCount(0);
+      const check = page.getByRole("checkbox", { name: /代理配送にする/ });
+      await expect(check).not.toBeChecked();
+      await check.check();
+      await expect(page.locator(".pt-price")).toHaveText(y(3000 + fee));
+      await expect(page.getByTestId("anonymous-fee-note")).toContainText("代理配送料は、");
+
+      await page.goto(`/items/${sellerPays}`);
+      await expect(page.getByRole("checkbox", { name: /代理配送にする/ })).toHaveCount(0);
+      await expect(page.getByTestId("proxy-choice")).toContainText("代理配送で届きます（費用は出品者の負担）");
+      await expect(page.getByTestId("ship-fees")).toContainText("この商品は代理配送で届きます（費用は出品者の負担）");
+      await expect(page.locator(".badges-row")).toContainText("代理配送（出品者の負担）");
+      await expect(page.locator(".pt-price")).toHaveText(y(3000));
+    } finally {
+      await setListingStatus([plain, sellerPays], "deleted");
     }
   });
 });

@@ -1,7 +1,9 @@
 /* 対応オプションの決まり（1か所）。
    出品者のページの「対応オプション」・商品のページの札・購入の欄が、同じ物を出すために使う。
    プロフィールの値（profiles.supported_options）と、出品の印（listings.opt_* など）を同じ名前にそろえる。
-   2026-11-09 に運営から「購入者から見ると、オプションが入っている所と入っていない所があった」 */
+   2026-11-09 に運営から「購入者から見ると、オプションが入っている所と入っていない所があった」
+   配送仕様書 2026-12-21: 「匿名配送」の名前は「代理配送」。代理配送はどの商品でも選べるようになったので、出品の前の印
+   （anonymous_ok）からは足さない（プロフィールで選んだ物だけ出す）。クール便はやめた（ここには元から無い）。 */
 
 /** 出す順（プロフィールの順のあとに、出品にしか無い物） */
 export const OPTION_ORDER = ["photo", "days", "same_day", "anonymous", "letter", "request", "bundle", "video", "ziplock", "card"] as const;
@@ -12,7 +14,7 @@ export const OPTION_LABELS: Record<OptionKey, { icon: string; label: string }> =
   photo: { icon: "📸", label: "着用写真" },
   days: { icon: "📅", label: "着用日数の相談" },
   same_day: { icon: "⚡", label: "即日発送" },
-  anonymous: { icon: "📦", label: "匿名配送" },
+  anonymous: { icon: "📦", label: "代理配送" },
   letter: { icon: "💌", label: "手紙" },
   request: { icon: "🎀", label: "リクエスト対応" },
   bundle: { icon: "🛍", label: "まとめ買い" },
@@ -26,12 +28,12 @@ export function optionLabel(k: OptionKey): string {
 }
 
 /** 出品の印（lib/catalogue.ts の ListingDetail と同じ名前）。
-    request_only（リクエストを受けた人だけが買える）は購入の制限で、対応オプションではないので入れない */
+    request_only（リクエストを受けた人だけが買える）は購入の制限で、対応オプションではないので入れない。
+    前の匿名配送の印（anonymous_ok）は読まない（どの商品でも代理配送を選べる） */
 export type ListingOptionFlags = {
   optPhoto: boolean;
   optExtend: boolean;
   sameDay: boolean;
-  anonymousOk: boolean;
   optLetter: boolean;
   optVideo: boolean;
   optZiplock: boolean;
@@ -42,7 +44,6 @@ const FROM_LISTING: [keyof ListingOptionFlags, OptionKey][] = [
   ["optPhoto", "photo"],
   ["optExtend", "days"],
   ["sameDay", "same_day"],
-  ["anonymousOk", "anonymous"],
   ["optLetter", "letter"],
   ["optVideo", "video"],
   ["optZiplock", "ziplock"],

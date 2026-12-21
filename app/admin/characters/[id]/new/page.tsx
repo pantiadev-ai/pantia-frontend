@@ -39,7 +39,7 @@ export default async function AdminCharacterNewListingPage({ params }: PageProps
   const p = prof.data;
   if (!mark.data || !p || p.role !== "seller") notFound();
 
-  // はじめの値は /listings/new と同じ（DB の既定値。発送目安と匿名配送はキャラのプロフィールの設定に合わせる）
+  // はじめの値は /listings/new と同じ（DB の既定値。発送目安はキャラのプロフィールの設定に合わせる。代理配送は「購入者の希望に合わせる」から）
   const ship = SHIP_ESTIMATES.find((s) => s.value === p.ship_estimate)?.value ?? "same_next";
   const initial: ListingFormValues = {
     title: "",
@@ -61,9 +61,9 @@ export default async function AdminCharacterNewListingPage({ params }: PageProps
     request_only: false,
     same_day: ship === "same_next",
     anonymous_ok: (p.supported_options ?? []).includes("anonymous"),
+    anonymous_only: false,
     pre_message_ok: true,
     followers_only: false,
-    cool_shipping: false,
     ship_estimate: ship,
     ng_note: "",
     paid_options: [],

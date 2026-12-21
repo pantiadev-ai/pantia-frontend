@@ -86,7 +86,8 @@ export type SearchResult = {
   facets: { categories: Record<string, number>; options: Record<string, number>; available: Record<string, number> };
 };
 
-const FLAG_KEYS = ["same_day", "photo", "anonymous", "letter", "negotiable", "online", "rating4", "sales10"] as const;
+/* 「匿名配送対応」（anonymous）の絞り込みは外した（配送仕様書 2026-12-21: どの商品でも代理配送を選べる） */
+const FLAG_KEYS = ["same_day", "photo", "letter", "negotiable", "online", "rating4", "sales10"] as const;
 
 function numMap(v: unknown): Record<string, number> {
   const o = obj(v);
@@ -350,10 +351,10 @@ export type ListingDetail = {
   maxWornDays: number | null;
   requestOnly: boolean;
   sameDay: boolean;
-  anonymousOk: boolean;
+  /** 「代理配送で送る（費用は出品者の負担）」（listings.anonymous_only。0035）。前の anonymous_ok とクール便は読まない */
+  anonymousOnly: boolean;
   preMessageOk: boolean;
   followersOnly: boolean;
-  coolShipping: boolean;
   shipEstimate: string;
   ngNote: string;
   /** 出品者が決めた有料オプション */
@@ -373,7 +374,7 @@ export const getListingDetail = cache(async (id: string): Promise<ListingDetail 
   const { data, error } = await supabase
     .from("listings")
     .select(
-      "id, seller_id, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_ok, pre_message_ok, followers_only, cool_shipping, ship_estimate, ng_note, paid_options, image_paths, status, like_count, sales_count, published_at, created_at",
+      "id, seller_id, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_only, pre_message_ok, followers_only, ship_estimate, ng_note, paid_options, image_paths, status, like_count, sales_count, published_at, created_at",
     )
     .eq("id", id)
     .neq("status", "deleted")
@@ -401,10 +402,9 @@ export const getListingDetail = cache(async (id: string): Promise<ListingDetail 
     maxWornDays: data.max_worn_days,
     requestOnly: data.request_only,
     sameDay: data.same_day,
-    anonymousOk: data.anonymous_ok,
+    anonymousOnly: data.anonymous_only,
     preMessageOk: data.pre_message_ok,
     followersOnly: data.followers_only,
-    coolShipping: data.cool_shipping,
     shipEstimate: data.ship_estimate ?? "",
     ngNote: data.ng_note ?? "",
     paidOptions: toPaidOptions(data.paid_options),
@@ -429,7 +429,6 @@ export async function sellerListingOptionFlags(sellerId: string): Promise<Listin
     optPhoto: d.opt_photo,
     optExtend: d.opt_extend,
     sameDay: d.same_day,
-    anonymousOk: d.anonymous_ok,
     optLetter: d.opt_letter,
     optVideo: d.opt_video,
     optZiplock: d.opt_ziplock,

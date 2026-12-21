@@ -8,6 +8,7 @@ import SiteHeader from "@/components/SiteHeader";
 import ListingForm, { type ListingFormValues } from "@/components/listings/ListingForm";
 import { getMyProfile } from "@/components/mypage/data";
 import { requireViewer } from "@/lib/auth";
+import { feeRateFor } from "@/lib/fee-rate";
 import { displayName } from "@/lib/format";
 import { SHIP_ESTIMATES } from "@/lib/labels";
 import { getSettings } from "@/lib/settings";
@@ -20,7 +21,8 @@ export default async function NewListingPage() {
 
   const [settings, me] = await Promise.all([getSettings(), getMyProfile()]);
 
-  // はじめの値は DB の既定値。発送目安と匿名配送は、プロフィールの設定があればそれに合わせる
+  // はじめの値は DB の既定値。発送目安は、プロフィールの設定があればそれに合わせる。
+  // 代理配送は「購入者の希望に合わせる」から（anonymous_only は false）。anonymous_ok は前の印で、どこも読まない（今までどおりの値で書く）
   const ship = SHIP_ESTIMATES.find((s) => s.value === me?.ship_estimate)?.value ?? "same_next";
   const initial: ListingFormValues = {
     title: "",
@@ -42,9 +44,9 @@ export default async function NewListingPage() {
     request_only: false,
     same_day: ship === "same_next",
     anonymous_ok: (me?.supported_options ?? []).includes("anonymous"),
+    anonymous_only: false,
     pre_message_ok: true,
     followers_only: false,
-    cool_shipping: false,
     ship_estimate: ship,
     ng_note: "",
     paid_options: [],
@@ -68,7 +70,7 @@ export default async function NewListingPage() {
         initial={initial}
         initialImages={[]}
         kycOk={viewer.kycStatus === "approved"}
-        feeRate={settings.feeRate}
+        feeRate={feeRateFor(me?.is_shop, settings)}
         anonymousFee={settings.anonymousFee}
         videoFee={settings.videoFee}
         extendFeePerDay={settings.extendFeePerDay}

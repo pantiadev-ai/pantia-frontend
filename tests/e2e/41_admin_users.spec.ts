@@ -121,7 +121,7 @@ test.describe("管理者によるプロフィールの編集", () => {
     await form.getByLabel("ニックネーム").fill(`D直後${r}`);
     await form.getByLabel("自己紹介").fill(`E2E直した自己紹介${r}`);
     await form.getByLabel("職業").fill("会社員");
-    const anon = form.getByRole("button", { name: "📦 匿名配送" });
+    const anon = form.getByRole("button", { name: "📦 代理配送" });
     await anon.click();
     await expect(anon).toHaveAttribute("aria-pressed", "true");
     await form.getByRole("checkbox", { name: "メッセージを受け付ける" }).uncheck();

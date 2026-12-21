@@ -54,7 +54,7 @@ export const SUPPORTED_OPTIONS = [
   { value: "photo", label: "着用写真" },
   { value: "days", label: "着用日数の相談" },
   { value: "same_day", label: "即日発送" },
-  { value: "anonymous", label: "匿名配送" },
+  { value: "anonymous", label: "代理配送" },
   { value: "letter", label: "手紙" },
   { value: "request", label: "リクエスト対応" },
   { value: "bundle", label: "まとめ買い" },

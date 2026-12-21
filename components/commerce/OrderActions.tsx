@@ -21,7 +21,7 @@ export function SellerActions({
   defaultCarrier?: string;
   /** 同じ箱でまだ発送していない、ほかの注文の数（0030。1つの箱で送り、送料は1回） */
   boxOthers?: number;
-  /** 取り消すと箱の料金（送料・匿名配送の料金）が同じ箱の注文へ移るときの一言（0032。移る額と実際の返金の額）。移らなければ null */
+  /** 取り消すと箱の料金（送料・代理配送料）が同じ箱の注文へ移るときの一言（0032。移る額と実際の返金の額）。移らなければ null */
   cancelNote?: string | null;
 }) {
   const router = useRouter();

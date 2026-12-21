@@ -164,7 +164,12 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "order.shipping_moved":
     case "order.anonymous_fee_moved": {
       // detail は {order_no, to_order_no, shipping_fee | anonymous_fee, via}（0030・0032）。via は 'cancel'（取り消し）か 'late_payment'（遅れた入金）
-      const what = row.action === "order.shipping_moved" ? `送料 ${yen(int(d.shipping_fee))}` : `匿名配送の料金 ${yen(int(d.anonymous_fee))}`;
+      // 0035 から送料の記録に shipping_fee_operator（うち運営の分）が付く
+      const op = int(d.shipping_fee_operator) ?? 0;
+      const what =
+        row.action === "order.shipping_moved"
+          ? `送料 ${yen(int(d.shipping_fee))}${op > 0 ? `（うち運営の分 ${yen(op)}）` : ""}`
+          : `代理配送料 ${yen(int(d.anonymous_fee))}`;
       const to = int(d.to_order_no);
       const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
       return v("📦", "blue", "注文", `${orderLabel}の${what}を、同じ箱の${to != null ? `注文 #${to}` : "注文"}へ移しました${when}`);
@@ -173,6 +178,20 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（出品者）${why}`);
     case "order.buyer_cancel_pending":
       return v("❌", "yellow", "注文", `${by}支払い前の注文を${int(d.count) ?? ""}件取り消しました`);
+    case "order.seller_charge_moved": {
+      // 出品者の負担（代理配送）を同じ箱の注文へ移した（0035）。detail は {order_no, to_order_no, seller_charge（移した額）, waived（運営がかぶった額）, via}
+      const moved = int(d.seller_charge) ?? 0;
+      const waived = int(d.waived) ?? 0;
+      const to = int(d.to_order_no);
+      const toLabel = to != null ? `注文 #${to}` : "注文";
+      const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
+      const text =
+        moved <= 0 && waived > 0
+          ? `${orderLabel}の出品者の負担 ${yen(waived)} は、同じ箱の${toLabel}の売上が足りないため運営の負担にしました`
+          : `${orderLabel}の出品者の負担${moved > 0 ? ` ${yen(moved)}` : ""}を、同じ箱の${toLabel}へ移しました` +
+            (waived > 0 ? `（残りの ${yen(waived)} は売上が足りないため運営の負担）` : "");
+      return v("📦", "blue", "注文", `${text}${when}`);
+    }
     case "payment.amount_mismatch":
       return v("⚠️", "red", "決済", `決済の金額が合いません（請求 ${yen(int(d.expected))}・受け取り ${yen(int(d.received))}）`);
     case "payment.late_refund_needed":

@@ -242,8 +242,9 @@ test.describe("郵便局留めと配送方法", () => {
     await expect(address).toContainText(`${PO.name} 様`);
     await expect(page.getByTestId("ship-method")).toContainText("日本郵便 レターパックプラス（4kg以内）");
     await expect(page.getByTestId("ship-method")).toContainText("送料 ¥600 は購入者が払い済みです");
-    await expect(kv(page, "送料（日本郵便 レターパックプラス（4kg以内））")).toHaveText("¥600");
-    await expect(page.getByText(/送料 ¥600 は売上になる額に入っています/)).toBeVisible();
+    // 出品者の金額の内訳は、入金額に足す送料（配送仕様書 2026-12-21。components/commerce/OrderMoney）
+    await expect(kv(page, "送料（入金額に足す分）")).toHaveText("+¥600");
+    await expect(page.getByText(/送料 ¥600 は入金額に入っています/)).toBeVisible();
     await expect(page.getByLabel("配送会社")).toHaveValue("japanpost");
     // 自宅の住所（試験の ADDRESS）はどこにも出ない
     await expect(page.getByText(ADDRESS.address1)).toHaveCount(0);
@@ -266,7 +267,7 @@ test.describe("郵便局留めと配送方法", () => {
     await loginAs(context, seller);
     await page.goto(`/orders/${orderId}`);
     await expect(page.getByTestId("ship-method")).toContainText("送料着払いで発送してください");
-    await expect(kv(page, "送料（日本郵便 送料着払いゆうパック）")).toHaveText("着払い（受け取りのときに払う）");
+    await expect(kv(page, "送料（入金額に足す分）")).toHaveText("¥0（着払い）");
   });
 
   test("出品者は同じ箱の注文を、まとめて発送の準備・発送できる（追跡番号は1つ）", async ({ page, context }) => {
@@ -342,25 +343,25 @@ test.describe("郵便局留めと配送方法", () => {
 
     // 取引画面: 料金の付いていない方は「同じ箱の注文で払い済み」。箱の一言は「料金の付いた注文1件」
     await page.goto(`/orders/${second.id}`);
-    await expect(kv(page, "匿名配送")).toHaveText("¥0（同じ箱の注文で払い済み）");
-    await expect(page.getByTestId("box-orders")).toContainText("送料と匿名配送の料金は箱に1回で、箱のうち料金の付いた注文1件に入っています");
+    await expect(kv(page, "代理配送料")).toHaveText("¥0（同じ箱の注文で払い済み）");
+    await expect(page.getByTestId("box-orders")).toContainText("送料と代理配送料は箱に1回で、箱のうち料金の付いた注文1件に入っています");
 
     // 管理の取り消しの確認: 料金が同じ箱の注文へ移ることと、実際の返金の額
     await asAdmin(context);
     await page.goto(`/admin/orders/${first.id}`);
     await page.getByRole("button", { name: "注文をキャンセル" }).click();
-    await expect(page.getByText(`送料 ¥600・匿名配送の料金 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です`)).toBeVisible();
+    await expect(page.getByText(`送料 ¥600・代理配送料 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です`)).toBeVisible();
     await page.getByRole("button", { name: "やめる" }).click();
 
     // 出品者が料金の付いた方を取り消す: 確認の文に移る額と返金の額が出て、DB でも移る
     await loginAs(context, seller);
     await page.goto(`/orders/${first.id}`);
     await page.getByRole("button", { name: /この注文を取り消す/ }).click();
-    await expect(page.getByText(`取り消すと、送料 ¥600・匿名配送の料金 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です。`)).toBeVisible();
+    await expect(page.getByText(`取り消すと、送料 ¥600・代理配送料 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です。`)).toBeVisible();
     await page.getByLabel("取り消す理由").fill("在庫の都合（試験）");
     const dialog = new Promise<string>((resolve) => page.once("dialog", (d) => { resolve(d.message()); void d.accept(); }));
     await page.getByRole("button", { name: "取り消して返金する" }).click();
-    expect(await dialog).toContain(`匿名配送の料金 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です`);
+    expect(await dialog).toContain(`代理配送料 ${y(fee)} は同じ箱の注文 #${second.order_no} へ移し、返金は ¥3,000 です`);
     await expect
       .poll(async () => (await sql<{ status: string }>(`select status from public.orders where id = ${lit(first.id)}`))[0]?.status)
       .toBe("cancelled");
@@ -384,11 +385,18 @@ test.describe("郵便局留めと配送方法", () => {
     expect(chat?.body).toContain("（¥3,000 を返金します。送料・匿名配送の料金は、同じ箱で届くほかの注文に移りました）");
   });
 
-  test("出品の画面の価格設定に送料の行き先の一言、クール便の説明に配送方法の決まりが出る", async ({ page, context }) => {
+  // 配送仕様書 2026-12-21: クール便はやめた（欄が無い）。名前は「代理配送」で、出品者は2択から選ぶ（はじめは「購入者の希望に合わせる」）
+  test("出品の画面の価格設定に送料の行き先の一言が出て、クール便の欄は無く、代理配送は2択", async ({ page, context }) => {
     const seller = await freshUser("b-sel", { role: "seller" });
     await loginAs(context, seller);
     await page.goto("/listings/new");
-    await expect(page.getByText(/送料（¥600・¥430）が受け取り額に足されます（手数料はかかりません）/)).toBeVisible();
-    await expect(page.getByText(/ONの商品は、クール ヤマト宅急便（送料着払い）だけで送ります/)).toBeVisible();
+    const form = page.locator("main");
+    await expect(form.getByText(/ライト1枚分の送料（¥430）が受け取り額に足されます（手数料はかかりません）/)).toBeVisible();
+    await expect(form.getByText(/クール|冷凍/)).toHaveCount(0);
+    await expect(form.getByText(/匿名/)).toHaveCount(0);
+    const proxy = page.getByRole("radiogroup", { name: "📦 代理配送" });
+    await expect(proxy.getByRole("radio")).toHaveCount(2);
+    await expect(proxy.getByRole("radio", { name: "購入者の希望に合わせる" })).toBeChecked();
+    await expect(proxy.getByRole("radio", { name: "代理配送で送る（費用は出品者の負担）" })).not.toBeChecked();
   });
 });

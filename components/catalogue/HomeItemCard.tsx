@@ -10,11 +10,10 @@ import type { ListingCard } from "./types";
 
 type Props = { item: ListingCard; heart: boolean; favorited: boolean; loggedIn: boolean };
 
-/** 名前の横に出す一言（即日発送・画像付・匿名配送・手紙同封） */
+/** 名前の横に出す一言（即日発送・画像付・手紙同封）。代理配送はどの商品でも選べるので出さない（配送仕様書 2026-12-21） */
 function sellerNote(c: ListingCard): string {
   if (c.sameDay) return "即日発送";
   if (c.optPhoto) return "画像付";
-  if (c.anonymousOk) return "匿名配送";
   if (c.optLetter) return "手紙同封";
   return "";
 }

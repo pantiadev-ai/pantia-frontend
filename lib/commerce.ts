@@ -6,6 +6,7 @@ import { authorsOf, toQuote } from "@/lib/catalogue";
 import { dbMessage } from "@/lib/db-errors";
 import { displayName } from "@/lib/format";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, toPaidOptions, type PaidOption } from "@/lib/paid-options";
+import { PROXY_NAME } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -114,9 +115,10 @@ export async function savedAddress(userId: string) {
   return data ?? null;
 }
 
-/** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない） */
+/** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない）。
+    shipping_fee_operator（送料のうち運営の分）・anonymous_by（代理配送の負担）・seller_charge（出品者の負担）は 0035 */
 export const ORDER_COLUMNS =
-  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to";
+  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee_rate, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator, anonymous_by, seller_charge";
 
 /** 選んだオプションの短い言い方。有料オプションの名前は extras（カートは見積もりの物）か、注文の写しから */
 export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {
@@ -126,7 +128,7 @@ export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {
   if (o.photo) out.push("写真付き");
   if (o.letter) out.push("手紙付き");
   if (o.video) out.push("動画付き");
-  if (o.anonymous) out.push("匿名配送");
+  if (o.anonymous) out.push(PROXY_NAME);
   for (const x of extras ?? orderExtras(v)) out.push(x.name);
   return out;
 }

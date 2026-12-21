@@ -1,6 +1,9 @@
 "use client";
 /* 商品ページの右側: 値段・オプションの選択・合計・カート／購入のボタン。
-   値段の計算は DB（quote_listing）だけが行う。選び直すたびにサーバーに聞き直し、画面では足し算しない。 */
+   値段の計算は DB（quote_listing）だけが行う。選び直すたびにサーバーに聞き直し、画面では足し算しない。
+   代理配送（配送仕様書 2026-12-21）: どの商品でも選べる。出品者が「代理配送で送る」を選んだ商品（anonymousOnly）は選択を出さず、
+   代理配送で届く（費用は出品者の負担）と固定で出す。そうでない商品は「代理配送にする」のチェック（費用は購入者の負担）。
+   クール便はやめた。 */
 import { useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,7 +11,7 @@ import { addToCart } from "@/lib/actions/cart";
 import { quoteListing } from "@/lib/actions/catalogue";
 import { FormMessage, useAction } from "@/components/useAction";
 import { yen } from "@/lib/format";
-import { ANONYMOUS_FEE_PER_BOX } from "@/lib/shipping";
+import { ANONYMOUS_FEE_PER_BOX, PROXY_FEE_NAME, PROXY_NAME, boxShipFee } from "@/lib/shipping";
 import { optionLabel, type OptionKey } from "@/lib/listing-options";
 import type { PaidOption } from "@/lib/paid-options";
 import MessageButton from "./MessageButton";
@@ -17,7 +20,7 @@ import type { Quote, QuoteOptions } from "./types";
 /** buy: 購入者 / login: ログインしていない / seller: 出品者の役割 / own: 自分の出品 / unavailable: 売り切れ・非公開 */
 export type PurchaseMode = "buy" | "login" | "seller" | "own" | "unavailable";
 
-type AddKey = "photo" | "letter" | "anonymous" | "video";
+type AddKey = "photo" | "letter" | "video";
 
 type Props = {
   listingId: string;
@@ -32,7 +35,10 @@ type Props = {
   maxDays: number;
   extendFee: number;
   videoFee: number;
+  /** 代理配送料（設定の anonymous_fee） */
   anonymousFee: number;
+  /** 出品者が「代理配送で送る（費用は出品者の負担）」を選んだ商品（listings.anonymous_only） */
+  anonymousOnly: boolean;
   supports: Record<AddKey, boolean>;
   /** 選ばなくても付いてくる物（ジップロック梱包・メッセージカード） */
   included: OptionKey[];
@@ -55,7 +61,6 @@ type Props = {
 const ADDS: { key: AddKey; label: string }[] = [
   { key: "photo", label: "📸 着用写真" },
   { key: "letter", label: "💌 手紙同封" },
-  { key: "anonymous", label: "📦 匿名配送" },
   { key: "video", label: "🎬 着用動画" },
 ];
 
@@ -68,7 +73,9 @@ function dayLabel(d: number, standard: number, fee: number): string {
 export default function PurchasePanel(p: Props) {
   const router = useRouter();
   const [days, setDays] = useState<number | null>(p.wornDays);
-  const [adds, setAdds] = useState<Record<AddKey, boolean>>({ photo: false, letter: false, anonymous: false, video: false });
+  const [adds, setAdds] = useState<Record<AddKey, boolean>>({ photo: false, letter: false, video: false });
+  /** 購入者が代理配送を選んだか（「代理配送で送る」の商品では使わない） */
+  const [proxy, setProxy] = useState(false);
   const [extras, setExtras] = useState<string[]>([]);
   const [quote, setQuote] = useState<Quote | null>(p.initialQuote);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -79,22 +86,29 @@ export default function PurchasePanel(p: Props) {
   const selectable = p.mode !== "unavailable";
   // 出品が対応している物だけを並べる（対応していない物は出さない）
   const visibleAdds = ADDS.filter((a) => p.supports[a.key]);
-  const fee = (k: AddKey) => (k === "anonymous" ? p.anonymousFee : k === "video" ? p.videoFee : 0);
+  const fee = (k: AddKey) => (k === "video" ? p.videoFee : 0);
+  // 「代理配送で送る」の商品（見積もりの答えが出品者の負担と言うときも同じ）
+  const sellerProxy = p.anonymousOnly || quote?.anonymousBy === "seller";
+  // 購入者の負担の代理配送＋レターパックライトの送料（2枚分）
+  const proxyLightFee = boxShipFee("letterpack_light", true, "buyer");
 
-  function optionsOf(d: number | null, a: Record<AddKey, boolean>, x: string[]): QuoteOptions {
+  function optionsOf(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean): QuoteOptions {
     const o: QuoteOptions = {};
     if (d !== null) o.worn_days = d;
     for (const k of Object.keys(a) as AddKey[]) if (a[k] && p.supports[k]) o[k] = true;
+    // 「代理配送で送る」の商品は、選ばなくても代理配送（カートの箱の分け方を DB と同じにするため、印も付けて渡す）
+    if (px || p.anonymousOnly) o.anonymous = true;
     // 出品の並びの順で渡す（選んだ順にしない）
     const picked = p.paidOptions.filter((po) => x.includes(po.id)).map((po) => po.id);
     if (picked.length) o.extras = picked;
     return o;
   }
 
-  function requote(d: number | null, a: Record<AddKey, boolean>, x: string[]) {
+  function requote(d: number | null, a: Record<AddKey, boolean>, x: string[], px: boolean) {
     setDays(d);
     setAdds(a);
     setExtras(x);
+    setProxy(px);
     setQuoteError(null);
     cart.setError(null);
     cart.setMessage(null);
@@ -102,7 +116,7 @@ export default function PurchasePanel(p: Props) {
     const mine = ++seq.current;
     startQuote(async () => {
       try {
-        const r = await quoteListing(p.listingId, optionsOf(d, a, x));
+        const r = await quoteListing(p.listingId, optionsOf(d, a, x, px));
         if (mine !== seq.current) return;
         if (r.ok && r.data) setQuote(r.data);
         else if (!r.ok) setQuoteError(r.error);
@@ -112,7 +126,7 @@ export default function PurchasePanel(p: Props) {
     });
   }
 
-  const opts = optionsOf(days, adds, extras);
+  const opts = optionsOf(days, adds, extras, proxy);
   const canOrder = p.mode === "buy" && !!quote && !quoteError && !quoting;
 
   // DB の listing_quote と同じ範囲: 延長できる出品は 1〜上限、できない出品は標準の日数だけ
@@ -129,7 +143,7 @@ export default function PurchasePanel(p: Props) {
           `本体 ${yen(quote.basePrice)}`,
           quote.wornSurcharge ? `日数の延長 ${yen(quote.wornSurcharge)}` : "",
           quote.videoFee ? `動画 ${yen(quote.videoFee)}` : "",
-          quote.anonymousFee ? `匿名配送 ${yen(quote.anonymousFee)}` : "",
+          quote.anonymousFee ? `${PROXY_FEE_NAME} ${yen(quote.anonymousFee)}` : "",
           quote.extrasFee ? `有料オプション ${yen(quote.extrasFee)}` : "",
         ]
           .filter(Boolean)
@@ -144,7 +158,8 @@ export default function PurchasePanel(p: Props) {
       </div>
       {p.badges}
 
-      {selectable && (dayChoices.length > 0 || visibleAdds.length > 0 || p.paidOptions.length > 0 || p.included.length > 0) ? (
+      {/* 代理配送はどの商品でも選べるので、買える商品ではいつも出す */}
+      {selectable ? (
         <div className="options-card">
           <div className="opt-title">オプションを選択</div>
           {dayChoices.length > 0 && std !== null ? (
@@ -161,7 +176,7 @@ export default function PurchasePanel(p: Props) {
                     role="radio"
                     aria-checked={days === d}
                     className={`opt-chip${days === d ? " selected" : ""}`}
-                    onClick={() => days !== d && requote(d, adds, extras)}
+                    onClick={() => days !== d && requote(d, adds, extras, proxy)}
                   >
                     {dayLabel(d, std, p.extendFee)}
                   </button>
@@ -185,7 +200,7 @@ export default function PurchasePanel(p: Props) {
                       type="button"
                       aria-pressed={on}
                       className={`opt-chip${on ? " selected" : ""}`}
-                      onClick={() => requote(days, { ...adds, [a.key]: !adds[a.key] }, extras)}
+                      onClick={() => requote(days, { ...adds, [a.key]: !adds[a.key] }, extras, proxy)}
                     >
                       {a.label} ({f ? `+${yen(f)}` : "無料"})
                     </button>
@@ -224,7 +239,7 @@ export default function PurchasePanel(p: Props) {
                       type="button"
                       aria-pressed={on}
                       className={`opt-chip${on ? " selected" : ""}`}
-                      onClick={() => requote(days, adds, on ? extras.filter((x) => x !== po.id) : [...extras, po.id])}
+                      onClick={() => requote(days, adds, on ? extras.filter((x) => x !== po.id) : [...extras, po.id], proxy)}
                     >
                       {po.name} (+{yen(po.price)})
                     </button>
@@ -233,6 +248,29 @@ export default function PurchasePanel(p: Props) {
               </div>
             </div>
           ) : null}
+          <div className="opt-group" data-testid="proxy-choice">
+            <div className="opt-label">
+              配送
+              <span className="opt-optional">{sellerProxy ? "出品者が決めています" : "任意"}</span>
+            </div>
+            {sellerProxy ? (
+              <div className="opt-proxy-fixed">📦 {PROXY_NAME}で届きます（費用は出品者の負担）</div>
+            ) : (
+              <label className="opt-proxy">
+                <input
+                  type="checkbox"
+                  checked={proxy}
+                  onChange={() => requote(days, adds, extras, !proxy)}
+                />
+                <span>
+                  📦 {PROXY_NAME}にする
+                  <span className="opt-proxy-fee">
+                    （＋{PROXY_FEE_NAME} {yen(p.anonymousFee)}・レターパックライトは送料2枚分 {yen(proxyLightFee)}）
+                  </span>
+                </span>
+              </label>
+            )}
+          </div>
         </div>
       ) : null}
 
@@ -246,7 +284,9 @@ export default function PurchasePanel(p: Props) {
         {breakdown ? <div className="purchase-note">🧾 <span>{breakdown}</span></div> : null}
         {quote && quote.anonymousFee > 0 ? (
           <div className="purchase-note" data-testid="anonymous-fee-note">
-            📦 <span>匿名配送の料金は、{ANONYMOUS_FEE_PER_BOX}。</span>
+            📦 <span>
+              {PROXY_FEE_NAME}は、{ANONYMOUS_FEE_PER_BOX}。
+            </span>
           </div>
         ) : null}
         {quoteError ? (

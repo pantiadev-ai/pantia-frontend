@@ -1,6 +1,7 @@
 /* 対応オプションの決まり（lib/listing-options.ts）。
    出品者のページ・商品のページの札・購入の欄が、同じ物を出すための1か所。
-   2026-11-09 に運営から「購入者から見ると、オプションが入っている所と入っていない所があった」 */
+   2026-11-09 に運営から「購入者から見ると、オプションが入っている所と入っていない所があった」
+   配送仕様書 2026-12-21: 名前は「代理配送」。出品の前の印（anonymous_ok）からは足さない（どの商品でも代理配送を選べる） */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -17,7 +18,6 @@ const none: ListingOptionFlags = {
   optPhoto: false,
   optExtend: false,
   sameDay: false,
-  anonymousOk: false,
   optLetter: false,
   optVideo: false,
   optZiplock: false,
@@ -29,7 +29,6 @@ test("出品の印は、プロフィールと同じ名前の対応オプショ�
   assert.deepEqual(listingOptionKeys(flags({ optPhoto: true })), ["photo"]);
   assert.deepEqual(listingOptionKeys(flags({ optExtend: true })), ["days"]);
   assert.deepEqual(listingOptionKeys(flags({ sameDay: true })), ["same_day"]);
-  assert.deepEqual(listingOptionKeys(flags({ anonymousOk: true })), ["anonymous"]);
   assert.deepEqual(listingOptionKeys(flags({ optLetter: true })), ["letter"]);
   assert.deepEqual(listingOptionKeys(flags({ optVideo: true })), ["video"]);
   assert.deepEqual(listingOptionKeys(flags({ optZiplock: true })), ["ziplock"]);
@@ -42,13 +41,12 @@ test("全部付いた出品は、決まった順に全部出る", () => {
     optPhoto: true,
     optExtend: true,
     sameDay: true,
-    anonymousOk: true,
     optLetter: true,
     optVideo: true,
     optZiplock: true,
     optCard: true,
   });
-  assert.deepEqual(listingOptionKeys(all), ["photo", "days", "same_day", "anonymous", "letter", "video", "ziplock", "card"]);
+  assert.deepEqual(listingOptionKeys(all), ["photo", "days", "same_day", "letter", "video", "ziplock", "card"]);
 });
 
 // request_only は「リクエストを受けた人だけが買える」という購入の制限で、プロフィールの「🎀 リクエスト対応」とは別の物
@@ -79,7 +77,7 @@ test("出品者のページ：プロフィールに知らない値が入って�
 });
 
 test("付いてくる物（選ばなくても付く）は、ジップロック梱包とメッセージカードだけ", () => {
-  const all = flags({ optPhoto: true, optLetter: true, optVideo: true, optZiplock: true, optCard: true, anonymousOk: true });
+  const all = flags({ optPhoto: true, optLetter: true, optVideo: true, optZiplock: true, optCard: true });
   assert.deepEqual(includedOptionKeys(all), ["ziplock", "card"]);
   assert.deepEqual(includedOptionKeys(flags({ optCard: true })), ["card"]);
   assert.deepEqual(includedOptionKeys(flags({ optPhoto: true })), []);
@@ -94,4 +92,14 @@ test("名前は、どの対応オプションにも絵文字と名前がある�
   assert.equal(optionLabel("card"), "✉️ メッセージカード");
   assert.equal(optionLabel("video"), "🎬 着用動画");
   assert.equal(optionLabel("photo"), "📸 着用写真");
+});
+
+// 配送仕様書 2026-12-21: 代理配送はどの商品でも選べる。出品の前の印（anonymous_ok）が付いていても、対応オプションには足さない
+test("代理配送は、出品の前の匿名配送の印からは足さず、プロフィールで選んだときだけ「📦 代理配送」と出す", () => {
+  const oldFlag = { ...none, anonymousOk: true };
+  assert.deepEqual(listingOptionKeys(oldFlag), []);
+  assert.deepEqual(sellerOptionKeys([], [oldFlag]), []);
+  assert.deepEqual(sellerOptionKeys(["anonymous"], []), ["anonymous"]);
+  assert.equal(optionLabel("anonymous"), "📦 代理配送");
+  for (const k of OPTION_ORDER) assert.doesNotMatch(OPTION_LABELS[k].label, /匿名/, k);
 });

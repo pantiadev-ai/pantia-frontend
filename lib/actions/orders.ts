@@ -23,7 +23,7 @@ function refresh(orderId: string) {
   revalidatePath("/mypage/sales");
 }
 
-/** 出品者: 発送の準備に入る。wholeBox なら同じ箱（同じ購入・同じ出品者・同じ匿名配送か）の注文もまとめて（0030） */
+/** 出品者: 発送の準備に入る。wholeBox なら同じ箱（同じ購入・同じ出品者・同じ代理配送か）の注文もまとめて（0030） */
 export async function prepareOrder(orderId: string, wholeBox = false): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();
@@ -84,7 +84,7 @@ export async function completeOrder(orderId: string): Promise<ActionResult> {
   });
 }
 
-/** 出品者: 発送の前に取り消す（その注文の代金を返金。送料・匿名配送の料金は、同じ箱の取引中の注文があればそちらへ移る。0032・0033） */
+/** 出品者: 発送の前に取り消す（その注文の代金を返金。送料・代理配送料・出品者の負担は、同じ箱の取引中の注文があればそちらへ移る。0032・0033・0035） */
 export async function sellerCancelOrder(orderId: string, reason: string): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();

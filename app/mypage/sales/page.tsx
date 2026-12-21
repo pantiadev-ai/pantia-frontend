@@ -1,10 +1,13 @@
-/* 売上（見本 panel-sales）。数字・振込できる残高・受けた注文・取引と振込の履歴。出品者だけ */
+/* 売上（見本 panel-sales）。数字・振込できる残高・受けた注文・取引と振込の履歴。出品者だけ。
+   受けた注文の右の額は購入者が払った額（先方の声 ㊳）。その下に1件ごとの内訳（商品代金・販売手数料・足す送料・代理配送の負担・
+   入金額。lib/order-money.ts の salesBreakdown。配送仕様書 2026-12-21）を1行で出す。取り消した注文には出さない */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireViewer } from "@/lib/auth";
 import { dateJst, maskName, num, yen } from "@/lib/format";
 import { LEDGER_KINDS } from "@/lib/labels";
+import { salesBreakdown } from "@/lib/order-money";
 import { pendingSales, pendingSalesNote } from "@/lib/pending-sales";
 import { getSettings } from "@/lib/settings";
 import { createClient } from "@/lib/supabase/server";
@@ -37,7 +40,9 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
   // 支払い待ち（pending）は、まだ注文として確定していないので出さない
   let ordersQuery = supabase
     .from("orders")
-    .select("id, title, image_path, total, status, created_at, buyer_id")
+    .select(
+      "id, title, image_path, total, status, created_at, buyer_id, base_price, subtotal, fee, fee_rate, seller_net, anonymous, anonymous_fee, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, ship_method",
+    )
     .eq("seller_id", viewer.id);
   if (tab === "open") ordersQuery = ordersQuery.in("status", ["paid", "preparing"]);
   else if (tab === "all") ordersQuery = ordersQuery.neq("status", "pending");
@@ -141,6 +146,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
                 status={o.status}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}
+                detail={o.status === "cancelled" ? undefined : salesBreakdown(o)}
               />
             ))}
           </div>

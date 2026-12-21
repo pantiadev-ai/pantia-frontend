@@ -258,6 +258,39 @@ test.describe("出品の価格の見込み", () => {
     await expect(pp.locator(".pp-total")).toHaveText(`${yen(3000 - feeOf(3000))} 〜 ${yen(max - feeOf(max))}`);
   });
 
+  // 配送仕様書 2026-12-21: 受け取り額は着払いとレターパックライト（+¥430）の2つ。「代理配送で送る」は代理配送料（ライトは2枚目の ¥430 も）を引く
+  test("受け取り額は着払いとレターパックライトの2つで出し、「代理配送で送る」にすると代理配送料を引いた額になる", async ({ page, context }) => {
+    const seller = await freshUser("b-est", { role: "seller" });
+    await loginAs(context, seller);
+    const [st] = await sql<{ fee_rate: number | string; anonymous_fee: number }>(
+      "select fee_rate, anonymous_fee from public.site_settings where id",
+    );
+    const rate = Number(st!.fee_rate);
+    const proxy = Number(st!.anonymous_fee);
+    const feeOf = (n: number) => Math.round((n * Math.round(rate * 1000)) / 1000);
+    const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    const net = 4000 - feeOf(4000);
+
+    await page.goto("/listings/new");
+    await page.getByLabel("販売価格（円）").fill("4000");
+    const pp = page.locator(".price-preview");
+    await expect(pp.locator(".pp-total")).toHaveText(yen(net));
+    await expect(pp.locator(".lf-pp-light-total")).toHaveText(yen(net + 430));
+    await expect(pp.locator(".lf-pp-proxy")).toHaveCount(0);
+
+    await page.getByRole("radio", { name: "代理配送で送る（費用は出品者の負担）" }).check();
+    await expect(pp.locator(".lf-pp-proxy")).toContainText(`- ${yen(proxy)}`);
+    // ライトは +430 −430 なので、どちらも 価格 − 手数料 − 代理配送料
+    await expect(pp.locator(".pp-total")).toHaveText(yen(net - proxy));
+    await expect(pp.locator(".lf-pp-light-total")).toHaveText(yen(net - proxy));
+    await expect(page.getByText(`受け取り額から代理配送料（${yen(proxy)}）を引きます`, { exact: false })).toBeVisible();
+    // プレビューの札
+    await expect(page.locator(".preview-badges")).toContainText("代理配送");
+
+    await page.getByRole("radio", { name: "購入者の希望に合わせる" }).check();
+    await expect(pp.locator(".pp-total")).toHaveText(yen(net));
+  });
+
   test("商品ページの大きな写真は、切らずに全体を出す", async ({ page }) => {
     const seller = await freshSeller("ms-img");
     const listingId = await seedListing(seller, { title: `C写真 ${rnd()}` });
