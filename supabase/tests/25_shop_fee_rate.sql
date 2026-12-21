@@ -21,7 +21,8 @@ declare
   adm uuid; shop1 uuid; solo uuid; buyer uuid; gone uuid;
 begin
   -- 率をそろえる（試験の終わりに全部取り消される）
-  update public.site_settings set fee_rate = 0.150 where id;
+  -- 全体の率と店舗の率を両方決めてから試す（S02b・S07c などは店舗の率 0.100 が前提。PR #43 の点検 P3）
+  update public.site_settings set fee_rate = 0.150, shop_fee_rate = 0.100 where id;
   adm := pg_temp.mkuser('運営', 'buyer');
   insert into public.admin_users (user_id) values (adm);
   shop1 := pg_temp.mkuser('おみせ', 'seller');
