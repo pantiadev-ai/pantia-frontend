@@ -300,7 +300,16 @@ test.describe("店舗プラン", () => {
     const later = `追加の質問です ${rid()}`;
     const { error: laterError } = await (await userClient(buyer)).rpc("send_message", { p_thread: tid, p_body: later });
     expect(laterError).toBeNull();
+    // 全体の一覧が読み直されるのを待ち、続く知らせの読み直し（1秒まとめ）も済ませる。
+    // 絞りを外している間の読み直しは p_as を付けないので、このあとの p_as の読み込みは、選び直したときの物だけ
+    await expect(page.locator(`a.thread-item[href="/messages/${tid}"]`)).toContainText(later, { timeout: 40_000 });
+    await page.waitForTimeout(1500);
+    const reread = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().includes("/rest/v1/rpc/my_threads") && (r.postData() ?? "").includes(castId),
+      { timeout: 5000 },
+    );
     await page.getByLabel("キャラで絞る").selectOption(castId);
+    await reread;
     await expect(page.locator(`a.thread-item[href="/messages/${tid}"]`)).toContainText(later);
     // 会話の無いキャラで絞ると、ほかのキャラの会話は出さず「まだメッセージはありません。」
     const quietName = `キャラ${rid()}`;

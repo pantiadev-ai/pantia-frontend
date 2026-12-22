@@ -1,7 +1,19 @@
 /* 会話の一覧の行の変換（my_threads の1行 → 画面の形） */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AS_OWN, castListResult, castListView, sideOf, threadsByAs, threadStateOf, toThreadRow } from "../../components/chat/view.ts";
+import {
+  AS_OWN,
+  castListOnTarget,
+  castListResult,
+  castListView,
+  castTargetOf,
+  createLatestGate,
+  sideOf,
+  threadsByAs,
+  threadStateOf,
+  toThreadRow,
+  type CastList,
+} from "../../components/chat/view.ts";
 
 const base = {
   thread_id: "00000000-0000-4000-8000-000000000001",
@@ -135,4 +147,72 @@ test("Realtime の読み直しの失敗は、同じキャラの読めた一覧�
   const prev = { as: C1, status: "ok" as const, rows: [{ threadId: "t1" }] };
   assert.equal(castListResult(prev, C1, null, true), prev);
   assert.deepEqual(castListResult(prev, C2, null, true), { as: C2, status: "error", rows: [] });
+});
+
+// 読み込みの連番（画面と同じ道: 絞る先が替わると「読み込み中」から → 最後に出した読み込みの結果だけを使う）
+type Row = { threadId: string };
+function settle(gate: ReturnType<typeof createLatestGate>, id: number, state: CastList<Row> | null, as: string, rows: Row[] | null, bg = false) {
+  return gate.isLatest(id) ? castListResult(state, as, rows, bg) : state;
+}
+
+test("A → すべて → A: 2回目が読めたあとに1回目の失敗が届いても、一覧は「読めた」のまま", () => {
+  const gate = createLatestGate();
+  let state = castListOnTarget<Row>(C1);
+  const first = gate.begin();
+  gate.cancel(); // すべての会話
+  state = castListOnTarget<Row>(null);
+  state = castListOnTarget<Row>(C1); // 選び直す（同じキャラ）
+  const second = gate.begin();
+  state = settle(gate, second, state, C1, [{ threadId: "t1" }, { threadId: "t9" }]);
+  state = settle(gate, first, state, C1, null);
+  assert.deepEqual(castListView(state, C1), { status: "ok", rows: [{ threadId: "t1" }, { threadId: "t9" }] });
+});
+
+test("A → すべて → A: 1回目の古い一覧が遅れて届いても、新しい一覧を上書きしない", () => {
+  const gate = createLatestGate();
+  const first = gate.begin();
+  gate.cancel();
+  let state = castListOnTarget<Row>(C1);
+  const second = gate.begin();
+  state = settle(gate, second, state, C1, [{ threadId: "t1" }, { threadId: "t9" }]);
+  state = settle(gate, first, state, C1, [{ threadId: "t1" }]);
+  assert.deepEqual(castListView(state, C1).rows, [{ threadId: "t1" }, { threadId: "t9" }]);
+});
+
+test("絞りを外したあとに届いた結果は捨てる（すべての会話の間に、キャラの一覧を作らない）", () => {
+  const gate = createLatestGate();
+  const first = gate.begin();
+  gate.cancel();
+  assert.equal(settle(gate, first, castListOnTarget<Row>(null), C1, [{ threadId: "t1" }]), null);
+});
+
+test("選んだあとの Realtime の読み直しが、選んだときの読み込みより後に出たら、その結果を使う", () => {
+  const gate = createLatestGate();
+  let state = castListOnTarget<Row>(C1);
+  const pick = gate.begin();
+  const bg = gate.begin();
+  state = settle(gate, bg, state, C1, [{ threadId: "t9" }], true);
+  state = settle(gate, pick, state, C1, [{ threadId: "t1" }]);
+  assert.deepEqual(castListView(state, C1).rows, [{ threadId: "t9" }]);
+});
+
+test("絞る先は、いま選んでいる値から決める（すべて・店舗あては null）", () => {
+  assert.equal(castTargetOf(""), null);
+  assert.equal(castTargetOf(AS_OWN), null);
+  assert.equal(castTargetOf(C1), C1);
+});
+
+test("店のキャラの一覧が読めず URL のキャラが一覧にも無い → あとで会話が届くと、絞る先になり「読み込み中」から読む", () => {
+  // はじめ: 店のキャラの一覧は空（読めなかった）・一覧にもそのキャラが無い → すべての会話
+  const before = castTargetOf(threadsByAs([{ threadId: "t3", asId: SHOP, asName: null }], C1, new Set()).as);
+  assert.equal(before, null);
+  // Realtime の読み直しで、そのキャラの会話が届いた → 絞る先になる（画面はここで読み込みを始める）
+  const rows = [
+    { threadId: "t1", asId: C1, asName: "いち" },
+    { threadId: "t3", asId: SHOP, asName: null },
+  ];
+  const after = castTargetOf(threadsByAs(rows, C1, new Set([C1])).as);
+  assert.equal(after, C1);
+  assert.notEqual(after, before);
+  assert.deepEqual(castListView(castListOnTarget<Row>(after), C1), { status: "loading", rows: [] });
 });

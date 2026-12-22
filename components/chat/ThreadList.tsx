@@ -4,15 +4,29 @@
    店舗プラン（0040）: 店舗がキャラとして持つ会話には、キャラの呼び名の印を付ける。キャラが居れば、キャラで絞る欄を出す。
    絞る先は店のキャラの一覧（shopCasts）でも確かめる（会話の無いキャラで絞ると空。ほかのキャラの会話は出さない）。
    キャラで絞っている間の一覧は、DB の側で絞って読んだ物（my_threads(p_as)）だけ。全体の一覧と混ぜず、写しも使わない
-   （店全体の新しい200件で、そのキャラの会話が切れないように）。読むのは、キャラを選んだとき（選び直しも毎回）・Realtime の知らせ・
-   定期の読み直し。状態は「読み込み中／読めた／失敗（もう一度読む）」の3つで、空の表示は「読めた」かつ0件のときだけ */
+   （店全体の新しい200件で、そのキャラの会話が切れないように）。読むのは、絞る先（いま選んでいるキャラ）が替わったとき
+   （選び直しも毎回。店のキャラの一覧が読めず、Realtime であとから分かったキャラも）・Realtime の知らせ・定期の読み直し。
+   結果は、最後に出した読み込みの物だけを使う（連番で比べる）。状態は「読み込み中／読めた／失敗（もう一度読む）」の3つで、
+   空の表示は「読めた」かつ0件のときだけ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { presenceView } from "@/lib/format";
 import { createClient, realtimeReady } from "@/lib/supabase/browser";
 import { useNegotiating } from "./NegotiatingToggle";
 import type { ThreadRow } from "./types";
-import { AS_OWN, castListResult, castListView, initialOf, listTime, threadsByAs, toThreadRow, type CastList } from "./view";
+import {
+  AS_OWN,
+  castListOnTarget,
+  castListResult,
+  castListView,
+  castTargetOf,
+  createLatestGate,
+  initialOf,
+  listTime,
+  threadsByAs,
+  toThreadRow,
+  type CastList,
+} from "./view";
 
 type Props = {
   initial: ThreadRow[];
@@ -57,17 +71,25 @@ export default function ThreadList({
   );
   // キャラで絞っている間の一覧（my_threads(p_as) で読んだ物だけ。どのキャラの物か付き）
   const [castList, setCastList] = useState<CastList<ThreadRow> | null>(() =>
-    initialCast ? (initialAsRows ? { as: initialCast, status: "ok", rows: initialAsRows } : { as: initialCast, status: "loading", rows: [] }) : null,
+    initialCast && initialAsRows ? { as: initialCast, status: "ok", rows: initialAsRows } : castListOnTarget<ThreadRow>(initialCast),
   );
-  // 今絞っているキャラ（Realtime・定期の読み直しで、そのキャラの一覧も読み直す。絞っていなければ null）
+  // 今絞っているキャラ（Realtime・定期の読み直しで、そのキャラの一覧も読み直す。絞っていなければ null）。下の effect が絞る先に合わせる
   const castAsRef = useRef<string | null>(initialCast);
+  // サーバーが my_threads(p_as) で読んで渡したキャラ（はじめの1回だけ、画面では読まない）
+  const serverReadRef = useRef<string | null>(initialAsRows ? initialCast : null);
+  // 読み込みの連番（最後に出した読み込みの結果だけを使う）
+  const [gate] = useState(createLatestGate);
   // キャラの一覧を DB で絞って読む。background は Realtime・定期の読み直し（失敗しても読めた一覧を残す）
-  const fetchCast = useCallback(async (target: string, background: boolean) => {
-    const { data, error } = await createClient().rpc("my_threads", { p_as: target });
-    if (castAsRef.current !== target) return; // 読む間にほかを選んだ
-    const got = !error && Array.isArray(data) ? data.map(toThreadRow) : null;
-    setCastList((prev) => castListResult(prev, target, got, background));
-  }, []);
+  const fetchCast = useCallback(
+    async (target: string, background: boolean) => {
+      const id = gate.begin();
+      const { data, error } = await createClient().rpc("my_threads", { p_as: target });
+      if (!gate.isLatest(id)) return; // あとから出した読み込みがある（選び直した・絞りを外した）
+      const got = !error && Array.isArray(data) ? data.map(toThreadRow) : null;
+      setCastList((prev) => castListResult(prev, target, got, background));
+    },
+    [gate],
+  );
   // 会話の画面では、開いている会話の「交渉中」は見出しと同じ値（押した直後・相手が変えた直後も合う）
   const nego = useNegotiating();
   const negoOn = nego ? nego.on : null;
@@ -114,11 +136,6 @@ export default function ThreadList({
     };
   }, [fetchCast]);
 
-  // はじめに絞るキャラの一覧を、サーバーが読めていなければ画面で読む
-  useEffect(() => {
-    if (initialCast && !initialAsRows) void fetchCast(initialCast, false);
-  }, [initialCast, initialAsRows, fetchCast]);
-
   // 開いている会話は、その画面で既読にするので未読0として出す
   const view = useMemo(() => openAdjusted(rows, activeId, negoOn), [rows, activeId, negoOn]);
   // 店のキャラ（店の一覧と、キャラとして持つ会話のキャラ。呼び名の順）。1人も居なければ絞る欄は出さない
@@ -130,26 +147,33 @@ export default function ThreadList({
   }, [rows, shopCasts]);
   const castIds = useMemo(() => new Set(casts.map(([id]) => id)), [casts]);
   const picked = threadsByAs(view, as, castIds);
-  const castPicked = picked.as !== "" && picked.as !== AS_OWN;
+  // 絞る先（いま選んでいるキャラ。すべて・店舗あては null）。はじめの値で決め打ちにしない
+  const castTarget = castTargetOf(picked.as);
+  // 絞る先が替わったら、その一覧は「読み込み中」から（選んだとき・選び直したとき・Realtime であとから分かったとき）
+  const [listTarget, setListTarget] = useState(castTarget);
+  if (listTarget !== castTarget) {
+    setListTarget(castTarget);
+    setCastList(castListOnTarget<ThreadRow>(castTarget));
+  }
+  // 絞る先が替わるたびに読む（Realtime・定期の読み直しも、この先を読む）。絞りを外したら、読んでいる最中の物を捨てる
+  useEffect(() => {
+    castAsRef.current = castTarget;
+    if (!castTarget) {
+      gate.cancel();
+      return;
+    }
+    const served = serverReadRef.current === castTarget;
+    serverReadRef.current = null; // サーバーが読んで渡したのは、はじめの1回だけ
+    if (!served) void fetchCast(castTarget, false);
+  }, [castTarget, fetchCast, gate]);
   // キャラで絞っている間は、DB で絞って読んだ一覧だけを出す（全体の一覧は使わない）
-  const cast = castPicked ? castListView(castList, picked.as) : null;
+  const cast = castTarget ? castListView(castList, castTarget) : null;
   const listed = cast ? openAdjusted(cast.rows, activeId, negoOn) : picked.rows;
   const unreadThreads = listed.filter((r) => r.unread > 0).length;
-  // 絞る先を選ぶ。キャラなら毎回読み直す（選び直しも。読む間は「読み込み中」）
-  const pickAs = (next: string) => {
-    setAs(next);
-    const isCast = next !== "" && next !== AS_OWN && castIds.has(next);
-    castAsRef.current = isCast ? next : null;
-    if (isCast) {
-      setCastList({ as: next, status: "loading", rows: [] });
-      void fetchCast(next, false);
-    }
-  };
   const retryCast = () => {
-    if (!castPicked) return;
-    castAsRef.current = picked.as;
-    setCastList({ as: picked.as, status: "loading", rows: [] });
-    void fetchCast(picked.as, false);
+    if (!castTarget) return;
+    setCastList(castListOnTarget<ThreadRow>(castTarget));
+    void fetchCast(castTarget, false);
   };
   const q = query.trim().toLowerCase();
   const shown = listed.filter(
@@ -170,7 +194,7 @@ export default function ThreadList({
       </div>
       {casts.length > 0 && (
         <div className="tl-as">
-          <select aria-label="キャラで絞る" value={picked.as} onChange={(e) => pickAs(e.target.value)}>
+          <select aria-label="キャラで絞る" value={picked.as} onChange={(e) => setAs(e.target.value)}>
             <option value="">すべての会話</option>
             <option value={AS_OWN}>店舗あての会話</option>
             {casts.map(([id, name]) => (

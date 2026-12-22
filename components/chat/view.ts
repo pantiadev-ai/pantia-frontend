@@ -106,6 +106,32 @@ export function castListResult<T>(prev: CastList<T> | null, as: string, rows: re
   return { as, status: "error", rows: [] };
 }
 
+/** 絞る先のキャラ（いま選んでいる値から決める。すべて・店舗あては null）。はじめの値で決め打ちにしない
+    （店のキャラの一覧が読めず、あとから会話が届いて分かったキャラも、ここで絞る先になる） */
+export function castTargetOf(pickedAs: string): string | null {
+  return pickedAs !== "" && pickedAs !== AS_OWN ? pickedAs : null;
+}
+
+/** 絞る先が替わったときの一覧。キャラなら「読み込み中」から（選び直しも、前に読めた物は出さない）。絞らないなら null */
+export function castListOnTarget<T>(target: string | null): CastList<T> | null {
+  return target ? { as: target, status: "loading", rows: [] } : null;
+}
+
+/** 読み込みの連番。結果は、最後に出した読み込みの物だけを使う（キャラの id では比べない。
+    A → すべて → A と選び直すと1回目も同じ id なので、遅れて届いた1回目の結果が新しい一覧を上書きするため）。
+    cancel は絞りを外したとき（読んでいる最中の物を全部捨てる） */
+export type LatestGate = { begin(): number; isLatest(id: number): boolean; cancel(): void };
+export function createLatestGate(): LatestGate {
+  let last = 0;
+  return {
+    begin: () => ++last,
+    isLatest: (id) => id === last,
+    cancel: () => {
+      last += 1;
+    },
+  };
+}
+
 /** 開いている会話の今の状態（loadLatest が返す）。相手の既読時刻と交渉中。
     Realtime が切れている間の変化も、つなぎ直し・読み直しのときにこれで拾う */
 export function threadStateOf(
