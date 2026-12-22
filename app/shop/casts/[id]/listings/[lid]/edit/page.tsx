@@ -13,6 +13,7 @@ import { displayName } from "@/lib/format";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
 import { getCastProfile, getMyShop } from "@/lib/shop";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "キャラの出品を編集する", robots: { index: false, follow: false } };
@@ -85,6 +86,7 @@ export default async function ShopCastEditListingPage({ params, searchParams }: 
         sellerName={displayName(cast.nickname)}
         justSaved={justSaved}
         actAs={cast.id}
+        publishHold={SHOP_CAST_HOLD ? SHOP_CAST_HOLD_TEXT : null}
       />
     </div>
   );

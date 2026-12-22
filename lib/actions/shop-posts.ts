@@ -16,6 +16,7 @@ import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { actingSeller, assertActingKyc } from "@/lib/shop";
+import { SHOP_CAST_HOLD, SHOP_CAST_POST_HOLD_TEXT } from "@/lib/shop-labels";
 import { removeImages } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
 
@@ -70,6 +71,8 @@ export async function createCastPost(input: unknown, actAs?: string): Promise<Ac
     const v = await actionViewer();
     if (!actAs) throw new ActionError("キャラを選んでください。");
     const who = await actingSeller(v, actAs);
+    // 止め（第2段まで）: 店舗のキャラはつぶやかない（DB の posts_shop_hold でも止める）
+    if (SHOP_CAST_HOLD) throw new ActionError(SHOP_CAST_POST_HOLD_TEXT);
     assertActingKyc(v, who);
     const parsed = schema.safeParse(input);
     if (!parsed.success) throw new ActionError("入力の形が違います。");

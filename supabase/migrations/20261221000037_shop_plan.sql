@@ -24,6 +24,7 @@
 --       - listings の read/insert/update・delete_my_listing・posts の read/insert/update/delete・profiles の update を置き換えた
 --       - なりすまし（キャラとしてログインし直す）はしない。店舗がキャラとして書いた物は、trigger が監査ログ shop.* に actor＝店舗で残す
 --   ・取り消した店のキャラは公開しない（seller_is_public）
+--   ・止め（第2段まで）: 店のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さない（3b の shop_cast_held の1か所）
 --   ・キャラ宛てのお知らせのメールは、店舗のアカウントのメールへ送る（claim_mail_batch。キャラのメールはダミー）
 --   ・運営のキャラ（0017・0020・0024 の character_accounts）とは別の仕組み。店のキャラは運営のキャラにしない・運営のキャラは店のキャラにしない
 --   ・手数料（seller_fee_rate）・注文の操作・入金は第2段で作る（注文とお金の関数を作り直している 0035・0036 のあと）
@@ -166,7 +167,72 @@ $$;
 revoke all on function public.acts_for(uuid) from public;
 grant execute on function public.acts_for(uuid) to anon, authenticated, service_role;
 
--- 公開の出品者か（0003 の定義に「店のキャラなら、その店が使える状態」を足した。ほかは同じ）
+-- -----------------------------------------------------------------------------
+-- 3b. 止め（第2段まで）: 店のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さない
+--   ・出品は公開にできない（下書きの保存だけ）。店舗の画面・運営の画面・service_role の直の書き込みのどれでも（trigger）
+--   ・キャラのページ・出品・つぶやきを公開しない（seller_is_public が false。購入の create_checkout・運営の公開の操作もこれで断る）
+--   ・キャラのプロフィールの行を、店（acting_ids）のほかは読めない（出品者の一覧・検索・sitemap・/sellers/[id] に出ない）
+--   ・キャラとしてつぶやけない（店舗の代理の投稿も、運営の代理の投稿も）
+--   ・カート・お気に入りに入らない（公開に紛れた物があっても）
+--   第2段で外すときは、shop_cast_held の本文を `select false` にする（ここ1か所。trigger と seller_is_public はそのままでよい）
+-- -----------------------------------------------------------------------------
+create or replace function public.shop_cast_held(p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.shop_casts c where c.cast_id = p_user);
+$$;
+-- profiles の読む方針から呼ぶので、画面の利用者も呼べる（分かるのは「その id が店のキャラか」だけ。seller_shop も店とキャラの結び付きを返す）
+revoke all on function public.shop_cast_held(uuid) from public;
+grant execute on function public.shop_cast_held(uuid) to anon, authenticated, service_role;
+
+-- 止めの trigger（出品を公開にする・つぶやく・カートとお気に入りに入れる、の前）
+create or replace function public.shop_cast_hold_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_seller uuid;
+begin
+  if tg_table_name = 'listings' then
+    if new.status <> 'published' then
+      return new;
+    end if;
+    if tg_op = 'UPDATE' then
+      if old.status = 'published' then
+        return new;
+      end if;
+    end if;
+    v_seller := new.seller_id;
+  elsif tg_table_name = 'posts' then
+    v_seller := new.author_id;
+  else
+    select l.seller_id into v_seller from public.listings l where l.id = new.listing_id;
+  end if;
+  if public.shop_cast_held(v_seller) then
+    raise exception 'pantia:shop_cast_hold' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.shop_cast_hold_guard() from public, anon, authenticated;
+create trigger listings_shop_hold before insert or update of status on public.listings for each row execute function public.shop_cast_hold_guard();
+create trigger posts_shop_hold before insert on public.posts for each row execute function public.shop_cast_hold_guard();
+create trigger cart_items_shop_hold before insert on public.cart_items for each row execute function public.shop_cast_hold_guard();
+create trigger favorites_shop_hold before insert on public.favorites for each row execute function public.shop_cast_hold_guard();
+
+-- プロフィールの行（0002 の定義に、止めと「店は自分のキャラの行を読める」を足した）
+drop policy profiles_read on public.profiles;
+create policy profiles_read on public.profiles
+  for select to anon, authenticated
+  using ((status = 'active' and not public.shop_cast_held(id)) or id in (select public.acting_ids()));
+
+-- 公開の出品者か（0003 の定義に「店のキャラなら、その店が使える状態」と「止め（第2段まで）」を足した。ほかは同じ）
 create or replace function public.seller_is_public(p_uid uuid)
 returns boolean
 language sql
@@ -178,6 +244,7 @@ as $$
     select 1 from public.profiles p
     where p.id = p_uid and p.role = 'seller' and p.status = 'active' and p.kyc_status = 'approved'
       and not exists (select 1 from public.shop_casts c where c.cast_id = p.id and not public.shop_ok(c.shop_id))
+      and not public.shop_cast_held(p.id)
   );
 $$;
 revoke all on function public.seller_is_public(uuid) from public;

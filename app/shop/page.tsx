@@ -12,6 +12,7 @@ import { requireViewer } from "@/lib/auth";
 import { dateJst } from "@/lib/format";
 import { getMyShop, getShopCasts } from "@/lib/shop";
 import { canAddCast, castLimitText, checkMethodLabel, shopStatusLabel, todayJst } from "@/lib/shop-rules";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 import { avatarImage } from "@/lib/storage";
 
 export const metadata: Metadata = { title: "店舗の管理", robots: { index: false, follow: false } };
@@ -105,6 +106,8 @@ export default async function ShopPage() {
           特定商取引法の表記 →
         </Link>
       </div>
+
+      {SHOP_CAST_HOLD && <div className="pt-closed-box">{SHOP_CAST_HOLD_TEXT}</div>}
 
       <div className="sales-summary">
         <div className="ss-card">

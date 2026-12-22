@@ -12,6 +12,7 @@ import { requireViewer } from "@/lib/auth";
 import { displayName } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
 import { getCastProfile, getMyShop } from "@/lib/shop";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 
 export const metadata: Metadata = { title: "キャラで出品する", robots: { index: false, follow: false } };
 
@@ -45,6 +46,7 @@ export default async function ShopCastNewListingPage({ params }: PageProps<"/sho
         extendFeePerDay={settings.extendFeePerDay}
         sellerName={displayName(cast.nickname)}
         actAs={cast.id}
+        publishHold={SHOP_CAST_HOLD ? SHOP_CAST_HOLD_TEXT : null}
       />
     </div>
   );

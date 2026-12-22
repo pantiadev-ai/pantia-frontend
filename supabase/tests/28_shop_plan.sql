@@ -48,7 +48,7 @@ do $t$
 declare
   adm uuid; app1 uuid; app2 uuid; other uuid; solo uuid; buyer uuid; direct uuid; old_user uuid; chara uuid;
   c1 uuid; c2 uuid; c3 uuid; c6 uuid; oc1 uuid; u uuid;
-  l1 uuid; lo uuid; p1 text; i int; v text;
+  l1 uuid; lo uuid; lh uuid; p1 text; i int; v text;
 begin
   update public.site_settings set mail_order = true where id;
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -179,6 +179,48 @@ begin
   perform pg_temp.eq('P10f キャラから店へは false（逆向きは無い）', c1, 'authenticated', format('select public.acts_for(%L)::text', app1), 'false');
   perform pg_temp.eq('P10g 空は false', app1, 'authenticated', 'select public.acts_for(null)::text', 'false');
   perform pg_temp.eq('P10h よその店は自分のキャラに true', other, 'authenticated', format('select public.acts_for(%L)::text', oc1), 'true');
+
+  -- 止め（第2段まで）: 店のキャラは人前に出さない。出品は下書きだけ・つぶやけない・カートとお気に入りに入らない・公開しない --------
+  perform pg_temp.eq('H01 店のキャラは止めの対象', null, 'postgres', format('select public.shop_cast_held(%L)::text', c1), 'true');
+  perform pg_temp.eq('H01b 個人の出品者は対象でない', null, 'postgres', format('select public.shop_cast_held(%L)::text', solo), 'false');
+  perform pg_temp.ng('H02 店はキャラの出品を公開で作れない', app1, 'authenticated', pg_temp.ins_listing(c1), 'shop_cast_hold');
+  v := pg_temp.val(app1, 'authenticated', pg_temp.ins_listing(c1, 'draft'));
+  perform pg_temp.chk('H02b 下書きは作れる', v not like 'ERR%', v);
+  lh := case when v like 'ERR%' then null else v::uuid end;
+  perform pg_temp.ng('H02c 下書きを公開に替えられない', app1, 'authenticated',
+    format('update public.listings set status = %L where id = %L', 'published', lh), 'shop_cast_hold');
+  perform pg_temp.ng('H02d service_role の直の書き込みでも公開にできない', null, 'service_role',
+    format('update public.listings set status = %L where id = %L', 'published', lh), 'shop_cast_hold');
+  perform pg_temp.ok('H02e 個人の出品者は今までどおり公開できる', solo, 'authenticated',
+    format('insert into public.listings (title, description, category, worn_days, price, image_paths, status) values (%L, %L, %L, 2, 3000, array[%L], %L)',
+      '個人の公開', '説明', 'panty', solo::text || '/' || gen_random_uuid()::text || '.webp', 'published'));
+  perform pg_temp.eq('H03 キャラのページは公開しない（購入 create_checkout もこれで断る）', null, 'anon', format('select public.seller_is_public(%L)::text', c1), 'false');
+  perform pg_temp.eq('H03b 個人の出品者は今までどおり公開', null, 'anon', format('select public.seller_is_public(%L)::text', solo), 'true');
+  perform pg_temp.eq('H03c キャラのプロフィールの行は公開の一覧・検索に出ない（匿名は読めない）', null, 'anon', format('select count(*)::text from public.profiles where id = %L', c1), '0');
+  perform pg_temp.eq('H03d ほかの利用者も読めない', buyer, 'authenticated', format('select count(*)::text from public.profiles where id = %L', c1), '0');
+  perform pg_temp.eq('H03e 店は自分のキャラの行を読める', app1, 'authenticated', format('select count(*)::text from public.profiles where id = %L', c1), '1');
+  perform pg_temp.eq('H03f よその店は読めない', other, 'authenticated', format('select count(*)::text from public.profiles where id = %L', c1), '0');
+  perform pg_temp.eq('H03g 個人の出品者の行は今までどおり読める', null, 'anon', format('select count(*)::text from public.profiles where id = %L', solo), '1');
+  perform pg_temp.ng('H04 店はキャラとしてつぶやけない', app1, 'authenticated',
+    format('insert into public.posts (author_id, body) values (%L, %L)', c1, 'まだ'), 'shop_cast_hold');
+  perform pg_temp.ng('H04b service_role の直の書き込みでもキャラとしてつぶやけない', null, 'service_role',
+    format('insert into public.posts (author_id, body) values (%L, %L)', c1, 'まだ'), 'shop_cast_hold');
+  perform pg_temp.ok('H04c 個人は今までどおりつぶやける', solo, 'authenticated', format('insert into public.posts (body) values (%L)', '個人のつぶやき'));
+  -- 公開に紛れた物があっても、カート・お気に入りに入らず、公開の一覧に出ない（止めの trigger をこの試験の中だけ外して公開にする）
+  alter table public.listings disable trigger listings_shop_hold;
+  update public.listings set status = 'published' where id = lh;
+  alter table public.listings enable trigger listings_shop_hold;
+  perform pg_temp.ng('H05 カートに入れられない', buyer, 'authenticated', format('insert into public.cart_items (listing_id) values (%L)', lh), 'shop_cast_hold');
+  perform pg_temp.ng('H05b お気に入りに付けられない', buyer, 'authenticated', format('insert into public.favorites (listing_id) values (%L)', lh), 'shop_cast_hold');
+  perform pg_temp.eq('H05c 公開の一覧に出ない', null, 'anon', format('select count(*)::text from public.listings where id = %L', lh), '0');
+  perform pg_temp.eq('H05d 店（とスタッフ）は見られる', app1, 'authenticated', format('select count(*)::text from public.listings where id = %L', lh), '1');
+  perform pg_temp.ok('H05e 運営は非公開（hidden）にできる', null, 'service_role',
+    format('select public.admin_set_listing_status(%L, %L, %L, %L)', adm, lh, 'hidden', '試験'));
+  perform pg_temp.ng('H05f 運営の画面からも公開に戻せない', null, 'service_role',
+    format('select public.admin_set_listing_status(%L, %L, %L, %L)', adm, lh, 'published', 'x'), 'bad_state');
+
+  -- ここから下は、第2段で止めを外したあとの形を見る（この試験の中だけ止めを外す。試験の終わりに全部取り消される）
+  create or replace function public.shop_cast_held(p_user uuid) returns boolean language sql stable security definer set search_path = '' as $f$ select false $f$;
 
   -- RLS: 出品 ---------------------------------------------------------------------------
   v := pg_temp.val(app1, 'authenticated', pg_temp.ins_listing(c1));

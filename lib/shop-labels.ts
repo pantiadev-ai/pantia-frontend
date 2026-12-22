@@ -43,3 +43,9 @@ export const LEGAL_FIELDS = [
   { key: "legal_returns", label: "返品・交換" },
 ] as const;
 export type LegalKey = (typeof LEGAL_FIELDS)[number]["key"];
+
+/** 止め（第2段まで）: 店舗のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さない（出品は下書きだけ・つぶやけない）。
+    DB の shop_cast_held（0037）と同じ。第2段で外すときは、これを false にする（画面の止めはここ1か所） */
+export const SHOP_CAST_HOLD: boolean = true;
+export const SHOP_CAST_HOLD_TEXT = "店舗のキャラの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
+export const SHOP_CAST_POST_HOLD_TEXT = "店舗のキャラのつぶやきは、準備ができしだい始まります。";

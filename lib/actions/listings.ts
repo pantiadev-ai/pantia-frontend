@@ -23,6 +23,7 @@ import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
 import { actingSeller, assertActingKyc } from "@/lib/shop";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
 /* 入力の確かめ方と DB に渡す列は lib/listing-input.ts（キャラの出品と同じ物を使う） */
@@ -99,6 +100,8 @@ export async function saveListing(
       status = current.status as "draft" | "published" | "private";
     }
 
+    // 止め（第2段まで）: 店舗のキャラは公開にしない（DB の listings_shop_hold でも止める）
+    if (status === "published" && current?.status !== "published" && who.viaShop && SHOP_CAST_HOLD) throw new ActionError(SHOP_CAST_HOLD_TEXT);
     if (status === "published" && current?.status !== "published") assertActingKyc(v, who);
     if (status !== "draft" && !isComplete(d)) throw new ActionError(INCOMPLETE);
 
@@ -159,6 +162,7 @@ export async function setListingStatus(
     const parsed = z.enum(["published", "private", "deleted"]).safeParse(next);
     if (!parsed.success) throw new ActionError("入力の内容を確かめてください。");
     const to = parsed.data;
+    if (to === "published" && who.viaShop && SHOP_CAST_HOLD) throw new ActionError(SHOP_CAST_HOLD_TEXT);
     if (to === "published") assertActingKyc(v, who);
 
     const limit = await takeRateLimit([{ rule: RULES.listingStatusUser, kind: "user", id: v.id }], { failClosed: true });

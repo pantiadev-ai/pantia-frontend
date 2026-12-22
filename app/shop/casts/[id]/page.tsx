@@ -14,6 +14,7 @@ import CastPostRow from "@/components/shop/CastPostRow";
 import { requireViewer } from "@/lib/auth";
 import { dateTimeJst } from "@/lib/format";
 import { getCastProfile, getMyShop } from "@/lib/shop";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT, SHOP_CAST_POST_HOLD_TEXT } from "@/lib/shop-labels";
 import { avatarImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -102,6 +103,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
             ＋ このキャラで出品する
           </Link>
         </div>
+        {SHOP_CAST_HOLD && <div className="pt-closed-box">{SHOP_CAST_HOLD_TEXT}</div>}
         {items.length === 0 ? (
           <div className="mp-empty">まだ出品はありません。</div>
         ) : (
@@ -118,7 +120,13 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
         <div className="settings-title" style={{ marginBottom: 12 }}>
           <span className="icon-pill">✏️</span> このキャラでつぶやく
         </div>
-        {kycOk ? <CastPostComposer key={cast.id} listings={published.data ?? []} actAs={cast.id} /> : <p className="mp-hint">確認の記録が済むと投稿できます。</p>}
+        {SHOP_CAST_HOLD ? (
+          <div className="pt-closed-box">{SHOP_CAST_POST_HOLD_TEXT}</div>
+        ) : kycOk ? (
+          <CastPostComposer key={cast.id} listings={published.data ?? []} actAs={cast.id} />
+        ) : (
+          <p className="mp-hint">確認の記録が済むと投稿できます。</p>
+        )}
         <div style={{ marginTop: 16 }}>
           {(posts.data ?? []).length === 0 ? (
             <div className="pp-empty">まだつぶやきはありません。</div>

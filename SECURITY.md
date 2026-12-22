@@ -70,6 +70,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 - 公開: 店のキャラは shop_ok のときだけ seller_is_public（取り消すとキャラと商品は公開されない）。特商法の表記 shop_legal は承認済みの店だけ。電話は店が選んだときだけ出し、出さないときは「請求があれば遅滞なく開示」
 - メール: キャラ宛てのお知らせは claim_mail_batch が店のメールへ送る（キャラのメールは届かないダミー）
 - キャラのチャットは既定で OFF（店はキャラの会話を読めないため）。運営のキャラ（character_accounts）とは別の仕組みで、互いに印を付けられない（admin_mark_character・shop_create_cast が断る）
+- 止め（第2段まで）: 店のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さない。DB の shop_cast_held() の1か所で決め、trigger（listings_shop_hold・posts_shop_hold・cart_items_shop_hold・favorites_shop_hold）が公開・つぶやき・カート・お気に入りを断り、seller_is_public も false にする（購入の create_checkout・運営の公開の操作もこれで断る）。画面は lib/shop-labels.ts の SHOP_CAST_HOLD で理由を出す。第2段で外すときは、この2つを替える
 - 本番の確かめ: post-deploy/05_postcheck.sql の 45
 
 ## 3. 入口（外から呼べる所の全部。28 §B・§M・§N）

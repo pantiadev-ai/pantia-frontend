@@ -469,7 +469,7 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画面の利用者は読めず書けない（service_role も書けない）。上限の trigger と代理の記録の trigger がある。acting_ids・acts_for と新しい関数は search_path を固定し、管理の関数・shop_create_cast は画面から呼べない。listings・posts・profiles の本人の RLS は acting_ids を使う。claim_mail_batch はキャラ宛てを店のメールへ',
+select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画面の利用者は読めず書けない（service_role も書けない）。上限の trigger と代理の記録の trigger がある。acting_ids・acts_for と新しい関数は search_path を固定し、管理の関数・shop_create_cast は画面から呼べない。listings・posts・profiles の本人の RLS は acting_ids を使う。claim_mail_batch はキャラ宛てを店のメールへ。止め（第2段まで）: 店のキャラは公開・つぶやき・カート・お気に入りを trigger で断り、seller_is_public も false・プロフィールの行は店のほか読めない（shop_cast_held）',
   case when to_regclass('public.shops') is null or to_regclass('public.shop_casts') is null then 'NG'
        when not (select relrowsecurity from pg_class where oid = 'public.shops'::regclass)
          or not (select relrowsecurity from pg_class where oid = 'public.shop_casts'::regclass) then 'NG'
@@ -482,7 +482,9 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
        when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'shops'
                           and column_name = 'cast_limit' and column_default = '5') then 'NG'
        when exists (select 1 from (values ('public.shop_casts', 'shop_casts_limit'), ('public.listings', 'listings_shop_act'),
-                                          ('public.posts', 'posts_shop_act'), ('public.profiles', 'profiles_shop_act')) x(tbl, tg)
+                                          ('public.posts', 'posts_shop_act'), ('public.profiles', 'profiles_shop_act'),
+                                          ('public.listings', 'listings_shop_hold'), ('public.posts', 'posts_shop_hold'),
+                                          ('public.cart_items', 'cart_items_shop_hold'), ('public.favorites', 'favorites_shop_hold')) x(tbl, tg)
                     where not exists (select 1 from pg_trigger where tgrelid = x.tbl::regclass and tgname = x.tg and tgenabled <> 'D')) then 'NG'
        -- 関数: 有るか・search_path の固定・definer
        when exists (select 1 from unnest(array[
@@ -493,7 +495,8 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
                       'public.admin_approve_shop(uuid,uuid)', 'public.admin_reject_shop(uuid,uuid,text)', 'public.admin_revoke_shop(uuid,uuid,text)',
                       'public.admin_set_shop_limit(uuid,uuid,integer)', 'public.admin_create_shop(uuid,uuid,jsonb,integer)',
                       'public.admin_update_shop(uuid,uuid,jsonb)', 'public.admin_shop_event(uuid,uuid,text)',
-                      'public.admin_mark_character(uuid,uuid,text)', 'public.claim_mail_batch(integer)', 'public.delete_my_listing(uuid)']) f(sig)
+                      'public.admin_mark_character(uuid,uuid,text)', 'public.claim_mail_batch(integer)', 'public.delete_my_listing(uuid)',
+                      'public.shop_cast_held(uuid)', 'public.shop_cast_hold_guard()']) f(sig)
                     where to_regprocedure(f.sig) is null
                        or not (select prosecdef from pg_proc where oid = to_regprocedure(f.sig))
                        or coalesce(array_to_string((select proconfig from pg_proc where oid = to_regprocedure(f.sig)), ','), '') not like '%search_path=%') then 'NG'
@@ -507,7 +510,8 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
                       'public.admin_approve_shop(uuid,uuid)', 'public.admin_reject_shop(uuid,uuid,text)', 'public.admin_revoke_shop(uuid,uuid,text)',
                       'public.admin_set_shop_limit(uuid,uuid,integer)', 'public.admin_create_shop(uuid,uuid,jsonb,integer)',
                       'public.admin_update_shop(uuid,uuid,jsonb)', 'public.admin_shop_event(uuid,uuid,text)', 'public.claim_mail_batch(integer)',
-                      'public.shop_clean_info(jsonb,boolean)', 'public.shop_clean_reason(text)', 'public.shop_fresh_seller(uuid)']) f(sig)
+                      'public.shop_clean_info(jsonb,boolean)', 'public.shop_clean_reason(text)', 'public.shop_fresh_seller(uuid)',
+                      'public.shop_cast_hold_guard()']) f(sig)
                     where to_regprocedure(f.sig) is null
                        or has_function_privilege('anon', f.sig, 'EXECUTE') or has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
        when exists (select 1 from unnest(array['public.admin_approve_shop(uuid,uuid)', 'public.admin_reject_shop(uuid,uuid,text)',
@@ -522,11 +526,13 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
        -- 本人の行の RLS は acting_ids（本人か、承認済みの自分の店のキャラ）
        when exists (select 1 from (values ('listings', 'listings_read'), ('listings', 'listings_insert_own'), ('listings', 'listings_update_own'),
                                           ('posts', 'posts_read'), ('posts', 'posts_insert_own'), ('posts', 'posts_update_own'), ('posts', 'posts_delete_own'),
-                                          ('profiles', 'profiles_update_own')) x(tbl, pol)
+                                          ('profiles', 'profiles_update_own'), ('profiles', 'profiles_read')) x(tbl, pol)
                     where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
                                         and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.acting_ids()')) not like '%shop_ok%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_is_public(uuid)')) not like '%shop_ok%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_is_public(uuid)')) not like '%shop_cast_held%'
+         or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = 'profiles' and p.policyname = 'profiles_read' and p.qual like '%shop_cast_held%')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%shop_casts%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_apply(text,text,text,text,text,text)')) not like '%admin_users%' then 'NG'
        else 'OK' end,

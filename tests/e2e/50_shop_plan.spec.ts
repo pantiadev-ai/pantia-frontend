@@ -7,6 +7,9 @@ import { act, rid } from "./_d";
 import { pngImage } from "./_b";
 import { expect, test } from "./_fixtures";
 
+/** 止め（第2段まで）の理由の文（lib/shop-labels.ts の SHOP_CAST_HOLD_TEXT） */
+const HOLD_TEXT = "店舗のキャラの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
+
 const SHOP_INFO = {
   rep: "試験 代表",
   address: "東京都千代田区試験町1-2-3",
@@ -46,7 +49,7 @@ async function adminPage(browser: import("@playwright/test").Browser): Promise<{
 }
 
 test.describe("店舗プラン", () => {
-  test("申し込み、運営が承認し、店舗がキャラを登録して、キャラとして出品・つぶやきができ、記録は店舗のユーザーで残る", async ({ page, context, browser }) => {
+  test("申し込み、運営が承認し、店舗がキャラを登録して、キャラとして下書きを出品でき、記録は店舗のユーザーで残る。キャラは第2段まで人前に出ない", async ({ page, context, browser }) => {
     const owner = await freshUser("e-shop-own", { role: "buyer" });
     const name = `試験の店 ${rid()}`;
     await loginAs(context, owner);
@@ -101,7 +104,7 @@ test.describe("店舗プラン", () => {
     );
     expect(rec).toEqual({ shop_id: owner.id, checked_by: owner.id, check_method: "in_person_id", kyc_status: "approved", accept_messages: false });
 
-    // 4. キャラとして出品する（写真はキャラのフォルダに入る）
+    // 4. キャラとして出品する（写真はキャラのフォルダに入る）。止め（第2段まで）: 公開はできず、下書きの保存だけ
     await page.getByRole("link", { name: "＋ このキャラで出品する" }).click();
     await expect(page).toHaveURL(new RegExp(`/shop/casts/${castId}/listings/new$`));
     await page.locator('input[type="file"]').setInputFiles({ name: "a.png", mimeType: "image/png", buffer: await pngImage() });
@@ -112,22 +115,18 @@ test.describe("店舗プラン", () => {
     await page.getByLabel("着用日数").selectOption("2");
     await page.getByLabel("商品説明").fill("E2E の試験で店舗がキャラとして出品した商品です。");
     await page.getByLabel("販売価格（円）").fill("3000");
-    await page.getByRole("button", { name: "🎀 出品する" }).click();
-    await expect(page.getByRole("dialog", { name: "出品完了！" })).toBeVisible();
-    await expect.poll(async () => (await sql<{ status: string }>(`select status from public.listings where title = ${lit(title)}`))[0]?.status).toBe("published");
+    await expect(page.getByText(HOLD_TEXT).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "🎀 出品する" })).toBeDisabled();
+    await page.getByRole("button", { name: "💾 下書き保存" }).click();
+    await expect.poll(async () => (await sql<{ status: string }>(`select status from public.listings where title = ${lit(title)}`))[0]?.status).toBe("draft");
     const [listing] = await sql<{ id: string; seller_id: string; image_paths: string[] }>(`select id, seller_id, image_paths from public.listings where title = ${lit(title)}`);
     expect(listing.seller_id).toBe(castId);
     expect(listing.image_paths[0]).toMatch(new RegExp(`^${castId}/`));
 
-    // 5. キャラとしてつぶやく
+    // 5. 止め（第2段まで）: キャラとしてはつぶやけない（投稿の欄の代わりに理由を出す）
     await page.goto(`/shop/casts/${castId}`);
-    const body = `店舗からのつぶやき ${rid()}`;
-    await page.getByLabel("本文").fill(body);
-    await page.getByRole("button", { name: "このキャラでつぶやく" }).click();
-    await expect(page.getByRole("status")).toContainText("つぶやきました。");
-    await expect(page.locator(".tweet-log-item", { hasText: body })).toBeVisible();
-    const [post] = await sql<{ author_id: string }>(`select author_id from public.posts where body = ${lit(body)}`);
-    expect(post.author_id).toBe(castId);
+    await expect(page.getByText("店舗のキャラのつぶやきは、準備ができしだい始まります。")).toBeVisible();
+    await expect(page.getByLabel("本文")).toHaveCount(0);
 
     // 記録は操作した店舗のユーザーで残る（キャラとしてログインしていない）
     const logs = await sql<{ action: string; actor_id: string }>(
@@ -137,17 +136,19 @@ test.describe("店舗プラン", () => {
     const actions = logs.map((l) => l.action);
     expect(actions).toContain("shop.cast_create");
     expect(actions).toContain("shop.listing_insert");
-    expect(actions).toContain("shop.post_insert");
     expect(logs.filter((l) => l.action.startsWith("shop.")).every((l) => l.actor_id === owner.id)).toBe(true);
 
-    // 6. キャラのページと商品のページに、店舗の特商法の表記へのリンクが出る
-    await page.goto(`/items/${listing.id}`);
-    await page.getByRole("link", { name: "特定商取引法に基づく表記" }).click();
-    await expect(page).toHaveURL(new RegExp(`/shops/${owner.id}/legal$`));
+    // 6. 止め（第2段まで）: キャラのページと商品のページは人前に出ない。店舗の特商法の表記は出る
+    const anon = await browser.newContext();
+    try {
+      expect((await anon.request.get(`${BASE_URL}/sellers/${castId}`)).status()).toBe(404);
+      expect((await anon.request.get(`${BASE_URL}/items/${listing.id}`)).status()).toBe(404);
+    } finally {
+      await anon.close();
+    }
+    await page.goto(`/shops/${owner.id}/legal`);
     await expect(page.getByText(name).first()).toBeVisible();
     await expect(page.getByText("請求があれば遅滞なく開示します")).toBeVisible();
-    await page.goto(`/sellers/${castId}`);
-    await expect(page.getByRole("link", { name: "特定商取引法に基づく表記" })).toHaveAttribute("href", `/shops/${owner.id}/legal`);
   });
 
   test.describe("よその店", () => {

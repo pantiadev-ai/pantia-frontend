@@ -57,6 +57,8 @@ type Props = {
   doneHref?: (id: string) => string;
   /** 店舗がキャラとして出品するとき、キャラの id（保存・写真・移る先を店舗の管理画面に替える） */
   actAs?: string;
+  /** 公開を止めているときの理由（店舗のキャラは第2段まで公開しない）。渡すと出品の押し口を閉じ、下書きの保存だけにする */
+  publishHold?: string | null;
 };
 
 type BoolKey = {
@@ -95,6 +97,7 @@ export default function ListingForm({
   upload,
   doneHref,
   actAs,
+  publishHold = null,
 }: Props) {
   const router = useRouter();
   /** キャラの出品（新しく作るだけ・1回だけ） */
@@ -275,6 +278,10 @@ export default function ListingForm({
         return;
       }
     }
+    if (intent === "publish" && publishHold) {
+      setError(publishHold);
+      return;
+    }
     if (intent === "publish" && status !== "published" && !kycOk) {
       setError("出品（公開）するには、本人確認を済ませてください。下書きは保存できます。");
       return;
@@ -341,7 +348,7 @@ export default function ListingForm({
   if (f.followers_only) badges.push("フォロワー限定");
 
   const isNew = status === null;
-  const canPublish = kycOk || status === "published";
+  const canPublish = !publishHold && (kycOk || status === "published");
 
   const freeOptions: { key: BoolKey; label: string }[] = [
     { key: "opt_photo", label: "📸 着用写真" },
@@ -417,7 +424,9 @@ export default function ListingForm({
     <>
       <FormMessage error={error} message={draftSaved ? null : message} />
       {!canPublish &&
-        (oneShot ? (
+        (publishHold ? (
+          <div className="lf-kyc-note">{publishHold}</div>
+        ) : oneShot ? (
           <div className="lf-kyc-note">このキャラは今は公開できません（本人確認が済んでいない・停止中など）。下書きは保存できます。</div>
         ) : (
           <div className="lf-kyc-note">
