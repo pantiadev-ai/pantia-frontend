@@ -48,7 +48,7 @@ do $t$
 declare
   adm uuid; app1 uuid; app2 uuid; other uuid; solo uuid; buyer uuid; direct uuid; old_user uuid; chara uuid;
   c1 uuid; c2 uuid; c3 uuid; c6 uuid; oc1 uuid; u uuid;
-  l1 uuid; lo uuid; p1 text; i int; v text;
+  l1 uuid; lo uuid; p1 text; i int; v text; r1 uuid; rb uuid; ru uuid; rl uuid;
 begin
   update public.site_settings set mail_order = true where id;
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -155,7 +155,7 @@ begin
   perform pg_temp.eq('P09 5人目まで作れた', app1, 'authenticated', $q$select cast_count::text from public.my_shop()$q$, '5');
   u := pg_temp.mkcast_user(app1);
   perform pg_temp.ng('P09b 6人目は上限で止まる', null, 'service_role', pg_temp.mkcast_sql(app1, u), 'cast_limit');
-  perform pg_temp.ng('P09c 上限は 1〜20（21 は断る）', null, 'service_role', pg_temp.adm_sql('admin_set_shop_limit', adm::text, app1::text, '21'), 'bad_request');
+  perform pg_temp.ng('P09c 上限は 1〜10（11 は断る）', null, 'service_role', pg_temp.adm_sql('admin_set_shop_limit', adm::text, app1::text, '11'), 'bad_request');
   perform pg_temp.ng('P09d 上限は今の人数より下げない', null, 'service_role', pg_temp.adm_sql('admin_set_shop_limit', adm::text, app1::text, '4'), 'bad_state');
   perform pg_temp.ok('P09e 上限を 10 にできる', null, 'service_role', pg_temp.adm_sql('admin_set_shop_limit', adm::text, app1::text, '10'));
   perform pg_temp.eq('P09f 監査ログ shop.limit（前と後）', null, 'postgres',
@@ -318,4 +318,58 @@ begin
     format('select public.admin_update_shop(%L, %L, %L::jsonb)', adm, direct, '{"status":"approved"}'), 'bad_request');
   perform pg_temp.ng('P18n 管理者でない id は直接作れない', null, 'service_role',
     format('select public.admin_create_shop(%L, %L, %L::jsonb, 5)', buyer, old_user, '{}'), 'not_admin');
+  -- 点検の直し（#48）----------------------------------------------------------------------------
+  -- R01 ログインのメールを替えるのは、運営が直接作った店だけ（申し込んだだけの利用者のアカウントに運営が入れないように）
+  perform pg_temp.ng('R01 申し込んだ店（created_via=apply）のログインのメールは替えない', null, 'service_role',
+    pg_temp.adm_sql('admin_shop_event', adm::text, app1::text, 'email'), 'bad_state');
+  perform pg_temp.eq('R01b 断ったときは記録を残さない', null, 'postgres',
+    format('select count(*)::text from public.audit_logs where action like %L and target_id = %L', 'shop.email%', app1::text), '0');
+  perform pg_temp.ok('R01c 替えられなかった記録を残せる（運営が直接作った店）', null, 'service_role',
+    pg_temp.adm_sql('admin_shop_event', adm::text, direct::text, 'email_failed'));
+  perform pg_temp.eq('R01d 記録 shop.email_change_failed', null, 'postgres',
+    format('select count(*)::text from public.audit_logs where action = %L and target_id = %L', 'shop.email_change_failed', direct::text), '1');
+  perform pg_temp.ng('R01e 申し込んだ店には失敗の記録も残さない', null, 'service_role',
+    pg_temp.adm_sql('admin_shop_event', adm::text, app1::text, 'email_failed'), 'bad_state');
+  -- R02 購入者を店舗に承認するときは、ロールの変更と同じく進行中の注文があれば断る
+  rb := pg_temp.mkuser('かってからみせ', 'buyer');
+  perform pg_temp.ok('R02 購入者が申し込む', rb, 'authenticated', pg_temp.apply());
+  rl := pg_temp.listing(solo);
+  v := pg_temp.val(null, 'service_role', format('select public.create_checkout(%L, %L::jsonb, %L, %L::jsonb)::text', rb,
+    jsonb_build_array(jsonb_build_object('listing_id', rl, 'options', '{}'::jsonb, 'ship', 'letterpack_light', 'ship_fee', 430)), 'mock', pg_temp.addr()));
+  perform pg_temp.chk('R02b 購入者として注文した（支払い待ち）', v not like 'ERR%', v);
+  perform pg_temp.ng('R02c 進行中の注文がある購入者は店舗に承認しない', null, 'service_role',
+    pg_temp.adm_sql('admin_approve_shop', adm::text, rb::text), 'open_orders');
+  perform pg_temp.eq('R02d 断ったときは購入者のまま・審査中のまま', null, 'postgres',
+    format('select p.role || %L || s.status from public.profiles p join public.shops s on s.user_id = p.id where p.id = %L', '/', rb), 'buyer/pending');
+  -- R03 取り消した店にはキャラを入れない（作っている最中に取り消しが入っても、上限の trigger が店の行を押さえて見直す）
+  r1 := pg_temp.mkuser('とりけしみせ', 'seller', 'unsubmitted');
+  perform pg_temp.run(r1, 'authenticated', pg_temp.apply());
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_approve_shop', adm::text, r1::text));
+  ru := pg_temp.mkcast_user(r1);
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_revoke_shop', adm::text, r1::text, '規約違反'));
+  perform pg_temp.ng('R03 取り消した店のキャラの行は、直に入れても trigger が断る', null, 'postgres',
+    format('insert into public.shop_casts (cast_id, shop_id, checked_on, check_method, checked_by) values (%L, %L, current_date, %L, %L)', ru, r1, 'in_person_id', r1),
+    'shop_not_approved');
+  -- R04 店の印は、承認・取り消し・直接の作成だけが替える（0034 の admin_set_shop は、店の行がある人とキャラには使えない）
+  update public.site_settings set fee_rate = 0.15, shop_fee_rate = 0.10 where id;
+  perform pg_temp.ng('R04 店舗の印を admin_set_shop で外せない', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, false, 0.10, 0.15)', adm, direct), 'bad_state');
+  perform pg_temp.ng('R04b 取り消した店に admin_set_shop で印を付けられない', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, r1), 'bad_state');
+  perform pg_temp.ng('R04c 店のキャラにも使えない', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, c1), 'bad_state');
+  perform pg_temp.ok('R04d 店の行の無い出品者には今までどおり使える', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, pg_temp.mkuser('ふつうのしゅっぴん', 'seller')));
+  -- R05 my_shop は、店が使える状態か（shop_ok）も返す（/shop はこれで分ける）
+  perform pg_temp.eq('R05 承認済みの店は使える', direct, 'authenticated', 'select shop_ok::text from public.my_shop()', 'true');
+  perform pg_temp.eq('R05b 取り消した店は使えない', r1, 'authenticated', $q$select status || '/' || shop_ok::text from public.my_shop()$q$, 'revoked/false');
+  perform pg_temp.eq('R05c 審査中の店は使えない', rb, 'authenticated', 'select shop_ok::text from public.my_shop()', 'false');
+  -- R06 上限は 1〜10（直接作るときも）
+  perform pg_temp.ng('R06 直接作るときも上限は10まで', null, 'service_role',
+    format('select public.admin_create_shop(%L, %L, %L::jsonb, 11)', adm, pg_temp.mkuser('じょうげん', 'seller', 'unsubmitted'),
+      '{"name":"運営テスト店","rep_name":"代表","address":"東京都","phone":"0312345678","email":"a@b.cd","payee_name":"テスト"}'), 'bad_request');
+  -- R07 キャラの auth のユーザーを消しても、年齢・本人確認の記録は消えない（消すこと自体を断る）。最後に置く
+  perform pg_temp.ng('R07 キャラのアカウントは消せない（確認の記録を残す）', null, 'postgres',
+    format('delete from auth.users where id = %L', c3), 'foreign key');
+  perform pg_temp.eq('R07b 記録は残っている', null, 'postgres', format('select count(*)::text from public.shop_casts where cast_id = %L', c3), '1');
 end $t$;

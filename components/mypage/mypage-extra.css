@@ -112,6 +112,21 @@
   gap: 8px;
   margin: 0;
 }
+/* 見出しの右のリンクが多いとき（店舗のキャラの管理）。幅が足りなければリンクを下の段へ（375px ではみ出した。#48 の点検） */
+.pg-mypage .mp-section-head.mp-head-wrap { flex-wrap: wrap; }
+.pg-mypage .mp-head-links { display: inline-flex; flex-wrap: wrap; gap: 8px 14px; }
+.pg-mypage .mp-more.is-muted { color: var(--text-sub); background: transparent; border-color: rgba(0, 0, 0, 0.08); }
+/* 止め（第2段まで）などの理由の箱。/legal などの .pg-terms と同じ見た目にする（マイページでは見た目が付いていなかった） */
+.pg-mypage .pt-closed-box {
+  background: var(--err-bg);
+  color: var(--err);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: var(--r-sm);
+  padding: 12px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 16px;
+}
 .pg-mypage .mp-more {
   font-size: 12px;
   color: var(--primary);

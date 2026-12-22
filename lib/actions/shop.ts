@@ -62,7 +62,7 @@ export async function createCast(input: unknown): Promise<ActionResult<{ id: str
   return runAction(async () => {
     const v = await actionViewer();
     const shop = await getMyShop();
-    if (!shop || shop.status !== "approved") throw new ActionError("店舗プランの承認が済んでから使えます。");
+    if (!shop?.ok) throw new ActionError("店舗プランの承認が済んでから使えます。");
     const d = parse(CastCreateSchema, input);
     const dayError = checkedOnError(d.checkedOn, todayJst());
     if (dayError) throw new ActionError(dayError);

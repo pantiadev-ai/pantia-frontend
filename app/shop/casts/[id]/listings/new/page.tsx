@@ -22,7 +22,7 @@ export default async function ShopCastNewListingPage({ params }: PageProps<"/sho
   const [cast, settings] = await Promise.all([getCastProfile(id), getSettings()]);
   if (!cast || cast.status !== "active") notFound();
   const shop = await getMyShop();
-  if (!shop || shop.status !== "approved") redirect("/shop");
+  if (!shop?.ok) redirect("/shop");
 
   return (
     <div className="pg-item-form">

@@ -14,6 +14,7 @@ import { getSettings } from "@/lib/settings";
 import { avatarImage } from "@/lib/storage";
 import { num, ratingAvg } from "@/lib/format";
 import { getMyProfile, getOpenOrderCount } from "./data";
+import { getMyShop } from "@/lib/shop";
 
 export type MypageTab =
   | "dashboard"
@@ -111,15 +112,17 @@ export default async function MypageShell({ active, children }: MypageShellProps
     );
   }
 
-  const [unread, me, openOrders, settings] = await Promise.all([
+  const [unread, me, openOrders, settings, shop] = await Promise.all([
     getUnread(),
     getMyProfile(),
     viewer.role === "seller" ? getOpenOrderCount(viewer.id) : Promise.resolve(0),
     getSettings(),
+    getMyShop(),
   ]);
   const items = navFor(viewer, unread, openOrders);
-  // 店舗プラン（0037）。承認済みの店舗には、2番目に「店舗の管理」を出す
-  if (me?.is_shop) items.splice(1, 0, { tab: "shop", href: "/shop", icon: "🏪", label: "店舗の管理" });
+  // 店舗プラン（0037）。申し込んだ人（店の行がある人）には、2番目に「店舗の管理」を出す。
+  // is_shop だけで決めると、0034 で印だけ付いた人に申込みの画面が出て、店の状態と印が食い違った店には出なかった
+  if (shop) items.splice(1, 0, { tab: "shop", href: "/shop", icon: "🏪", label: "店舗の管理" });
   const name = me?.nickname || viewer.nickname;
   const avatar = avatarImage(me ? me.avatar_path : viewer.avatarPath);
   const initial = Array.from(name.trim())[0] ?? "♡";

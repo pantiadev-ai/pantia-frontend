@@ -14,6 +14,7 @@ import {
   shopStatusLabel,
   todayJst,
 } from "../../lib/shop-rules.ts";
+import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE } from "../../lib/shop-labels.ts";
 
 const apply = {
   name: "テスト店",
@@ -102,4 +103,10 @@ test("状態の名前", () => {
   assert.equal(shopStatusLabel("approved"), "承認済み");
   assert.equal(shopStatusLabel("rejected"), "お受けできませんでした");
   assert.equal(shopStatusLabel("revoked"), "取り消し");
+});
+
+test("キャラの上限の幅は 1〜10人（DB の shops.cast_limit の check と同じ。既定は5）", () => {
+  assert.equal(CAST_LIMIT_MIN, 1);
+  assert.equal(CAST_LIMIT_MAX, 10);
+  assert.equal(CAST_LIMIT_RANGE, "1〜10人");
 });

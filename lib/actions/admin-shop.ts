@@ -16,7 +16,10 @@ import { removeNewAccount } from "@/lib/discard-account";
 import { publicEnv } from "@/lib/env";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
-import { ShopInfoPatchSchema, ShopInfoShape } from "@/lib/shop-rules";
+import { after } from "next/server";
+import { sendMail } from "@/lib/adapters/mail";
+import { SITE_NAME } from "@/lib/site";
+import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE, ShopInfoPatchSchema, ShopInfoShape } from "@/lib/shop-rules";
 import { createServiceClient } from "@/lib/supabase/service";
 import { hasControlChar } from "@/components/auth/rules";
 
@@ -46,7 +49,11 @@ const Reason = z
   .min(1, "理由を入力してください（店舗に見えます）。")
   .max(200, "理由は200文字以内で入力してください。")
   .refine((s) => !hasControlChar(s), "理由に使えない文字があります。");
-const Limit = z.number().int().min(1, "上限は1〜20人で入れてください。").max(20, "上限は1〜20人で入れてください。");
+const Limit = z
+  .number()
+  .int()
+  .min(CAST_LIMIT_MIN, `上限は${CAST_LIMIT_RANGE}で入れてください。`)
+  .max(CAST_LIMIT_MAX, `上限は${CAST_LIMIT_RANGE}で入れてください。`);
 const LoginEmail = z
   .string()
   .trim()
@@ -224,21 +231,65 @@ export async function adminShopIssueLink(shopId: unknown): Promise<ActionResult<
   });
 }
 
-/** 店舗のログインのメールアドレスを替える（運営のアドレスで仮に作った店を、先方のアドレスに替える）。確認のメールは送らない */
+const ONLY_ADMIN_MADE = "ログインのメールアドレスを替えられるのは、運営が直接作った店舗だけです。";
+
+/** ログインのメールを替えたことを、前のアドレスへ知らせる（応答のあとに送る。送れなくても替えたことは取り消さない） */
+function noticeOldEmail(to: string, userId: string): void {
+  const mail = {
+    to,
+    userId,
+    kind: "shop.email_change",
+    subject: `【${SITE_NAME}】ログインのメールアドレスを変更しました`,
+    text: [
+      `${SITE_NAME}の店舗のアカウントの、ログインのメールアドレスを運営が変更しました。`,
+      "次のログインからは、新しいメールアドレスを使います。このアドレスではログインできません。",
+      "",
+      "心当たりがないときは、お問い合わせからご連絡ください。",
+      `${publicEnv.siteUrl}/contact`,
+    ].join("\n"),
+  };
+  try {
+    after(async () => {
+      try {
+        await sendMail(mail);
+      } catch (e) {
+        console.error("[shop] 前のアドレスへの知らせを送れませんでした", e instanceof Error ? e.message : e);
+      }
+    });
+  } catch {
+    // after() はリクエストの中でしか呼べない
+  }
+}
+
+/** 店舗のログインのメールアドレスを替える（運営のアドレスで仮に作った店を、先方のアドレスに替える）。確認のメールは送らない。
+   替えられるのは運営が直接作った店（created_via = 'admin'）だけ。申し込んだだけの利用者のアドレスを替えると、
+   パスワードの再設定で運営がその人のアカウントに入れてしまう（#48 の点検 P1）。
+   順番: DB の admin_shop_event（email）で確かめて記録を残す → 替える → 替えられなければ email_failed を残す → 前のアドレスへ知らせる */
 export async function adminChangeShopEmail(shopId: unknown, email: unknown): Promise<ActionResult> {
   return runAction(async () => {
     const me = await begin();
     const id = parse(Id, shopId);
     const next = parse(LoginEmail, email);
     const service = createServiceClient();
-    // 店舗のアカウントだけ（ほかの利用者のメールはここでは替えない）
-    const { data: shop, error: readError } = await service.from("shops").select("user_id").eq("user_id", id).maybeSingle();
+    const { data: shop, error: readError } = await service.from("shops").select("user_id, created_via").eq("user_id", id).maybeSingle();
     if (readError || !shop) throw new ActionError("この店舗が見つかりません。画面を読み込み直してください。");
+    if (shop.created_via !== "admin") throw new ActionError(ONLY_ADMIN_MADE);
     // 管理者のアカウントのメールは、ここでは替えない（DB の shop_apply でも管理者は店舗になれない）
     const { data: admin, error: adminError } = await service.from("admin_users").select("user_id").eq("user_id", id).maybeSingle();
     if (adminError || admin) throw new ActionError("このアカウントのメールアドレスは、ここでは替えられません。");
+    const { data: found, error: findError } = await service.auth.admin.getUserById(id);
+    if (findError || !found?.user) throw new ActionError("このアカウントが見つかりません。画面を読み込み直してください。");
+    const before = found.user.email ?? null;
+    if (before && before.toLowerCase() === next) throw new ActionError("今と同じメールアドレスです。");
+    // 替える前に DB で確かめて記録を残す。通らなければ替えない
+    const { error: logError } = await service.rpc("admin_shop_event", { p_admin: me.id, p_shop: id, p_event: "email" });
+    if (logError && dbCode(logError) === "bad_state") throw new ActionError(ONLY_ADMIN_MADE);
+    adminThrowDb(logError);
     const { error } = await service.auth.admin.updateUserById(id, { email: next, email_confirm: true });
     if (error) {
+      const { error: failError } = await service.rpc("admin_shop_event", { p_admin: me.id, p_shop: id, p_event: "email_failed" });
+      if (failError) console.error("[shop] メールの変更の失敗を記録できませんでした", dbCode(failError) ?? failError.code);
+      refresh(id);
       if (error.code === "email_exists" || error.code === "user_already_exists") {
         throw new ActionError("このメールアドレスは、ほかのアカウントで使われています。");
       }
@@ -246,9 +297,8 @@ export async function adminChangeShopEmail(shopId: unknown, email: unknown): Pro
       console.error("[shop] メールアドレスを替えられませんでした", error.code ?? error.status);
       throw new ActionError("メールアドレスを替えられませんでした。時間をおいて、もう一度お試しください。");
     }
-    const { error: logError } = await service.rpc("admin_shop_event", { p_admin: me.id, p_shop: id, p_event: "email" });
-    if (logError) console.error("[shop] メールの変更の記録を残せませんでした", dbCode(logError) ?? logError.code);
+    if (before) noticeOldEmail(before, id);
     refresh(id);
-    return { ok: true, message: "ログインのメールアドレスを替えました。次のログインから新しいアドレスを使います。" };
+    return { ok: true, message: "ログインのメールアドレスを替えました。次のログインから新しいアドレスを使います。前のアドレスにも知らせました。" };
   });
 }

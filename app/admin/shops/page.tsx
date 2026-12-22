@@ -10,6 +10,7 @@ import { pageOf, param, pick, rangeOf, requireAdminPage } from "@/lib/admin";
 import { dateJst } from "@/lib/format";
 import { escapeLike, isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
+import { CAST_LIMIT_RANGE } from "@/lib/shop-rules";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const metadata: Metadata = { title: "店舗" };
@@ -49,7 +50,8 @@ export default async function AdminShopsPage({ searchParams }: PageProps<"/admin
           <li>店舗は、1つのアカウントで複数のキャラ（キャスト）を持ち、スタッフが代わりに出品・つぶやきをします。キャラはログインしません。</li>
           <li>登録は運営の承認制です。申込みは「審査中」に並びます。運営が下の「店舗を作る」で直接、承認済みの店舗を作ることもできます。</li>
           <li>キャラの年齢と本人の確認は、登録の前に店舗が行い、確かめた日と方法が記録に残ります（パンティアは個別に確かめません）。</li>
-          <li>キャラの上限は店舗ごとに1〜20人。既定は5人です。</li>
+          <li>キャラの上限は店舗ごとに{CAST_LIMIT_RANGE}。既定は5人です（運営のテスト用の店舗は10人まで上げられます）。</li>
+          <li>ログインのメールアドレスを替えられるのは、運営が直接作った店舗だけです（申し込んだ店舗のアドレスは、本人が設定から替えます）。</li>
           <li>承認・お断り・取り消し・上限・情報の修正・メールの変更は、アクティビティログに残ります。</li>
           <li>月額の料金はサイトの外で請求します（ここでは扱いません）。</li>
         </ul>

@@ -14,6 +14,7 @@ import {
   adminUpdateShop,
 } from "@/lib/actions/admin-shop";
 import type { ActionResult } from "@/lib/action-result";
+import { CAST_LIMIT_MAX, CAST_LIMIT_RANGE } from "@/lib/shop-labels";
 import { LinkBox } from "./CharacterLinkIssuer";
 import { toneOf, useFlash } from "./Flash";
 import { Modal } from "./Modal";
@@ -24,7 +25,7 @@ const SPEC: Record<ShopOp, { label: string; title: string; body: string; input: 
   approve: {
     label: "承認する",
     title: "この店舗を承認しますか？",
-    body: "承認すると、店舗の管理画面（キャラの登録・代理の出品とつぶやき）が使えるようになります。\n販売手数料は店舗の率になります。\nアクティビティログに残ります。",
+    body: "承認すると、店舗の管理画面（キャラの登録・代理の出品とつぶやき）が使えるようになります。\n購入者のアカウントで申し込んだ人は出品者になり、アカウントの呼び名が出品者として公開されます（取引中の購入があると承認できません）。\n販売手数料は店舗の率になります。\nアクティビティログに残ります。",
     input: "none",
     confirm: "承認する",
     tone: "approve",
@@ -52,7 +53,7 @@ const SPEC: Record<ShopOp, { label: string; title: string; body: string; input: 
   limit: {
     label: "キャラの上限を替える",
     title: "キャラの上限を替える",
-    body: "1〜20人の間で決めます。今のキャラの数より少なくはできません。",
+    body: `${CAST_LIMIT_RANGE}の間で決めます（既定は5人）。今のキャラの数より少なくはできません。`,
     input: "number",
     inputLabel: "上限（人）",
     confirm: "替える",
@@ -60,7 +61,7 @@ const SPEC: Record<ShopOp, { label: string; title: string; body: string; input: 
   email: {
     label: "ログインのメールを替える",
     title: "ログインのメールアドレスを替える",
-    body: "運営のアドレスで仮に作った店舗を、先方のアドレスに替えるときに使います。\n確認のメールは送りません。次のログインから新しいアドレスを使います。\nアクティビティログに残ります。",
+    body: "運営が直接作った店舗（運営のアドレスで仮に作った店舗）を、先方のアドレスに替えるときに使います。\n確認のメールは送りません。次のログインから新しいアドレスを使います。\n前のアドレスに「変更しました」を知らせます。アクティビティログに残ります。",
     input: "email",
     inputLabel: "新しいメールアドレス",
     confirm: "替える",
@@ -156,7 +157,7 @@ export function ShopOpButton({ op, id, initial = "" }: { op: ShopOp; id: string;
                   className="adm-input"
                   type={s.input === "number" ? "number" : "email"}
                   min={s.input === "number" ? 1 : undefined}
-                  max={s.input === "number" ? 20 : undefined}
+                  max={s.input === "number" ? CAST_LIMIT_MAX : undefined}
                   maxLength={s.input === "email" ? 254 : undefined}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}

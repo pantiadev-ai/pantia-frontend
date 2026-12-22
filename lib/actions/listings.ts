@@ -133,7 +133,8 @@ export async function saveListing(
     } else {
       const { data, error } = await supabase
         .from("listings")
-        .insert({ ...row, status, seller_id: who.sellerId })
+        // 店舗の代理のときだけ出品者を送る（ふつうの出品は今までどおり DB の既定 auth.uid() に任せ、0037 の前でも通る）
+        .insert({ ...row, status, ...(who.viaShop ? { seller_id: who.sellerId } : {}) })
         .select("id")
         .single();
       throwDb(error, "保存できませんでした。入力の内容を確かめてください。");

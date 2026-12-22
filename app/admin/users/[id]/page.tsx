@@ -322,6 +322,14 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
             <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
               退会済みの利用者の店舗の印は替えられません。
             </p>
+          ) : ownShop.data || castOf.data || ownShop.error || castOf.error ? (
+            // 店舗プランの店とキャラの印は、承認・取り消し・直接の作成だけが替える（DB の admin_set_shop も断る）
+            <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
+              店舗プランの{castOf.data ? "キャラ" : "店舗"}です。店舗の印は、店舗の画面の承認・取り消しで替わります。{" "}
+              <Link href={`/admin/shops/${ownShop.data ? id : (castOf.data?.shop_id ?? "")}`} className="adm-link">
+                店舗の画面へ
+              </Link>
+            </p>
           ) : (
             rates.data && (
               <div className="adm-actions" style={{ marginTop: 12 }}>

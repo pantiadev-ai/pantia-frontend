@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "特定商取引法の表記（店舗
 export default async function ShopLegalSettingsPage() {
   const viewer = await requireViewer("/shop/legal");
   const shop = await getMyShop();
-  if (!shop || shop.status !== "approved") redirect("/shop");
+  if (!shop?.ok) redirect("/shop");
 
   return (
     <MypageShell active="shop">
