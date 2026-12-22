@@ -1,6 +1,6 @@
 /* /tweets/[id] つぶやき1件とコメント（見本 tweets.html の tweet-card ＋ comments-wrap）。ログインは不要。
    コメントを書けるのは本人確認済みでログイン中の人だけ。それ以外は案内を出す。
-   消せるのは自分のコメントと、自分の投稿についたコメント（RLS の post_comments_delete と同じ）。
+   消せるのは自分のコメントと、自分の投稿についたコメント（RLS の post_comments_delete と同じ。店舗は店のキャラの投稿のコメントも。0040）。
    確認中（held）のコメントは本人にだけ見える（RLS）ので、本人には「確認中」と出す。 */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -17,6 +17,7 @@ import PostBody from "@/components/posts/PostBody";
 import PostCard from "@/components/posts/PostCard";
 import { POST_COLUMNS, enrichPosts } from "@/components/posts/data";
 import { getViewer } from "@/lib/auth";
+import { getActingIds } from "@/lib/shop";
 import { displayName, excerpt, maskName, relTime } from "@/lib/format";
 import { isUuid } from "@/lib/search";
 import { avatarImage } from "@/lib/storage";
@@ -75,6 +76,8 @@ export default async function TweetPage({ params }: PageProps<"/tweets/[id]">) {
   const profMap = new Map((profs ?? []).map((p) => [p.id, p]));
 
   const loggedIn = !!viewer;
+  // 自分の投稿か（店舗は店のキャラの投稿も。DB の acting_ids。出品者でなければ問い合わせない）
+  const ownPost = post.mine || (viewer?.role === "seller" && (await getActingIds(viewer.id)).has(post.author.id));
   const canComment = !!viewer && viewer.kycStatus === "approved" && post.status === "visible";
   const myInitial = viewer ? (Array.from(viewer.nickname.trim())[0] ?? "あ") : "あ";
 
@@ -101,7 +104,7 @@ export default async function TweetPage({ params }: PageProps<"/tweets/[id]">) {
                 const mine = !!viewer && c.author_id === viewer.id;
                 // 購入者の名前は伏せる（K***さん）。アイコンの画像は出品者だけ
                 const name = !p ? displayName(null) : isSeller ? displayName(p.public_name) : maskName(p.public_name);
-                const canDelete = !!viewer && (mine || post.mine);
+                const canDelete = !!viewer && (mine || ownPost);
                 return (
                   <div className={`comment-item${isAuthor ? " pp-by-author" : ""}`} key={c.id}>
                     {isSeller && p ? (

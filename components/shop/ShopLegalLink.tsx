@@ -5,7 +5,8 @@ import Link from "next/link";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 
-const sellerShop = cache(async (sellerId: string): Promise<{ id: string; name: string } | null> => {
+/** 出品者が承認済みの店のキャラなら、その店（id と店名）。ほかは null */
+export const sellerShop = cache(async (sellerId: string): Promise<{ id: string; name: string } | null> => {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("seller_shop", { p_seller: sellerId });
   if (error) {

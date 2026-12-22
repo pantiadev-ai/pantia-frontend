@@ -109,7 +109,8 @@ export async function updateProfile(input: ProfileInput, actAs?: string | null):
               // 代理配送（前の値）は受けても保存しない（選択肢から外した。開いたままの前の画面から来ても止めない）
               supported_options: shownProfileOptions(Array.from(new Set(d.supported_options ?? []))),
               ng_note: d.ng_note ?? "",
-              accept_messages: who.viaShop ? false : (d.accept_messages ?? true),
+              // 店のキャラも、店舗が受付を替えられる（店舗がキャラとして読み・返す。0040）。送られなければ、キャラは止めたまま・本人は受け付ける
+              accept_messages: d.accept_messages ?? !who.viaShop,
             })
             .eq("id", target)
         : await supabase

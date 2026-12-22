@@ -144,6 +144,7 @@ export const LEDGER_KINDS: Record<string, string> = {
   payout_reversal: "振込の差し戻し",
   refund_clawback: "返金による取り消し",
   adjustment: "運営による調整",
+  shop_sweep: "店舗の振込申請へまとめた",
 };
 
 export const PAYOUT_STATUS: Record<string, string> = {

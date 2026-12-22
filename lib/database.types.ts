@@ -1226,6 +1226,8 @@ export type Database = {
           payout_no: number
           reject_reason: string | null
           requested_at: string
+          shop_name: string | null
+          shop_payee_name: string | null
           status: string
           user_id: string
         }
@@ -1245,6 +1247,8 @@ export type Database = {
           payout_no?: never
           reject_reason?: string | null
           requested_at?: string
+          shop_name?: string | null
+          shop_payee_name?: string | null
           status?: string
           user_id: string
         }
@@ -1264,6 +1268,8 @@ export type Database = {
           payout_no?: never
           reject_reason?: string | null
           requested_at?: string
+          shop_name?: string | null
+          shop_payee_name?: string | null
           status?: string
           user_id?: string
         }
@@ -2791,8 +2797,10 @@ export type Database = {
         }
       }
       my_threads: {
-        Args: never
+        Args: { p_as?: string }
         Returns: {
+          as_id: string
+          as_name: string | null
           last_message_at: string
           muted: boolean
           negotiating: boolean
@@ -3061,6 +3069,24 @@ export type Database = {
         }[]
       }
       shop_update_legal: { Args: { p_patch: Json }; Returns: undefined }
+      shop_open_thread: { Args: { p_cast: string; p_buyer: string }; Returns: string }
+      shop_request_payout: { Args: { p_amount: number }; Returns: string }
+      shop_sales: {
+        Args: never
+        Returns: {
+          avatar_path: string | null
+          balance: number
+          cast_id: string
+          count_month: number
+          count_total: number
+          net_month: number
+          net_total: number
+          nickname: string
+          open_orders: number
+          sales_month: number
+          sales_total: number
+        }[]
+      }
       ship_order: {
         Args: { p_carrier: string; p_order: string; p_tracking: string }
         Returns: undefined

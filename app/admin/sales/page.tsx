@@ -1,5 +1,7 @@
 /* 売上・振込管理（見本の panel-sales）。今月の数字・振込申請の処理（振込済み／却下）・台帳の手動の調整。
-   口座番号の全桁は、申請中の振込を処理する確認の窓にだけ出す（一覧は下4桁）。 */
+   口座番号の全桁は、申請中の振込を処理する確認の窓にだけ出す（一覧は下4桁）。
+   店舗（店舗プラン・0040）の一括の申請には「店舗」の印と、申請の時の店名・申込みの振込先の名義を出す（口座の名義と照らす）。
+   印と名義は申請ごとに残した列（payouts.shop_name・shop_payee_name）で出す。今の shops の行は申し込み直し・取り消しで替わるため使わない */
 import type { Metadata } from "next";
 import Link from "next/link";
 import ActionButton from "@/components/admin/ActionButton";
@@ -34,7 +36,7 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
   const service = createServiceClient();
   let query = service
     .from("payouts")
-    .select("id, payout_no, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana, status, reject_reason, requested_at, decided_at, decided_by", {
+    .select("id, payout_no, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana, status, reject_reason, requested_at, decided_at, decided_by, shop_name, shop_payee_name", {
       count: "exact",
     });
   if (status !== "all") query = query.eq("status", status);
@@ -116,7 +118,10 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
               <tbody>
                 {rows.map((p) => {
                   const name = names.get(p.user_id) ?? "退会したユーザー";
+                  // 店舗の一括の申請（申請の時の店名と名義。個人の申請・0040 より前の申請は null）
+                  const shop = p.shop_name ? { name: p.shop_name, payee_name: p.shop_payee_name ?? "" } : null;
                   const transfer = [
+                    ...(shop ? [`店舗の一括の申請（${shop.name}）・申込みの振込先の名義: ${shop.payee_name}`] : []),
                     `振込先: ${p.bank_name} ${p.branch_name}`,
                     `口座: ${ACCOUNT_TYPE[p.account_type] ?? p.account_type} ${p.account_number}`,
                     `名義（カナ）: ${p.holder_kana}`,
@@ -130,6 +135,11 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
                         <Link href={`/admin/users/${p.user_id}`} className="td-name adm-link">
                           {name}
                         </Link>
+                        {shop && (
+                          <div className="adm-hint" data-testid="payout-shop">
+                            🏪 店舗（{shop.name}）・申込みの名義 {shop.payee_name}
+                          </div>
+                        )}
                       </td>
                       <td className="adm-price">{yen(p.amount)}</td>
                       <td>{yen(p.net)}</td>

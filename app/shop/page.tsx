@@ -1,7 +1,7 @@
 /* 店舗の管理（店舗プラン・0037）。ログイン中の人の店の状態で中身を替える。
    ・まだ申し込んでいない／お受けできなかった／取り消し → 申込みのフォーム
    ・審査中 → 申し込んだ内容と「お待ちください」
-   ・承認済み → 店の概要・キャラの一覧・キャラの登録
+   ・承認済み → 店の概要・キャラの一覧・キャラの登録・注文と売上へのリンク（0040）
    キャラはログインしない。店舗がこの画面でキャラを選び、代わりに出品・投稿・プロフィールの編集をする（なりすましはしない）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -123,6 +123,15 @@ export default async function ShopPage() {
       </div>
 
       {SHOP_CAST_HOLD && <div className="pt-closed-box">{SHOP_CAST_HOLD_TEXT}</div>}
+
+      <div className="mp-hint" style={{ display: "flex", gap: 16, flexWrap: "wrap", margin: "0 0 12px" }} data-testid="shop-links">
+        <Link href="/orders" className="mp-more">
+          キャラの注文（発送の手続き） →
+        </Link>
+        <Link href="/shop/sales" className="mp-more">
+          キャラ別の売上と振込 →
+        </Link>
+      </div>
 
       <div className="sales-summary">
         <div className="ss-card">

@@ -1,5 +1,6 @@
 /* 店舗プラン（0037）の操作の記録を、管理画面で読める1行の文にする（audit.ts の describeAudit から呼ぶ）。
-   shop.* と kyc.shop_confirm。店舗がキャラとして書いた物（shop.listing_* など）は、actor が店舗のユーザー、detail.cast_id がキャラ。 */
+   shop.* と kyc.shop_confirm。店舗がキャラとして書いた物（shop.listing_* など）は、actor が店舗のユーザー、detail.cast_id がキャラ。
+   キャラの注文の操作（shop.order_*。0040）は、detail.seller がキャラ。 */
 // 単体の試験（node --test）から読めるように、相対の道で読む（@/ は Next の中でだけ解ける）
 import { checkMethodLabel } from "../../lib/shop-labels.ts";
 
@@ -53,8 +54,14 @@ export function describeShopAudit<T>(action: string, d: Record<string, unknown>,
       return v("💭", "blue", "店舗", `${by}キャラのつぶやきを直しました`);
     case "shop.post_delete":
       return v("💭", "yellow", "店舗", `${by}キャラのつぶやきを消しました`);
+    case "shop.message_send":
+      return v("💬", "pk", "店舗", `${by}キャラとしてメッセージを送りました${d.status === "held" ? "（確認待ちで止まっています）" : ""}`);
     case "shop.profile_update":
       return v("🌸", "blue", "店舗", `${by}キャラのプロフィールを直しました`);
+    case "shop.order_prepare":
+      return v("📦", "blue", "店舗", `${by}キャラの注文 #${str(d.order_no)} を発送の準備にしました`);
+    case "shop.order_ship":
+      return v("🚚", "green", "店舗", `${by}キャラの注文 #${str(d.order_no)} を発送しました`);
     default:
       return null;
   }

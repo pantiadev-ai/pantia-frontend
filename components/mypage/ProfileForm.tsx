@@ -288,7 +288,7 @@ export default function ProfileForm({
               />
               <span className="mp-hint">{Array.from(ngNote).length}/200字</span>
             </div>
-            {!actAs && <div className="setting-row">
+            <div className="setting-row">
               <div className="setting-info">
                 <div className="setting-name">💬 メッセージを受け付ける</div>
                 <div className="setting-desc">オフにすると、購入者から新しくメッセージを始められなくなります。</div>
@@ -302,7 +302,7 @@ export default function ProfileForm({
                 />
                 <span className="toggle-slider"></span>
               </label>
-            </div>}
+            </div>
           </div>
         </div>
       )}

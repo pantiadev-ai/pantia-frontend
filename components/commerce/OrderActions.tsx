@@ -4,7 +4,7 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { FormMessage, useAction } from "@/components/useAction";
-import { startThread } from "@/lib/actions/chat";
+import { startThread, startThreadAs } from "@/lib/actions/chat";
 import { completeOrder, postReview, prepareOrder, sellerCancelOrder, shipOrder } from "@/lib/actions/orders";
 import { shipCarrierChoices } from "@/lib/labels";
 import { CANCEL_MONEY_UNREAD, cancelShownText, type CancelShown } from "@/lib/shipping";
@@ -264,11 +264,17 @@ export function ReviewForm({ orderId }: { orderId: string }) {
   );
 }
 
-export function ContactButton({ otherUserId, label }: { otherUserId: string; label: string }) {
+/** 相手との会話を開く。asCast を渡すと、店舗が店のキャラとして購入者との会話を開く（DB の shop_open_thread） */
+export function ContactButton({ otherUserId, label, asCast }: { otherUserId: string; label: string; asCast?: string }) {
   const { pending, error, run } = useAction();
   return (
     <>
-      <button type="button" className="btn small" disabled={pending} onClick={() => run(() => startThread(otherUserId))}>
+      <button
+        type="button"
+        className="btn small"
+        disabled={pending}
+        onClick={() => run(() => (asCast ? startThreadAs(asCast, otherUserId) : startThread(otherUserId)))}
+      >
         {label}
       </button>
       <FormMessage error={error} />

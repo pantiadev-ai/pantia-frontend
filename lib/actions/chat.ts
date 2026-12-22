@@ -1,5 +1,7 @@
 "use server";
 /* メッセージ（チャット）。DB の関数（open_thread / send_message など）が当事者・本人確認・ブロックを確かめる。
+   店舗プラン（0040）: 店舗は店のキャラとして会話を読み、返事をする（会話の出品者の側を DB の acting_ids で確かめる）。
+   会話での自分の側は、購入者なら本人、そうでなければ会話の出品者（本人か店のキャラ。components/chat/view.ts の sideOf）。
    送信・既読・ハート・ミュートの後は revalidatePath を呼ばない。チャットの画面は毎回作り直す動的なページで、
    新しいメッセージは Realtime と loadLatest で画面に入る。呼ぶとチャット全体を作り直して重くなるだけのため。 */
 import { redirect } from "next/navigation";
@@ -13,7 +15,7 @@ import { signedUrls } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
 import { loadMessages } from "@/components/chat/data";
 import type { ChatLatest, ChatPage } from "@/components/chat/types";
-import { BODY_MAX, CHAT_PATH_RE, CONSENT_REQUIRED, normIso, threadStateOf } from "@/components/chat/view";
+import { BODY_MAX, CHAT_PATH_RE, CONSENT_REQUIRED, normIso, sideOf, threadStateOf } from "@/components/chat/view";
 
 const CANT_SEND = "この相手にはメッセージを送れません。";
 const NOT_FOUND = "この会話は見つかりませんでした。";
@@ -36,17 +38,34 @@ export async function startThread(otherUserId: string): Promise<ActionResult> {
   return r.ok ? { ok: true } : r;
 }
 
+/** 店舗が店のキャラとして、注文のある購入者との会話を開く（無ければ作る。DB の shop_open_thread）。開けたら /messages/<会話の id> へ */
+export async function startThreadAs(castId: string, buyerId: string): Promise<ActionResult> {
+  const r = await runAction<string>(async () => {
+    await actionViewer();
+    if (!isUuid(castId) || !isUuid(buyerId)) throw new ActionError(CANT_SEND);
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("shop_open_thread", { p_cast: castId.toLowerCase(), p_buyer: buyerId.toLowerCase() });
+    if (error && (dbCode(error) === "unavailable" || dbCode(error) === "not_allowed")) throw new ActionError(CANT_SEND);
+    if (error && dbCode(error) === "kyc_required") throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
+    throwDb(error);
+    if (!isUuid(data)) throw new ActionError("会話を開けませんでした。");
+    return { ok: true, data };
+  });
+  if (r.ok && r.data) redirect(`/messages/${r.data}`);
+  return r.ok ? { ok: true } : r;
+}
+
 /** URL・画面から来た会話の id を確かめて小文字にそろえる（画像の置き場所の頭と比べるため） */
 function threadIdOf(v: unknown): string {
   if (!isUuid(v)) throw new ActionError(NOT_FOUND);
   return v.toLowerCase();
 }
 
-/** 自分が当事者の会話か（RLS で読めるか）。読めなければ止める */
+/** 自分が当事者の会話か（RLS で読めるか。店舗は店のキャラの会話も読める）。読めなければ止める */
 async function assertParty(supabase: Awaited<ReturnType<typeof createClient>>, threadId: string) {
   const { data, error } = await supabase
     .from("threads")
-    .select("id, seller_id, seller_last_read_at, buyer_last_read_at, negotiating")
+    .select("id, seller_id, buyer_id, seller_last_read_at, buyer_last_read_at, negotiating")
     .eq("id", threadId)
     .maybeSingle();
   throwDb(error);
@@ -75,8 +94,11 @@ const SendSchema = z.object({
 export async function sendMessage(threadId: string, input: unknown): Promise<ActionResult<{ id: string; held: boolean }>> {
   return runAction(async () => {
     const v = await actionViewer();
-    assertKyc(v);
     const tid = threadIdOf(threadId);
+    const supabase = await createClient();
+    // 本人として送るときは本人の確認。店舗がキャラとして送るときは、キャラの確認（店舗の確認の記録）を DB の send_message が見る
+    const t = await assertParty(supabase, tid);
+    if (sideOf(t, v.id) === v.id) assertKyc(v);
     const parsed = SendSchema.safeParse(input);
     if (!parsed.success) throw new ActionError("メッセージの内容を確かめてください。");
 
@@ -102,7 +124,6 @@ export async function sendMessage(threadId: string, input: unknown): Promise<Act
     const limit = await takeRateLimit([{ rule: RULES.messageUser, kind: "user", id: v.id }], { failClosed: true });
     if (!limit.ok) throw new ActionError(limit.message);
 
-    const supabase = await createClient();
     if (parsed.data.agree) {
       // 見せた文の版を渡す。引数なし（0023 の前の画面）は DB が版1として残す
       const { error: agreeError } = await supabase.rpc("agree_message_terms", { p_version: MESSAGE_CONSENT_VERSION });
@@ -118,6 +139,9 @@ export async function sendMessage(threadId: string, input: unknown): Promise<Act
     // unavailable は「当事者でない・ブロック・相手が退会や停止」。共通の文は商品向けなので置き換える
     if (error && dbCode(error) === "unavailable") throw new ActionError(CANT_SEND);
     if (error && dbCode(error) === "message_consent_required") throw new ActionError(CONSENT_REQUIRED);
+    if (error && dbCode(error) === "kyc_required" && sideOf(t, v.id) !== v.id) {
+      throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
+    }
     // 禁止ワードは、どの言葉かを本人にだけ知らせる（相手には届かず、どこにも残らない）
     if (error && dbCode(error) === "banned_word" && error.hint) {
       throw new ActionError(`「${error.hint}」は使えません。（送っていません）`);
@@ -219,7 +243,7 @@ export async function loadLatest(threadId: string): Promise<ActionResult<ChatLat
     const supabase = await createClient();
     const t = await assertParty(supabase, tid);
     const page = await loadMessages(supabase, tid);
-    return { ok: true, data: { messages: page.messages, ...threadStateOf(t, v.id) } };
+    return { ok: true, data: { messages: page.messages, ...threadStateOf(t, sideOf(t, v.id)) } };
   });
 }
 

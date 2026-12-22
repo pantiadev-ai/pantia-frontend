@@ -42,6 +42,9 @@ export function toThreadRow(r: {
   muted: boolean | null;
   /** 0015 より前の DB（配備の途中）には無い列 */
   negotiating?: boolean | null;
+  /** 0040 より前の DB（配備の途中）には無い列 */
+  as_id?: string | null;
+  as_name?: string | null;
 }): ThreadRow {
   const role = r.other_role === "seller" || r.other_role === "buyer" ? r.other_role : null;
   return {
@@ -57,6 +60,75 @@ export function toThreadRow(r: {
     unread: Math.max(0, Number(r.unread) || 0),
     muted: !!r.muted,
     negotiating: !!r.negotiating,
+    asId: r.as_id ?? null,
+    asName: r.as_name ? displayName(r.as_name) : null,
+  };
+}
+
+/** この会話での自分の側の id。購入者なら本人、そうでなければ会話の出品者（本人か、店舗がキャラとして持つ会話のキャラ）。
+    会話が読めた（RLS の threads_party_read を通った）あとに使う。読めるかどうかは DB の acting_ids が決める */
+export function sideOf(t: { buyer_id: string; seller_id: string }, viewerId: string): string {
+  return t.buyer_id === viewerId ? viewerId : t.seller_id;
+}
+
+/** 「キャラで絞る」の「店舗あての会話」（店舗そのものの会話） */
+export const AS_OWN = "own";
+
+/** 会話の一覧を「キャラで絞る」（/messages?as=<キャラの id>）。as は ""（すべて）・AS_OWN（店舗あて）・キャラの id。
+    キャラの id は、店のキャラ（castIds）か一覧に出ているキャラのときだけ効く（会話が無ければ空。ほかのキャラの会話は出さない）。
+    ほかの値は「すべて」として扱う。絞るのは画面の上だけ（読める範囲は RLS） */
+export function threadsByAs<T extends { asId: string | null; asName: string | null }>(
+  rows: readonly T[],
+  as: string,
+  castIds: ReadonlySet<string>,
+): { as: string; rows: T[] } {
+  const known = as === AS_OWN || castIds.has(as) || rows.some((r) => !!r.asName && r.asId === as);
+  if (as === "" || !known) return { as: "", rows: [...rows] };
+  return { as, rows: rows.filter((r) => (as === AS_OWN ? !r.asName : !!r.asName && r.asId === as)) };
+}
+
+/** キャラで絞ったときの一覧（my_threads(p_as) で読んだ物だけ。全体の一覧とは混ぜない）。
+    状態は3つ: 読み込み中（loading）・読めた（ok。0件なら「まだメッセージはありません。」）・失敗（error。「もう一度読む」） */
+export type CastListStatus = "loading" | "ok" | "error";
+export type CastList<T> = { as: string; status: CastListStatus; rows: T[] };
+
+/** 画面に出す状態。今選んでいるキャラの物でなければ「読み込み中」。rows は「読めた」ときだけ */
+export function castListView<T>(state: CastList<T> | null, as: string): { status: CastListStatus; rows: T[] } {
+  if (!state || state.as !== as) return { status: "loading", rows: [] };
+  return { status: state.status, rows: state.status === "ok" ? [...state.rows] : [] };
+}
+
+/** 読んだ結果で状態を決める。rows が null は失敗。
+    background（Realtime・定期の読み直し）の失敗は、同じキャラの「読めた」一覧をそのまま残す（選んだときの失敗は「失敗」） */
+export function castListResult<T>(prev: CastList<T> | null, as: string, rows: readonly T[] | null, background: boolean): CastList<T> {
+  if (rows) return { as, status: "ok", rows: [...rows] };
+  if (background && prev && prev.as === as && prev.status === "ok") return prev;
+  return { as, status: "error", rows: [] };
+}
+
+/** 絞る先のキャラ（いま選んでいる値から決める。すべて・店舗あては null）。はじめの値で決め打ちにしない
+    （店のキャラの一覧が読めず、あとから会話が届いて分かったキャラも、ここで絞る先になる） */
+export function castTargetOf(pickedAs: string): string | null {
+  return pickedAs !== "" && pickedAs !== AS_OWN ? pickedAs : null;
+}
+
+/** 絞る先が替わったときの一覧。キャラなら「読み込み中」から（選び直しも、前に読めた物は出さない）。絞らないなら null */
+export function castListOnTarget<T>(target: string | null): CastList<T> | null {
+  return target ? { as: target, status: "loading", rows: [] } : null;
+}
+
+/** 読み込みの連番。結果は、最後に出した読み込みの物だけを使う（キャラの id では比べない。
+    A → すべて → A と選び直すと1回目も同じ id なので、遅れて届いた1回目の結果が新しい一覧を上書きするため）。
+    cancel は絞りを外したとき（読んでいる最中の物を全部捨てる） */
+export type LatestGate = { begin(): number; isLatest(id: number): boolean; cancel(): void };
+export function createLatestGate(): LatestGate {
+  let last = 0;
+  return {
+    begin: () => ++last,
+    isLatest: (id) => id === last,
+    cancel: () => {
+      last += 1;
+    },
   };
 }
 

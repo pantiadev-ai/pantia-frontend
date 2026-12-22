@@ -1,5 +1,7 @@
 /* 振込（出品者だけ）。残高・最低振込額・振込手数料、申請、振込先の口座、申請の履歴。
-   口座番号はここ（server）でだけ読み、画面には下4桁しか渡さない。 */
+   口座番号はここ（server）でだけ読み、画面には下4桁しか渡さない。
+   店舗（店舗プラン・0040）: 申請できる額は、店の残高と店のキャラの残高の合計。申請すると、キャラの残高を店にまとめて、
+   店の口座へ一括で振り込む（DB の shop_request_payout）。本人確認の代わりに、店の承認を見る。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -14,6 +16,7 @@ import MypageShell from "@/components/mypage/MypageShell";
 import BankAccountForm, { type BankView } from "@/components/mypage/BankAccountForm";
 import PayoutRequestForm from "@/components/mypage/PayoutRequestForm";
 import { getMyBalance } from "@/components/mypage/data";
+import { getActingIds, getMyShop, getShopSales } from "@/lib/shop";
 
 export const metadata: Metadata = { title: "振込", robots: { index: false, follow: false } };
 
@@ -29,11 +32,15 @@ function statusClass(status: string): string {
 export default async function PayoutPage() {
   const viewer = await requireViewer("/payout");
   if (viewer.role !== "seller") redirect("/mypage");
-  const kycOk = viewer.kycStatus === "approved";
+  const shop = await getMyShop();
+  const asShop = shop?.status === "approved";
+  const kycOk = asShop || viewer.kycStatus === "approved";
+  const sellers = asShop ? [...(await getActingIds(viewer.id))] : [viewer.id];
 
   const supabase = await createClient();
-  const [balance, settings, bankRes, payoutsRes, shippedRes] = await Promise.all([
+  const [ownBalance, sales, settings, bankRes, payoutsRes, shippedRes] = await Promise.all([
     getMyBalance(),
+    asShop ? getShopSales() : Promise.resolve(null),
     getSettings(),
     supabase
       .from("bank_accounts")
@@ -49,8 +56,11 @@ export default async function PayoutPage() {
       .order("requested_at", { ascending: false })
       .limit(HISTORY_LIMIT),
     // 受け取り待ち：発送済みで、まだ取引が完了していない（売上は完了したときに申請できる額に入る）
-    supabase.from("orders").select("id, shipped_at, delivery, anonymous").eq("seller_id", viewer.id).eq("status", "shipped"),
+    supabase.from("orders").select("id, shipped_at, delivery, anonymous").in("seller_id", sellers).eq("status", "shipped"),
   ]);
+  // 店舗は、店のキャラの残高も足す（申請のときに店へまとめる）。キャラの売上を読めなければ、店の残高だけ
+  const castBalance = (sales ?? []).reduce((sum, s) => sum + s.balance, 0);
+  const balance = ownBalance + castBalance;
   if (bankRes.error) console.error("[payout] bank", bankRes.error.message);
   if (payoutsRes.error) console.error("[payout] history", payoutsRes.error.message);
   if (shippedRes.error) console.error("[payout] shipped orders", shippedRes.error.message);
@@ -89,7 +99,7 @@ export default async function PayoutPage() {
         <div className="ss-card">
           <div className="ss-label">振込申請可能額</div>
           <div className="ss-num">{yen(balance)}</div>
-          <div className="ss-sub">取引が完了した売上の残り</div>
+          <div className="ss-sub">{asShop ? "店舗とキャラの、取引が完了した売上の残り" : "取引が完了した売上の残り"}</div>
         </div>
         <div className="ss-card">
           <div className="ss-label">最低振込額</div>
@@ -119,6 +129,13 @@ export default async function PayoutPage() {
             </strong>
             ：{pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"), (shippedRes.data ?? []).some((o) => o.anonymous))}
           </div>
+        )}
+        {asShop && (
+          <p className="mp-hint" data-testid="shop-payout-note">
+            店舗のキャラの売上（{yen(castBalance)}）を含めた額です。申請すると、キャラの売上を店舗にまとめて、店舗の口座へ一括で振り込みます。
+            振込先は、申込みの振込先の名義（{shop?.payeeName}）の口座を登録してください。
+            キャラごとの売上は<Link href="/shop/sales">店舗の売上</Link>で確かめられます。
+          </p>
         )}
         <PayoutRequestForm
           balance={balance}

@@ -5,7 +5,7 @@ import { rid } from "./_d";
 import { overflowOf } from "./_a";
 import { expect, test } from "./_fixtures";
 
-test("スマホでも、店舗のキャラの管理の画面は横にはみ出さず、止めの理由の箱に見た目が付く", async ({ page, context }) => {
+test("スマホでも、店舗のキャラの管理の画面は横にはみ出さない（見出しの右のリンクは下の段へ折り返す）", async ({ page, context }) => {
   const owner = await freshUser("m-shop-own", { role: "seller" });
   const a = await cast("admin");
   await sql(`
@@ -31,10 +31,7 @@ test("スマホでも、店舗のキャラの管理の画面は横にはみ出�
   await page.goto(`${BASE_URL}/shop/casts/${castId}`);
   await expect(page.getByRole("heading", { name: nickname })).toBeVisible();
   await expect(page.getByRole("link", { name: "‹ キャラの一覧" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "公開中のページを見る →" })).toBeVisible();
   const o = await overflowOf(page);
   expect(o.scrollWidth, `横にはみ出している: ${o.culprits.join(" / ")}`).toBeLessThanOrEqual(o.innerWidth + 1);
-  const box = page.locator(".pt-closed-box").first();
-  await expect(box).toBeVisible();
-  await expect(box).toHaveCSS("font-weight", "700");
-  await expect(box).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });

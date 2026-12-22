@@ -469,7 +469,7 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
-select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画面の利用者は読めず書けない（service_role も書けない）。上限の trigger と代理の記録の trigger がある。acting_ids・acts_for と新しい関数は search_path を固定し、管理の関数・shop_create_cast は画面から呼べない。listings・posts・profiles の本人の RLS は acting_ids を使う。claim_mail_batch はキャラ宛てを店のメールへ。止め（第2段まで）: 店のキャラは公開・つぶやき・カート・お気に入りを trigger で断り、seller_is_public も false・プロフィールの行は店のほか読めない（shop_cast_held）',
+select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画面の利用者は読めず書けない（service_role も書けない）。上限の trigger と代理の記録の trigger がある。acting_ids・acts_for と新しい関数は search_path を固定し、管理の関数・shop_create_cast は画面から呼べない。listings・posts・profiles の本人の RLS は acting_ids を使う。claim_mail_batch はキャラ宛てを店のメールへ。止め（0037 の 3b）: 店のキャラの公開・つぶやき・カート・お気に入りを断る trigger と、seller_is_public・プロフィールの行の式（shop_cast_held）がある（第2段の 0040 で shop_cast_held を false にして外した。48 番）',
   case when to_regclass('public.shops') is null or to_regclass('public.shop_casts') is null then 'NG'
        when not (select relrowsecurity from pg_class where oid = 'public.shops'::regclass)
          or not (select relrowsecurity from pg_class where oid = 'public.shop_casts'::regclass) then 'NG'
@@ -946,4 +946,79 @@ select 44, '代理配送の到着と再発送（0036）。記録の表 proxy_res
   -- 移行前に発送済みだった代理配送の注文（今までどおり発送から数える）の件数。0 でもよい（行の中身は読まない）
   '移行前の印: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s where legacy',
     coalesce(to_regclass('public.proxy_reships')::text, '(select false as legacy where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
+union all
+select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast_held は使えない店のキャラだけ true＝shop_ok を見る。trigger と式は残す）。注文の読み・お届け先・カート・お気に入り・コメントの削除の方針は acting_ids を使い、お届け先は代理配送を見る。注文の操作の6つの関数・shop_sales・shop_request_payout・request_payout は search_path を固定した definer で、acts_for か shop_ok を使う（キャラは request_payout を使えない）。seller_fee_rate は店のキャラも見る。台帳の種類に shop_sweep。申込みを運営へ知らせる trigger。店のキャラとのメッセージ: 会話・メッセージ・お知らせの方針と、送る・既読・ミュート・ハート・交渉中・一覧・通報の関数は acting_ids／acts_for を使い、案A の止め（trigger messages_shop_cast と open_thread の断り）は無い。店から開く shop_open_thread。follows_insert は acting_ids。claim_mail_batch は shop_ok の店だけ。再点検 #49: request_payout は承認済みの店も断る（shop_ok）。一括の申請は payouts.shop_name・shop_payee_name に申請の時の店名と名義を残す。withdraw_internal は店のキャラの注文と残高も見る。seller_can_leave は承認済みの店を断る（shop_role）。seller_cancel_order_run は seller_active を見る。中の関数は画面から呼べない',
+  case when to_regprocedure('public.shop_cast_held(uuid)') is null
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_cast_held(uuid)')) not like '%shop_ok(%' then 'NG'
+       when exists (select 1 from (values ('orders', 'orders_party_read'), ('order_addresses', 'order_addresses_seller'), ('cart_items', 'cart_own_insert'),
+                                          ('favorites', 'favorites_own_insert'), ('post_comments', 'post_comments_delete')) x(tbl, pol)
+                    where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
+                                        and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
+       when (select qual from pg_policies where schemaname = 'public' and tablename = 'order_addresses' and policyname = 'order_addresses_seller') not like '%anonymous%' then 'NG'
+       when exists (select 1 from unnest(array[
+                      'public.prepare_order(uuid)', 'public.ship_order(uuid,text,text)', 'public.prepare_shipment(uuid)', 'public.ship_shipment(uuid,text,text)',
+                      'public.seller_cancel_order_run(uuid,text,jsonb)', 'public.seller_order_money(uuid[])', 'public.shop_sales()',
+                      'public.shop_request_payout(integer)', 'public.request_payout(integer)', 'public.seller_active(uuid)', 'public.shops_admin_mail()']) f(sig)
+                    where to_regprocedure(f.sig) is null
+                       or not (select prosecdef from pg_proc where oid = to_regprocedure(f.sig))
+                       or coalesce(array_to_string((select proconfig from pg_proc where oid = to_regprocedure(f.sig)), ','), '') not like '%search_path=%') then 'NG'
+       when exists (select 1 from unnest(array['public.prepare_order(uuid)', 'public.ship_order(uuid,text,text)', 'public.prepare_shipment(uuid)',
+                      'public.ship_shipment(uuid,text,text)', 'public.seller_cancel_order_run(uuid,text,jsonb)']) f(sig)
+                    where (select prosrc from pg_proc where oid = to_regprocedure(f.sig)) not like '%acts_for(%'
+                       or (select prosrc from pg_proc where oid = to_regprocedure(f.sig)) like '%seller_id = (select auth.uid())%') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_order_money(uuid[])')) not like '%acting_ids%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_sales()')) not like '%shop_ok(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%shop_ok(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.request_payout(integer)')) not like '%shop_casts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.request_payout(integer)')) not like '%shop_ok(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_fee_rate(uuid)')) not like '%shop_casts%' then 'NG'
+       when has_function_privilege('anon', 'public.shop_sales()', 'EXECUTE') or not has_function_privilege('authenticated', 'public.shop_sales()', 'EXECUTE')
+         or has_function_privilege('anon', 'public.shop_request_payout(integer)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.shop_request_payout(integer)', 'EXECUTE') then 'NG'
+       when exists (select 1 from unnest(array['public.seller_active(uuid)', 'public.shops_admin_mail()', 'public.seller_cancel_order_run(uuid,text,jsonb)']) f(sig)
+                    where has_function_privilege('anon', f.sig, 'EXECUTE') or has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
+       when coalesce((select pg_get_constraintdef(c.oid) from pg_constraint c
+                      where c.conrelid = 'public.ledger_entries'::regclass and c.conname = 'ledger_entries_kind_check'), '') not like '%shop_sweep%' then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.shops'::regclass and tgname = 'shops_admin_mail' and tgenabled <> 'D') then 'NG'
+       -- 店のキャラとのメッセージ（店がキャラとして読み・返す）
+       when exists (select 1 from pg_trigger where tgrelid = 'public.messages'::regclass and tgname = 'messages_shop_cast')
+         or to_regprocedure('public.messages_shop_cast()') is not null
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.open_thread(uuid)')) like '%shop_cast_messages%' then 'NG'
+       when exists (select 1 from (values ('threads', 'threads_party_read'), ('messages', 'messages_party_read'), ('notifications', 'notifications_own_read'),
+                                          ('notifications', 'notifications_own_update'), ('notifications', 'notifications_own_delete'), ('follows', 'follows_insert')) x(tbl, pol)
+                    where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
+                                        and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
+       when exists (select 1 from unnest(array['public.send_message(uuid,text,text[],uuid)', 'public.mark_thread_read(uuid)', 'public.set_thread_muted(uuid,boolean)',
+                                               'public.toggle_message_heart(uuid)', 'public.set_thread_negotiating(uuid,boolean)', 'public.file_report(text,uuid,text,text)',
+                                               'public.shop_open_thread(uuid,uuid)']) f(sig)
+                    where to_regprocedure(f.sig) is null
+                       or (select prosrc from pg_proc where oid = to_regprocedure(f.sig)) not like '%acts_for%'
+                       or not (select prosecdef from pg_proc where oid = to_regprocedure(f.sig))
+                       or not coalesce((select 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure(f.sig)), false)
+                       or has_function_privilege('anon', f.sig, 'EXECUTE')
+                       or not has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
+       when to_regprocedure('public.my_threads()') is not null
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%acting_ids%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%acts_for(p_as)%'
+         or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_threads(uuid)') and pg_get_function_result(oid) like '%as_id uuid, as_name text%')
+         or has_function_privilege('anon', 'public.my_threads(uuid)', 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%shop_ok%' then 'NG'
+       -- 再点検 #49（一括の申請の名義・退会・ロール・利用停止のキャラの取り消し）
+       when (select count(*) from information_schema.columns
+             where table_schema = 'public' and table_name = 'payouts' and column_name in ('shop_name', 'shop_payee_name')) <> 2 then 'NG'
+       -- 列があると分かってから権限を見る（列が無いと has_column_privilege が止まる）
+       when has_column_privilege('authenticated', 'public.payouts', 'shop_name', 'SELECT')
+         or has_column_privilege('authenticated', 'public.payouts', 'shop_payee_name', 'SELECT')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%shop_payee_name%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%from public.shops where user_id = v_uid for share%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.withdraw_internal(uuid,uuid,text,boolean)')) not like '%shop_casts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_can_leave(uuid)')) not like '%shop_role%'
+         or has_function_privilege('authenticated', 'public.seller_can_leave(uuid)', 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')) not like '%seller_active(%' then 'NG'
+       else 'OK' end,
+  -- 店の一括の振込申請の件数（記録。行の中身は読まない）。0040 の前でも止まらないように、列があるときだけ文にしてから流す
+  '店の一括の振込申請: ' || coalesce((xpath('/row/c/text()', query_to_xml(
+    case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'payouts' and column_name = 'shop_name')
+         then 'select count(*)::text || '' 件'' as c from public.payouts where shop_name is not null'
+         else 'select ''0040 が未適用'' as c' end, false, true, '')))[1]::text, '?')
 order by no;
