@@ -54,8 +54,10 @@ test.describe("店舗プラン", () => {
     const name = `試験の店 ${rid()}`;
     await loginAs(context, owner);
 
-    // 1. 申し込む（購入者のアカウントから）
-    await page.goto("/shop");
+    // 1. 申し込む（購入者のアカウントから。入口は設定の「店舗プランに申し込む」）
+    await page.goto("/settings");
+    await page.getByRole("link", { name: "店舗プランに申し込む" }).click();
+    await expect(page).toHaveURL(/\/shop$/);
     await expect(page.getByRole("heading", { name: "店舗プランの申込み" })).toBeVisible();
     await page.getByLabel(/^店舗名/).fill(name);
     await page.getByLabel(/^代表者名/).fill(SHOP_INFO.rep);
@@ -66,6 +68,10 @@ test.describe("店舗プラン", () => {
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "店舗プランに申し込む" }).click();
     await expect(page.getByRole("heading", { name: "店舗プランの審査中です" })).toBeVisible();
+    // 申し込んだあとは、設定に申込みの入口を出さず、マイページのメニューに「店舗の管理」を出す
+    await page.goto("/settings");
+    await expect(page.getByRole("link", { name: "店舗プランに申し込む" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /店舗の管理/ }).first()).toBeVisible();
     const [applied] = await sql<{ status: string; phone: string }>(`select status, phone from public.shops where user_id = ${lit(owner.id)}`);
     expect(applied).toEqual({ status: "pending", phone: "0300000000" });
 
@@ -75,6 +81,7 @@ test.describe("店舗プラン", () => {
       await adm.page.goto(`${BASE_URL}/admin/shops`);
       await adm.page.getByRole("link", { name, exact: true }).click();
       await expect(adm.page).toHaveURL(new RegExp(`/admin/shops/${owner.id}$`));
+      await expect(adm.page.getByRole("button", { name: "ログインのメールを替える" })).toHaveCount(0);
       await act(adm.page, adm.page, { button: "承認する", title: "この店舗を承認しますか？", confirm: "承認する", done: /承認しました/ });
     } finally {
       await adm.ctx.close();
@@ -125,6 +132,14 @@ test.describe("店舗プラン", () => {
 
     // 5. 止め（第2段まで）: キャラとしてはつぶやけない（投稿の欄の代わりに理由を出す）
     await page.goto(`/shop/casts/${castId}`);
+    // 出品の一覧の「公開する」も押せず、理由を出す。公開のページへのリンクは出さない
+    const publish = page.locator(".my-item-actions").getByRole("button", { name: "公開する" });
+    await expect(publish).toBeDisabled();
+    await expect(publish).toHaveAttribute("title", HOLD_TEXT);
+    await expect(page.getByRole("link", { name: "公開中のページを見る →" })).toHaveCount(0);
+    await expect(page.getByText("まだ公開されていません")).toBeVisible();
+    // 理由の箱はマイページでも見た目が付く（.pg-terms だけに付いていた）
+    await expect(page.locator(".pt-closed-box").first()).toHaveCSS("font-weight", "700");
     await expect(page.getByText("店舗のキャラのつぶやきは、準備ができしだい始まります。")).toBeVisible();
     await expect(page.getByLabel("本文")).toHaveCount(0);
 
@@ -149,6 +164,44 @@ test.describe("店舗プラン", () => {
     await page.goto(`/shops/${owner.id}/legal`);
     await expect(page.getByText(name).first()).toBeVisible();
     await expect(page.getByText("請求があれば遅滞なく開示します")).toBeVisible();
+  });
+
+  test("運営は、運営が直接作った店舗のログインのメールだけを替えられ、前のアドレスに知らせて記録を残す", async ({ browser }) => {
+    const owner = await freshUser("e-shop-mail", { role: "seller" });
+    await seedShop(owner, `試験の店 ${rid()}`);
+    const next = `e2e-shop-new-${rid()}@example.test`;
+    const adm = await adminPage(browser);
+    try {
+      await adm.page.goto(`${BASE_URL}/admin/shops/${owner.id}`);
+      await act(adm.page, adm.page, {
+        button: "ログインのメールを替える",
+        title: "ログインのメールアドレスを替える",
+        reason: next,
+        confirm: "替える",
+        done: /ログインのメールアドレスを替えました/,
+      });
+    } finally {
+      await adm.ctx.close();
+    }
+    const { data } = await admin().auth.admin.getUserById(owner.id);
+    expect(data.user?.email).toBe(next);
+    const logs = await sql<{ action: string }>(`select action from public.audit_logs where target_id = ${lit(owner.id)} and action like 'shop.email%'`);
+    expect(logs.map((l) => l.action)).toEqual(["shop.email_change"]);
+    // 前のアドレスに「変更しました」を知らせる（応答のあとに送るので、少し待つ）
+    await expect
+      .poll(async () => (await sql<{ n: number }>(`select count(*)::int as n from public.mail_outbox where to_address = ${lit(owner.email)} and kind = 'shop.email_change'`))[0]?.n)
+      .toBe(1);
+  });
+
+  test("承認済みでも店の印が外れている（DB の shop_ok が false）ときは、店舗の画面を押せない画面にせず理由を出す", async ({ page, context }) => {
+    const owner = await freshUser("e-shop-ng", { role: "seller" });
+    await seedShop(owner, `試験の店 ${rid()}`);
+    await sql(`update public.profiles set is_shop = false where id = ${lit(owner.id)}`);
+    await loginAs(context, owner);
+    await page.goto("/shop");
+    await expect(page.getByText("今は店舗の管理を使えません")).toBeVisible();
+    await expect(page.getByRole("link", { name: /店舗の管理/ }).first()).toBeVisible();
+    await expect(page.getByLabel(/^キャラの名前/)).toHaveCount(0);
   });
 
   test.describe("よその店", () => {

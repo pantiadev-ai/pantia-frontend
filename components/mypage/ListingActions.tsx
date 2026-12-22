@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { setListingStatus } from "@/lib/actions/listings";
 import { useAction, FormMessage } from "@/components/useAction";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 
 type Props = {
   id: string;
@@ -23,6 +24,8 @@ export default function ListingActions({ id, title, status, kycOk, actAs }: Prop
 
   const editable = status === "draft" || status === "published" || status === "private";
   const canPublish = status === "draft" || status === "private";
+  // 止め（第2段まで）: 店舗のキャラの出品は公開にできない（DB の listings_shop_hold も断る）
+  const held = !!actAs && SHOP_CAST_HOLD;
 
   function change(next: "published" | "private" | "deleted") {
     run(
@@ -51,8 +54,8 @@ export default function ListingActions({ id, title, status, kycOk, actAs }: Prop
           type="button"
           className="ia-btn"
           onClick={() => change("published")}
-          disabled={pending || !kycOk}
-          title={kycOk ? undefined : "本人確認が済むと公開できます"}
+          disabled={pending || !kycOk || held}
+          title={held ? SHOP_CAST_HOLD_TEXT : kycOk ? undefined : "本人確認が済むと公開できます"}
         >
           公開する
         </button>

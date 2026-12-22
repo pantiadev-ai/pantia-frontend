@@ -75,7 +75,8 @@ export default async function AdminShopDetailPage({ params }: PageProps<"/admin/
           {s.status === "pending" && <ShopOpButton op="reject" id={id} />}
           {s.status === "approved" && <ShopOpButton op="revoke" id={id} />}
           <ShopOpButton op="limit" id={id} initial={String(s.cast_limit)} />
-          <ShopOpButton op="email" id={id} />
+          {/* 運営が直接作った店だけ（申し込んだ利用者のアドレスを替えると運営が入れてしまう。DB の admin_shop_event でも断る） */}
+          {s.created_via === "admin" && <ShopOpButton op="email" id={id} />}
           {s.created_via === "admin" && neverSignedIn && p.status === "active" && <ShopOpButton op="link" id={id} />}
           {s.status === "approved" && (
             <Link href={`/shops/${id}/legal`} className="action-btn">

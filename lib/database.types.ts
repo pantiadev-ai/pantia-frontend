@@ -2977,6 +2977,7 @@ export type Database = {
           phone: string
           rep_name: string
           review_note: string | null
+          shop_ok: boolean
           status: string
         }[]
       }

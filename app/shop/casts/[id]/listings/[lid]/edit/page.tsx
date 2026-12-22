@@ -26,7 +26,7 @@ export default async function ShopCastEditListingPage({ params, searchParams }: 
   const cast = await getCastProfile(id);
   if (!cast || cast.status !== "active") notFound();
   const shop = await getMyShop();
-  if (!shop || shop.status !== "approved") redirect("/shop");
+  if (!shop?.ok) redirect("/shop");
 
   const supabase = await createClient();
   const [settings, res] = await Promise.all([

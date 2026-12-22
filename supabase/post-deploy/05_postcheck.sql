@@ -535,6 +535,17 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
          or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = 'profiles' and p.policyname = 'profiles_read' and p.qual like '%shop_cast_held%')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%shop_casts%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_apply(text,text,text,text,text,text)')) not like '%admin_users%' then 'NG'
+       -- #48 の点検の直し: 上限は 1〜10・キャラの記録は消せない（restrict）・上限の trigger が店の状態を見直す・
+       --   ログインのメールは運営が直接作った店だけ・承認は購入者の進行中の注文で断る・admin_set_shop は店とキャラに使えない・my_shop が shop_ok を返す
+       when coalesce((select pg_get_constraintdef(c.oid) from pg_constraint c where c.conrelid = 'public.shops'::regclass and c.contype = 'c'
+                        and pg_get_constraintdef(c.oid) like '%cast_limit%'), '') not like '%10%'
+         or not exists (select 1 from pg_constraint c where c.conrelid = 'public.shop_casts'::regclass and c.contype = 'f'
+                          and c.confrelid = 'public.profiles'::regclass and c.confdeltype = 'r' and c.conkey = array[(select attnum from pg_attribute where attrelid = 'public.shop_casts'::regclass and attname = 'cast_id')]::smallint[])
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_casts_limit()')) not like '%shop_not_approved%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_failed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_approve_shop(uuid,uuid)')) not like '%open_orders%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%shop_casts%'
+         or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_shop()') and pg_get_function_result(oid) like '%shop_ok boolean%') then 'NG'
        else 'OK' end,
   -- 店の数（記録。行の中身は読まない）
   '店 ' || coalesce((select count(*)::text from public.shops), '?') || ' 件（承認済み '

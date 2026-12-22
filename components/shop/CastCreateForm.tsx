@@ -126,7 +126,7 @@ export default function CastCreateForm({ today, full }: { today: string; full: b
           <label className="mp-field" style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} style={{ marginTop: 4 }} />
             <span className="mp-hint" style={{ color: "var(--text-main)" }}>
-              このキャストが18歳以上であることと本人であることを、登録の前に店舗が身分証で確かめました。
+              このキャストが18歳以上であることと本人であることを、登録の前に店舗が身分証などで確かめました。
             </span>
           </label>
         </div>

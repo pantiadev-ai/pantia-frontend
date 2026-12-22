@@ -25,6 +25,11 @@ export function checkMethodLabel(v: string): string {
   return CHECK_METHODS.find((m) => m.value === v)?.label ?? v;
 }
 
+/** キャラの上限の幅（DB の shops.cast_limit の check と同じ。社長の決め: 店舗は5人まで・運営のテストは10人まで。既定は5） */
+export const CAST_LIMIT_MIN = 1;
+export const CAST_LIMIT_MAX = 10;
+export const CAST_LIMIT_RANGE = `${CAST_LIMIT_MIN}〜${CAST_LIMIT_MAX}人`;
+
 export function castLimitText(count: number, limit: number): string {
   return `${count} / ${limit}人`;
 }

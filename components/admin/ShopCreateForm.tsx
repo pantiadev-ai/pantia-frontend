@@ -5,6 +5,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { adminCreateShop } from "@/lib/actions/admin-shop";
+import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE } from "@/lib/shop-labels";
 import { LinkBox } from "./CharacterLinkIssuer";
 import { toneOf, useFlash } from "./Flash";
 import { Modal } from "./Modal";
@@ -26,7 +27,7 @@ const EMPTY: Form = { loginEmail: "", nickname: "", castLimit: "5", name: "", re
 const FIELDS: { key: keyof Form; label: string; max: number; type?: string; hint?: string }[] = [
   { key: "loginEmail", label: "ログインのメールアドレス（必須）", max: 254, type: "email", hint: "運営が受け取れるアドレスで仮に作り、あとで先方のアドレスに替えられます。" },
   { key: "nickname", label: "アカウントの呼び名（必須・20文字まで）", max: 20, hint: "マイページの左上に出る名前です。" },
-  { key: "castLimit", label: "キャラの上限（必須・1〜20人）", max: 2, type: "number" },
+  { key: "castLimit", label: `キャラの上限（必須・${CAST_LIMIT_RANGE}）`, max: 2, type: "number" },
   { key: "name", label: "店舗名（屋号・法人名）（必須）", max: 60 },
   { key: "repName", label: "代表者名（必須）", max: 40 },
   { key: "address", label: "所在地（必須）", max: 200 },
@@ -51,8 +52,8 @@ export default function ShopCreateForm({ closed }: { closed: boolean }) {
       return;
     }
     const n = Number(v.castLimit);
-    if (!Number.isInteger(n) || n < 1 || n > 20) {
-      setError("キャラの上限は1〜20人で入れてください。");
+    if (!Number.isInteger(n) || n < CAST_LIMIT_MIN || n > CAST_LIMIT_MAX) {
+      setError(`キャラの上限は${CAST_LIMIT_RANGE}で入れてください。`);
       return;
     }
     setError(null);

@@ -18,7 +18,8 @@
 --       - shop_casts の行が「18歳以上・本人であることを、登録前に店舗が確認した」記録（日・方法・確かめた店舗のユーザー）。
 --         結ぶと同時に KYC を approved にし、kyc.shop_confirm を残す（記録の無いキャラは KYC が済まず、公開できない）
 --       - キャラ宛てのメッセージは店舗が読めないので、メッセージの受け付けは既定で OFF にする
---       - 上限（shops.cast_limit・既定5・1〜20）を超えるキャラは、insert の trigger が店の行に鍵をかけて数えて止める
+--       - 上限（shops.cast_limit・既定5・1〜10。社長の決め: 店舗は5人まで・運営のテストは10人まで）を超えるキャラは、
+--         insert の trigger が店の行に鍵をかけて数えて止める。取り消した店・承認の前の店にも入れない
 --   ・「本人か、その店舗か」: acting_ids()（自分＋承認済みの自分の店のキャラ。RLS で1回だけ評価）と acts_for(p_seller)
 --       - 店は「承認済み・is_shop・利用中」のときだけ（shop_ok）。取り消すと、その時点から店はキャラを操作できない
 --       - listings の read/insert/update・delete_my_listing・posts の read/insert/update/delete・profiles の update を置き換えた
@@ -44,7 +45,7 @@ create table public.shops (
   -- 振込先の名義（原則、申し込んだ法人名義か本人名義。入金のときに運営が口座の名義と照らす）
   payee_name         text not null check (char_length(payee_name) between 1 and 60 and payee_name !~ '[[:cntrl:]]'),
   status             text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'revoked')),
-  cast_limit         smallint not null default 5 check (cast_limit between 1 and 20),
+  cast_limit         smallint not null default 5 check (cast_limit between 1 and 10),
   created_via        text not null default 'apply' check (created_via in ('apply', 'admin')),
   -- 却下・取り消しの理由（本人に見せる）
   review_note        text check (char_length(review_note) <= 200),
@@ -77,7 +78,8 @@ revoke insert, update, delete, truncate on public.shops from service_role;
 -- 2. 店のキャラと、店舗が確かめた記録
 -- -----------------------------------------------------------------------------
 create table public.shop_casts (
-  cast_id      uuid primary key references public.profiles (id) on delete cascade,
+  -- キャラのアカウントを消すと、年齢・本人確認の記録も消えるので、消すこと自体を断る（restrict）
+  cast_id      uuid primary key references public.profiles (id) on delete restrict,
   shop_id      uuid not null references public.shops (user_id) on delete restrict,
   -- 18歳以上であることと本人であることを、店舗が確かめた日・方法・確かめた店舗のユーザー
   checked_on   date not null,
@@ -93,19 +95,25 @@ alter table public.shop_casts enable row level security;
 revoke all on public.shop_casts from anon, authenticated;
 revoke insert, update, delete, truncate on public.shop_casts from service_role;
 
--- 上限を超えるキャラは作らない（店の行に鍵をかけて数える。同時に2つ作っても超えない。退会したキャラは数えない）
+-- 上限を超えるキャラは作らない（店の行に鍵をかけて数える。同時に2つ作っても超えない。退会したキャラは数えない）。
+-- 鍵を取ったあとに店の状態も見直す（shop_create_cast の shop_ok のあと、結ぶ前に取り消しが入っても、取り消した店に入れない）
 create or replace function public.shop_casts_limit()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 declare
-  v_limit smallint;
-  v_n     integer;
+  v_limit  smallint;
+  v_status text;
+  v_n      integer;
 begin
-  select s.cast_limit into v_limit from public.shops s where s.user_id = new.shop_id for update;
+  select s.cast_limit, s.status into v_limit, v_status from public.shops s where s.user_id = new.shop_id for update;
   if not found then
     raise exception 'pantia:bad_state';
+  end if;
+  if v_status <> 'approved'
+     or not exists (select 1 from public.profiles p where p.id = new.shop_id and p.is_shop and p.status = 'active') then
+    raise exception 'pantia:shop_not_approved' using errcode = '42501';
   end if;
   select count(*) into v_n
   from public.shop_casts c join public.profiles p on p.id = c.cast_id
@@ -174,7 +182,8 @@ grant execute on function public.acts_for(uuid) to anon, authenticated, service_
 --   ・キャラのプロフィールの行を、店（acting_ids）のほかは読めない（出品者の一覧・検索・sitemap・/sellers/[id] に出ない）
 --   ・キャラとしてつぶやけない（店舗の代理の投稿も、運営の代理の投稿も）
 --   ・カート・お気に入りに入らない（公開に紛れた物があっても）
---   第2段で外すときは、shop_cast_held の本文を `select false` にする（ここ1か所。trigger と seller_is_public はそのままでよい）
+--   第2段で外すときは、shop_cast_held の本文を `select false` にし、画面の SHOP_CAST_HOLD（lib/shop-labels.ts）も false にする
+--   （DB と画面の2か所。trigger と seller_is_public はそのままでよい）
 -- -----------------------------------------------------------------------------
 create or replace function public.shop_cast_held(p_user uuid)
 returns boolean
@@ -530,7 +539,8 @@ grant execute on function public.shop_apply(text, text, text, text, text, text) 
 create or replace function public.my_shop()
 returns table (status text, name text, rep_name text, address text, phone text, email text, payee_name text,
                cast_limit integer, cast_count integer, review_note text, created_via text, applied_at timestamptz, decided_at timestamptz,
-               legal_price text, legal_shipping text, legal_payment text, legal_delivery text, legal_returns text, legal_phone_public boolean)
+               legal_price text, legal_shipping text, legal_payment text, legal_delivery text, legal_returns text, legal_phone_public boolean,
+               shop_ok boolean)
 language sql
 stable
 security definer
@@ -541,7 +551,9 @@ as $$
          (select count(*)::integer from public.shop_casts c join public.profiles p on p.id = c.cast_id
           where c.shop_id = s.user_id and p.status <> 'withdrawn'),
          s.review_note, s.created_via, s.applied_at, s.decided_at,
-         s.legal_price, s.legal_shipping, s.legal_payment, s.legal_delivery, s.legal_returns, s.legal_phone_public
+         s.legal_price, s.legal_shipping, s.legal_payment, s.legal_delivery, s.legal_returns, s.legal_phone_public,
+         -- 店が使える状態か（承認済み・is_shop・利用中）。画面の /shop はこれで分ける（状態と印が食い違っても押せない画面にしない）
+         public.shop_ok(s.user_id)
   from public.shops s
   where s.user_id = (select auth.uid());
 $$;
@@ -745,6 +757,11 @@ begin
      or exists (select 1 from public.character_accounts ch where ch.user_id = p_shop) then
     raise exception 'pantia:bad_state';
   end if;
+  -- 購入者を出品者にするときは、ロールの変更（admin_role_change_decide）と同じく、進行中の注文があれば断る
+  if v_p.role = 'buyer'
+     and exists (select 1 from public.orders o where o.buyer_id = p_shop and o.status in ('pending', 'paid', 'preparing', 'shipped')) then
+    raise exception 'pantia:open_orders';
+  end if;
   -- 店舗は出品者として口座を持ち、入金を受ける（購入者で申し込んだ人は出品者にする）
   update public.profiles set role = 'seller', is_shop = true where id = p_shop;
   update public.shops set status = 'approved', decided_at = now(), decided_by = p_admin, review_note = null where user_id = p_shop;
@@ -804,7 +821,7 @@ $$;
 revoke all on function public.admin_revoke_shop(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.admin_revoke_shop(uuid, uuid, text) to service_role;
 
--- キャラの上限を替える（1〜20。今のキャラの数より下げない）
+-- キャラの上限を替える（1〜10。今のキャラの数より下げない）
 create or replace function public.admin_set_shop_limit(p_admin uuid, p_shop uuid, p_limit integer)
 returns void
 language plpgsql
@@ -816,7 +833,7 @@ declare
   v_n    integer;
 begin
   perform public.assert_admin(p_admin);
-  if p_limit is null or p_limit not between 1 and 20 then
+  if p_limit is null or p_limit not between 1 and 10 then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
   select cast_limit into v_from from public.shops where user_id = p_shop for update;
@@ -846,7 +863,7 @@ declare
   v_info jsonb;
 begin
   perform public.assert_admin(p_admin);
-  if p_user is null or p_user = p_admin or p_limit is null or p_limit not between 1 and 20 then
+  if p_user is null or p_user = p_admin or p_limit is null or p_limit not between 1 and 10 then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
   v_info := public.shop_clean_info(p_info, false);
@@ -908,7 +925,7 @@ set search_path = ''
 as $$
 begin
   perform public.assert_admin(p_admin);
-  if coalesce(p_event, '') not in ('link', 'email') then
+  if coalesce(p_event, '') not in ('link', 'email', 'email_failed') then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
   perform 1 from public.shops s where s.user_id = p_shop for update;
@@ -922,11 +939,64 @@ begin
        where s.user_id = p_shop and s.created_via = 'admin' and p.status = 'active' and u.last_sign_in_at is null) then
     raise exception 'pantia:bad_state';
   end if;
-  perform public.audit(p_admin, case p_event when 'link' then 'shop.link' else 'shop.email_change' end, 'shop', p_shop::text, '{}'::jsonb);
+  -- ログインのメールを替えるのは、運営が直接作った店（運営のアドレスで仮に作った店を、先方のアドレスに替える）だけ。
+  -- 申し込んだだけの利用者のメールを替えると、運営がその人のアカウントに入れてしまうため（#48 の点検 P1）。
+  -- サーバーは、替える前にこの記録（email）を残し、通らなければ替えない。替えられなかったら email_failed を残す
+  if p_event in ('email', 'email_failed') and not exists (
+       select 1 from public.shops s
+       join public.profiles p on p.id = s.user_id
+       where s.user_id = p_shop and s.created_via = 'admin' and p.status = 'active') then
+    raise exception 'pantia:bad_state';
+  end if;
+  perform public.audit(p_admin,
+    case p_event when 'link' then 'shop.link' when 'email' then 'shop.email_change' else 'shop.email_change_failed' end,
+    'shop', p_shop::text, '{}'::jsonb);
 end;
 $$;
 revoke all on function public.admin_shop_event(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.admin_shop_event(uuid, uuid, text) to service_role;
+
+-- 店舗の印（0034 の admin_set_shop）。店舗プランの店（shops の行がある人）とキャラには使わない。
+-- 店の印は承認・取り消し・直接の作成だけが替える（印だけ替えると、店の状態と印が食い違う。#48 の点検 P2）。
+-- 0034 で印だけ付けた人（shops の行なし）は、今までどおり店舗の率だけが付く。ほかは 0034 と同じ
+create or replace function public.admin_set_shop(p_admin uuid, p_user uuid, p_is_shop boolean, p_from numeric, p_to numeric)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p    public.profiles;
+  v_rate numeric;
+  v_s    public.site_settings;
+begin
+  perform public.assert_admin(p_admin);
+  if p_user is null or p_is_shop is null or p_from is null or p_to is null or p_user = p_admin then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  select * into v_p from public.profiles where id = p_user for update;
+  if not found or v_p.status = 'withdrawn' or v_p.is_shop = p_is_shop or (p_is_shop and v_p.role <> 'seller') then
+    raise exception 'pantia:bad_state';
+  end if;
+  if exists (select 1 from public.shops s where s.user_id = p_user)
+     or exists (select 1 from public.shop_casts c where c.cast_id = p_user) then
+    raise exception 'pantia:bad_state';
+  end if;
+  -- 確認の窓に出した前と後の率を、今の率と比べる（率の保存 admin_update_settings と並ばないよう、設定の行を押さえる）。
+  -- 前の率は今の本人の率（今の印で決まる）、後の率は替えたあとの印の率
+  select * into v_s from public.site_settings s where s.id for share;
+  if (case when v_p.is_shop then v_s.shop_fee_rate else v_s.fee_rate end) is distinct from p_from
+     or (case when p_is_shop then v_s.shop_fee_rate else v_s.fee_rate end) is distinct from p_to then
+    raise exception 'pantia:fee_rate_changed';
+  end if;
+  update public.profiles set is_shop = p_is_shop where id = p_user;
+  v_rate := public.seller_fee_rate(p_user);
+  perform public.audit(p_admin, case when p_is_shop then 'user.shop_on' else 'user.shop_off' end, 'user', p_user::text,
+    jsonb_build_object('fee_rate', v_rate));
+end;
+$$;
+revoke all on function public.admin_set_shop(uuid, uuid, boolean, numeric, numeric) from public, anon, authenticated;
+grant execute on function public.admin_set_shop(uuid, uuid, boolean, numeric, numeric) to service_role;
 
 -- 運営のキャラにする（0024 の定義に「店のキャラ・店舗のアカウントは断る」を足した。ほかは同じ）
 create or replace function public.admin_mark_character(p_admin uuid, p_user uuid, p_note text)

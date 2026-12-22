@@ -93,6 +93,21 @@ export default async function ShopPage() {
     );
   }
 
+  if (!shop.ok) {
+    return (
+      <MypageShell active="shop">
+        <div className="mp-section-head">
+          <h1 className="mp-section-title">
+            <span className="icon-pill">🏪</span> 店舗の管理
+          </h1>
+        </div>
+        <div className="mp-empty" role="status">
+          今は店舗の管理を使えません（店舗の状態: {shopStatusLabel(shop.status)}）。運営にお問い合わせください。
+        </div>
+      </MypageShell>
+    );
+  }
+
   const casts = await getShopCasts();
   const room = canAddCast(shop.castCount, shop.castLimit);
 

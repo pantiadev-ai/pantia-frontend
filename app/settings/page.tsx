@@ -10,6 +10,7 @@ import { KYC_STATUS } from "@/lib/labels";
 import { consentState } from "@/lib/message-consent";
 import MypageShell from "@/components/mypage/MypageShell";
 import { getMyProfile } from "@/components/mypage/data";
+import { getMyShop } from "@/lib/shop";
 import { BlockButton } from "@/components/ToggleButtons";
 import EmailForm from "@/components/account/EmailForm";
 import PasswordForm from "@/components/account/PasswordForm";
@@ -44,7 +45,7 @@ export default async function SettingsPage() {
   const viewer = await requireViewer("/settings");
   const supabase = await createClient();
 
-  const [userRes, me, addressRes, blocksRes, roleRes, consentRes] = await Promise.all([
+  const [userRes, me, addressRes, blocksRes, roleRes, consentRes, shop] = await Promise.all([
     supabase.auth.getUser(),
     getMyProfile(),
     supabase
@@ -66,6 +67,7 @@ export default async function SettingsPage() {
       .limit(1)
       .maybeSingle(),
     supabase.from("message_consents").select("agreed_at, version").eq("user_id", viewer.id).maybeSingle(),
+    getMyShop(),
   ]);
 
   if (addressRes.error) console.error("[settings] saved_addresses", addressRes.error.message);
@@ -221,6 +223,19 @@ export default async function SettingsPage() {
           </>
         )}
       </section>
+
+      {/* 店舗プランの申込みの入口（まだ申し込んでいない人だけ。運営者のアカウントは店舗になれない） */}
+      {!shop && !viewer.isAdmin && (
+        <section className="settings-section">
+          <h2 className="settings-title">
+            <span className="icon-pill">🏪</span> 店舗プラン
+          </h2>
+          <p className="acc-note">
+            店舗の方は、1つのアカウントで複数のキャスト（キャラ）を持ち、スタッフが代わりに出品できます。運営の審査のあとに使えます。{" "}
+            <Link href="/shop">店舗プランに申し込む</Link>
+          </p>
+        </section>
+      )}
 
       {/* 退会 */}
       <section className="settings-section acc-danger-zone">

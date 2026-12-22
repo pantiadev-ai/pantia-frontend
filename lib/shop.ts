@@ -22,6 +22,8 @@ export type MyShop = {
   castCount: number;
   reviewNote: string | null;
   createdVia: "apply" | "admin";
+  /** 店が使える状態か（承認済み・is_shop・利用中。DB の shop_ok）。店舗の画面と操作はこれで分ける */
+  ok: boolean;
   appliedAt: string;
   decidedAt: string | null;
   legal: {
@@ -56,6 +58,7 @@ export const getMyShop = cache(async (): Promise<MyShop | null> => {
     castCount: Number(r.cast_count ?? 0),
     reviewNote: (r.review_note as string | null) ?? null,
     createdVia: r.created_via === "admin" ? "admin" : "apply",
+    ok: r.shop_ok === true,
     appliedAt: String(r.applied_at ?? ""),
     decidedAt: (r.decided_at as string | null) ?? null,
     legal: {

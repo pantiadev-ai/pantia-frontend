@@ -44,7 +44,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
   const cast = await getCastProfile(id);
   if (!cast || cast.status !== "active") notFound();
   const shop = await getMyShop();
-  if (!shop || shop.status !== "approved") redirect("/shop");
+  if (!shop?.ok) redirect("/shop");
 
   const supabase = await createClient();
   const [listings, published, posts] = await Promise.all([
@@ -75,17 +75,21 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
 
   return (
     <MypageShell active="shop">
-      <div className="mp-section-head">
+      <div className="mp-section-head mp-head-wrap">
         <h1 className="mp-section-title">
           <span className="icon-pill">🎀</span> {cast.nickname || "（名前なし）"}
         </h1>
-        <span style={{ display: "inline-flex", gap: 14 }}>
+        <span className="mp-head-links">
           <Link href="/shop" className="mp-more">
             ‹ キャラの一覧
           </Link>
-          <Link href={`/sellers/${cast.id}`} className="mp-more">
-            公開中のページを見る →
-          </Link>
+          {SHOP_CAST_HOLD ? (
+            <span className="mp-more is-muted">まだ公開されていません</span>
+          ) : (
+            <Link href={`/sellers/${cast.id}`} className="mp-more">
+              公開中のページを見る →
+            </Link>
+          )}
         </span>
       </div>
       {!kycOk && (
