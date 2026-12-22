@@ -178,19 +178,48 @@ test.describe("店舗プラン", () => {
         title: "ログインのメールアドレスを替える",
         reason: next,
         confirm: "替える",
-        done: /ログインのメールアドレスを替えました/,
+        done: /ログインのメールアドレスを替えました。次のログインから新しいアドレスを使います。前のアドレスにも知らせを送ります。/,
       });
     } finally {
       await adm.ctx.close();
     }
     const { data } = await admin().auth.admin.getUserById(owner.id);
     expect(data.user?.email).toBe(next);
-    const logs = await sql<{ action: string }>(`select action from public.audit_logs where target_id = ${lit(owner.id)} and action like 'shop.email%'`);
-    expect(logs.map((l) => l.action)).toEqual(["shop.email_change"]);
+    // 替える前（try）と替えたあと（email_change）を分けて残す。替えられなかったときに「替えました」が残らないように（#48 の点検 P2）
+    const logs = await sql<{ action: string }>(
+      `select action from public.audit_logs where target_id = ${lit(owner.id)} and action like 'shop.email%' order by created_at, id`,
+    );
+    expect(logs.map((l) => l.action)).toEqual(["shop.email_change_try", "shop.email_change"]);
     // 前のアドレスに「変更しました」を知らせる（応答のあとに送るので、少し待つ）
     await expect
       .poll(async () => (await sql<{ n: number }>(`select count(*)::int as n from public.mail_outbox where to_address = ${lit(owner.email)} and kind = 'shop.email_change'`))[0]?.n)
       .toBe(1);
+  });
+
+  test("店舗の印（0034）を付けた出品者が店舗プランに申し込んで却下されたら、ユーザーの詳細で印を外せる（付け直しはできない。#48 の点検 P1）", async ({ browser }) => {
+    const seller = await freshUser("e-shop-rej", { role: "seller" });
+    const a = await cast("admin");
+    await sql(`
+      update public.profiles set is_shop = true where id = ${lit(seller.id)};
+      insert into public.shops (user_id, name, rep_name, address, phone, email, payee_name, status, created_via, decided_at, decided_by, review_note)
+      values (${lit(seller.id)}, ${lit(`試験の店 ${rid()}`)}, ${lit(SHOP_INFO.rep)}, ${lit(SHOP_INFO.address)}, ${lit(SHOP_INFO.phone)},
+              ${lit(`shop-${rid()}@example.test`)}, ${lit(SHOP_INFO.payee)}, 'rejected', 'apply', now(), ${lit(a.id)}, '書類が足りません');
+    `);
+    const adm = await adminPage(browser);
+    try {
+      await adm.page.goto(`${BASE_URL}/admin/users/${seller.id}`);
+      const card = adm.page.locator(".chart-card").filter({ has: adm.page.locator(".card-title", { hasText: /販売手数料$/ }) });
+      await expect(card.getByText("店舗プランの申込みはお断り済みです。", { exact: false })).toBeVisible();
+      await act(adm.page, card, { button: "店舗の印を外す", title: "の店舗の印を外す", confirm: "外す", done: "店舗の印を外しました。" });
+      const [p] = await sql<{ is_shop: boolean }>(`select is_shop from public.profiles where id = ${lit(seller.id)}`);
+      expect(p.is_shop).toBe(false);
+      // 外したあとは付け直せない（店舗にするのは、申込みと承認の道だけ）
+      await adm.page.reload();
+      await expect(card.getByRole("button", { name: "店舗にする", exact: true })).toHaveCount(0);
+      await expect(card.getByRole("link", { name: "店舗の画面へ" })).toBeVisible();
+    } finally {
+      await adm.ctx.close();
+    }
   });
 
   test("承認済みでも店の印が外れている（DB の shop_ok が false）ときは、店舗の画面を押せない画面にせず理由を出す", async ({ page, context }) => {

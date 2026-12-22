@@ -543,6 +543,12 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
                           and c.confrelid = 'public.profiles'::regclass and c.confdeltype = 'r' and c.conkey = array[(select attnum from pg_attribute where attrelid = 'public.shop_casts'::regclass and attname = 'cast_id')]::smallint[])
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_casts_limit()')) not like '%shop_not_approved%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_failed%'
+         -- 再点検（Codex）の直し: メールの変更の記録は、替える前（try）・替えたあと（email_done）・失敗の3つ。
+         --   却下・取り消しの店の印は admin_set_shop で外せる。注文の作成は購入者の profile を for share で読む（承認とぶつける）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_change_try%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_done%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%''rejected'', ''revoked''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) !~ 'from public\.profiles where id = p_buyer for share;'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_approve_shop(uuid,uuid)')) not like '%open_orders%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%shop_casts%'
          or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_shop()') and pg_get_function_result(oid) like '%shop_ok boolean%') then 'NG'
