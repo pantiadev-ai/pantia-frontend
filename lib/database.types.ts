@@ -2797,7 +2797,7 @@ export type Database = {
         }
       }
       my_threads: {
-        Args: never
+        Args: { p_as?: string }
         Returns: {
           as_id: string
           as_name: string | null

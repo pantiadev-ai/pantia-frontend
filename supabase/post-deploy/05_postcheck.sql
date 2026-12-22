@@ -997,19 +997,28 @@ select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast
                        or not coalesce((select 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure(f.sig)), false)
                        or has_function_privilege('anon', f.sig, 'EXECUTE')
                        or not has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
-       when (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads()')) not like '%acting_ids%'
-         or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_threads()') and pg_get_function_result(oid) like '%as_id uuid, as_name text%')
+       when to_regprocedure('public.my_threads()') is not null
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%acting_ids%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%acts_for(p_as)%'
+         or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_threads(uuid)') and pg_get_function_result(oid) like '%as_id uuid, as_name text%')
+         or has_function_privilege('anon', 'public.my_threads(uuid)', 'EXECUTE')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%shop_ok%' then 'NG'
        -- 再点検 #49（一括の申請の名義・退会・ロール・利用停止のキャラの取り消し）
        when (select count(*) from information_schema.columns
-             where table_schema = 'public' and table_name = 'payouts' and column_name in ('shop_name', 'shop_payee_name')) <> 2
+             where table_schema = 'public' and table_name = 'payouts' and column_name in ('shop_name', 'shop_payee_name')) <> 2 then 'NG'
+       -- 列があると分かってから権限を見る（列が無いと has_column_privilege が止まる）
+       when has_column_privilege('authenticated', 'public.payouts', 'shop_name', 'SELECT')
          or has_column_privilege('authenticated', 'public.payouts', 'shop_payee_name', 'SELECT')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%shop_payee_name%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%from public.shops where user_id = v_uid for share%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.withdraw_internal(uuid,uuid,text,boolean)')) not like '%shop_casts%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_can_leave(uuid)')) not like '%shop_role%'
          or has_function_privilege('authenticated', 'public.seller_can_leave(uuid)', 'EXECUTE')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')) not like '%seller_active(%' then 'NG'
        else 'OK' end,
-  -- 店の振込申請の件数（記録。行の中身は読まない）
-  '店の一括の振込申請 ' || coalesce((select count(*)::text from public.payouts p where p.shop_name is not null), '?') || ' 件'
+  -- 店の一括の振込申請の件数（記録。行の中身は読まない）。0040 の前でも止まらないように、列があるときだけ文にしてから流す
+  '店の一括の振込申請: ' || coalesce((xpath('/row/c/text()', query_to_xml(
+    case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'payouts' and column_name = 'shop_name')
+         then 'select count(*)::text || '' 件'' as c from public.payouts where shop_name is not null'
+         else 'select ''0040 が未適用'' as c' end, false, true, '')))[1]::text, '?')
 order by no;

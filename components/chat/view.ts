@@ -87,6 +87,17 @@ export function threadsByAs<T extends { asId: string | null; asName: string | nu
   return { as, rows: rows.filter((r) => (as === AS_OWN ? !r.asName : !!r.asName && r.asId === as)) };
 }
 
+/** キャラで絞ったときの一覧。DB で絞って読んだ物（my_threads(p_as)。店全体の新しい200件で切られない）が、
+    そのキャラの物ならそれを使い、空なら「まだ無い」と言える（settled）。読むまでは手元の一覧から絞った物を出し、「無い」とは言わない */
+export function castThreadRows<T>(
+  picked: readonly T[],
+  fetched: { as: string; rows: readonly T[] } | null,
+  as: string,
+): { rows: T[]; settled: boolean } {
+  if (fetched && fetched.as === as) return { rows: [...fetched.rows], settled: true };
+  return { rows: [...picked], settled: false };
+}
+
 /** 開いている会話の今の状態（loadLatest が返す）。相手の既読時刻と交渉中。
     Realtime が切れている間の変化も、つなぎ直し・読み直しのときにこれで拾う */
 export function threadStateOf(

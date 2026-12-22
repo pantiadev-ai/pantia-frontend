@@ -394,6 +394,7 @@ declare
   v_n       integer := 0;
   v_balance integer;
   v_id      uuid := gen_random_uuid();
+  v_shop    public.shops;
 begin
   if v_uid is null or not public.shop_ok(v_uid)
      or not exists (select 1 from public.profiles p where p.id = v_uid and p.role = 'seller' and p.status = 'active') then
@@ -401,6 +402,13 @@ begin
   end if;
   -- 同じ店の申請を1本ずつ通す（request_payout と同じ鍵）
   perform pg_advisory_xact_lock(hashtext('pantia.payout:' || v_uid::text));
+  -- 店の行を押さえてから、承認済みかをもう一度見る（鍵を待つ間に取り消し・申し込み直しが済んでいたら断る）。
+  -- 申請に残す店名と名義も、押さえたこの行の物。押さえている間は、取り消し・申し込み直し・承認の書き換えは待つ（for share）。
+  -- 鍵の順は「申請の鍵 → 店の行」。取り消し・承認・申込み・キャラの上限の確かめは店の行だけを取るので、輪にならない（再点検 #49 の2回目）
+  select * into v_shop from public.shops where user_id = v_uid for share;
+  if not found or v_shop.status <> 'approved' or not public.shop_ok(v_uid) then
+    raise exception 'pantia:not_allowed' using errcode = '42501';
+  end if;
   select * into v_set from public.site_settings where id;
   select * into v_bank from public.bank_accounts where user_id = v_uid;
   if not found then
@@ -432,9 +440,8 @@ begin
   end if;
   insert into public.payouts (id, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana,
                               shop_name, shop_payee_name)
-  select v_id, v_uid, p_amount, v_set.payout_fee, p_amount - v_set.payout_fee, v_bank.bank_name, v_bank.branch_name,
-         v_bank.account_type, v_bank.account_number, right(v_bank.account_number, 4), v_bank.holder_kana, s.name, s.payee_name
-  from public.shops s where s.user_id = v_uid;
+  values (v_id, v_uid, p_amount, v_set.payout_fee, p_amount - v_set.payout_fee, v_bank.bank_name, v_bank.branch_name,
+          v_bank.account_type, v_bank.account_number, right(v_bank.account_number, 4), v_bank.holder_kana, v_shop.name, v_shop.payee_name);
   insert into public.ledger_entries (user_id, kind, amount, payout_id, note)
   values (v_uid, 'payout', -p_amount, v_id, left('振込申請（' || v_bank.bank_name || '）', 100));
   perform public.audit(v_uid, 'payout.request', 'payout', v_id::text,
@@ -796,10 +803,12 @@ $$;
 revoke all on function public.set_thread_negotiating(uuid, boolean) from public, anon, authenticated;
 grant execute on function public.set_thread_negotiating(uuid, boolean) to authenticated;
 
--- 会話の一覧（0015。戻りの形が変わるので作り直す）。as_id はこの会話での自分の側、as_name は店がキャラとして持つ会話のキャラの呼び名
--- （自分の会話なら null）。未読・ミュート・相手の既読は自分の側で見る。RLS のまま読む（invoker）
+-- 会話の一覧（0015。戻りの形と引数が変わるので作り直す）。as_id はこの会話での自分の側、as_name は店がキャラとして持つ会話のキャラの呼び名
+-- （自分の会話なら null）。未読・ミュート・相手の既読は自分の側で見る。RLS のまま読む（invoker）。
+-- p_as を渡すと、その出品者（本人か店のキャラ。acts_for）の側の会話だけに絞ってから200件で切る（店の「キャラで絞る」。
+-- 店全体の新しい200件で、そのキャラの会話が切れないように）。acts_for でない id なら0件。引数なしは今までどおり（my_unread_messages も）
 drop function public.my_threads();
-create function public.my_threads()
+create function public.my_threads(p_as uuid default null)
 returns table (
   thread_id uuid, other_id uuid, other_name text, other_avatar text, other_role text, other_last_seen timestamptz,
   other_verified boolean, last_message_at timestamptz, preview text, unread integer, muted boolean, other_read_at timestamptz,
@@ -833,12 +842,13 @@ as $$
   ) s
   left join public.profiles o on o.id = case when s.as_buyer then t.seller_id else t.buyer_id end
   left join public.profiles a on a.id = s.me and s.me <> (select auth.uid())
-  where t.seller_id in (select public.acting_ids()) or t.buyer_id = (select auth.uid())
+  where (t.seller_id in (select public.acting_ids()) or t.buyer_id = (select auth.uid()))
+    and (p_as is null or (t.seller_id = p_as and public.acts_for(p_as)))
   order by t.last_message_at desc
   limit 200;
 $$;
-revoke all on function public.my_threads() from public, anon;
-grant execute on function public.my_threads() to authenticated;
+revoke all on function public.my_threads(uuid) from public, anon;
+grant execute on function public.my_threads(uuid) to authenticated;
 
 -- 店がキャラとして、注文のある購入者との会話を開く（open_thread の出品者の側と同じ決まり。会話が無ければ作る）
 create or replace function public.shop_open_thread(p_cast uuid, p_buyer uuid)

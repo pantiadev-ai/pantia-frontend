@@ -34,6 +34,11 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const rows = (data ?? []).map(toThreadRow);
   const empty = listEmpty(viewer.role);
   const shopCasts = await threadListCasts(viewer);
+  // 店のキャラで絞って開いたときは、そのキャラの会話を DB の側で絞って読む（店全体の新しい200件で切られないように）
+  const asCast = initialAs && shopCasts.some((c) => c.id === initialAs) ? initialAs : null;
+  const asRes = asCast ? await supabase.rpc("my_threads", { p_as: asCast }) : null;
+  if (asRes?.error) console.error("[messages] my_threads as", asRes.error.code);
+  const initialAsRows = asRes && !asRes.error ? (asRes.data ?? []).map(toThreadRow) : null;
 
   return (
     <div className="pg-chat">
@@ -47,6 +52,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
           showPresence={settings.showPresence}
           initialAs={initialAs}
           shopCasts={shopCasts}
+          initialAsRows={initialAsRows}
         />
         <main className="chat-main chat-placeholder">
           <div className="chat-placeholder-icon" aria-hidden="true">

@@ -1,7 +1,7 @@
 /* 会話の一覧の行の変換（my_threads の1行 → 画面の形） */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AS_OWN, sideOf, threadsByAs, threadStateOf, toThreadRow } from "../../components/chat/view.ts";
+import { AS_OWN, castThreadRows, sideOf, threadsByAs, threadStateOf, toThreadRow } from "../../components/chat/view.ts";
 
 const base = {
   thread_id: "00000000-0000-4000-8000-000000000001",
@@ -109,4 +109,16 @@ test("店舗あて（own）は、キャラの印の無い会話だけ", () => {
 test("一覧に出ているキャラは、店のキャラの一覧に無くても絞れる（読み込みに失敗したとき）", () => {
   const r = threadsByAs(rowsAs, C2, new Set());
   assert.deepEqual(r.rows.map((x) => x.threadId), ["t2"]);
+});
+
+// キャラで絞ったときは、DB で絞って読んだ一覧（my_threads(p_as)）を使う。読むまでは「無い」と言わない
+test("DB で絞って読んだ一覧があれば、それを使い、空なら「無い」と言える", () => {
+  const fetched = { as: C1, rows: [] as { threadId: string }[] };
+  assert.deepEqual(castThreadRows([{ threadId: "t1" }], fetched, C1), { rows: [], settled: true });
+});
+
+test("まだ読んでいない（別のキャラの物しか無い）ときは、手元の一覧から絞った物で、まだ「無い」と言わない", () => {
+  const fetched = { as: C2, rows: [{ threadId: "t2" }] };
+  assert.deepEqual(castThreadRows([], fetched, C1), { rows: [], settled: false });
+  assert.deepEqual(castThreadRows([{ threadId: "t1" }], null, C1), { rows: [{ threadId: "t1" }], settled: false });
 });

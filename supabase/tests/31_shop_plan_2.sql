@@ -95,7 +95,7 @@ declare
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; lo uuid; ls uuid; ls2 uuid;
   o1 uuid; o2 uuid; o3 uuid; o4 uuid; o5 uuid; os uuid; os2 uuid; pid uuid; p1 text; cm text; v text; bb uuid; th uuid;
   m1 text; m2 text; m3 text; th2 uuid; em text;
-  ks uuid; kc uuid; ok1 uuid; ws uuid; wc uuid; ws2 uuid; wc2 uuid;
+  ks uuid; kc uuid; ok1 uuid; ws uuid; wc uuid; ws2 uuid; wc2 uuid; c3 uuid;
 begin
   -- 率・振込の額を決めておく（試験の終わりに全部取り消される）
   update public.site_settings set fee_rate = 0.15, shop_fee_rate = 0.10, min_payout = 1000, payout_fee = 200, mail_order = true where id;
@@ -297,6 +297,14 @@ begin
     format('select as_id::text || %L || (as_name = (select public_name from public.profiles where id = %L))::text || %L || other_id::text || %L || (unread >= 1)::text from public.my_threads() where thread_id = %L',
       '/', c1, '/', '/', th), c1::text || '/true/' || bb::text || '/true');
   perform pg_temp.eq('S15g 店の未読のバッジにも入る', app1, 'authenticated', 'select (public.my_unread_messages() >= 1)::text', 'true');
+  -- キャラで絞った一覧は DB の側で絞る（店の会話が多くても、そのキャラの会話が切れて消えない）。読めないキャラなら0件
+  perform pg_temp.eq('S15g2 キャラで絞った一覧（p_as）には、そのキャラの会話だけ', app1, 'authenticated',
+    format('select count(*)::text || %L || bool_and(as_id = %L)::text from public.my_threads(%L)', '/', c1, c1), '1/true');
+  c3 := pg_temp.mkcast(app1, 'きゃらさん');
+  perform pg_temp.eq('S15g3 会話の無い自分のキャラで絞ると0件', app1, 'authenticated', format('select count(*)::text from public.my_threads(%L)', c3), '0');
+  perform pg_temp.eq('S15g4 よその店は、そのキャラで絞っても0件', other, 'authenticated', format('select count(*)::text from public.my_threads(%L)', c1), '0');
+  perform pg_temp.eq('S15g5 購入者が相手のキャラで絞っても、自分の会話は出さない（出品者の側で絞る物）', bb, 'authenticated', format('select count(*)::text from public.my_threads(%L)', c1), '0');
+  perform pg_temp.eq('S15g6 絞らなければ今までどおり（引数なし）', app1, 'authenticated', format('select count(*)::text from public.my_threads() where thread_id = %L', th), '1');
   m2 := pg_temp.val(app1, 'authenticated', format('select public.send_message(%L, %L)::text', th, 'ありがとうございます'));
   perform pg_temp.chk('S15h 店はキャラとして返事ができる', m2 not like 'ERR%', m2);
   if m2 not like 'ERR%' then

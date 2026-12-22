@@ -295,6 +295,13 @@ test.describe("店舗プラン", () => {
     await expect(page).toHaveURL(new RegExp(`/messages\\?as=${castId}$`));
     await expect(page.getByLabel("キャラで絞る")).toHaveValue(castId);
     await expect(page.locator(`a.thread-item[href="/messages/${tid}"] .chat-as-tag`)).toHaveText(`🎀 ${castName}`);
+    // 会話の無いキャラで絞ると、ほかのキャラの会話は出さず「まだメッセージはありません。」
+    const quietName = `キャラ${rid()}`;
+    const quietId = await seedCast(owner, quietName);
+    await page.goto(`/messages?as=${quietId}`);
+    await expect(page.getByLabel("キャラで絞る")).toHaveValue(quietId);
+    await expect(page.locator(".thread-list").getByText("まだメッセージはありません。")).toBeVisible();
+    await expect(page.locator(`a.thread-item[href="/messages/${tid}"]`)).toHaveCount(0);
 
     // 5. よその店は、その会話を開けず、DB でも読めない
     const other = await freshUser("e-shop-chato", { role: "seller" });
