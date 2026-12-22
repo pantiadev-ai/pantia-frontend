@@ -1,7 +1,7 @@
 -- 31 店舗プランの第2段（0040）
 -- 第1段（0037）で止めていた店のキャラの公開を始め、注文・売上・入金を店舗で扱えるようにする。
 -- 決まり:
---   ・止めを外す（shop_cast_held は false。止めの trigger と式は残す）
+--   ・止めを外す（shop_cast_held は使えない店のキャラだけ true。承認済みの店のキャラは人前に出す。止めの trigger と式は残す）
 --   ・店はキャラの注文を読み、発送の準備・発送・取り消しができる（acts_for）。よその店・ほかの人はできない
 --     お届け先は今の出品者と同じ範囲（代理配送でない・支払い済み〜発送済み）だけ。代理配送の注文では見えない
 --     店が操作したことは監査ログに actor＝店舗のユーザーで残す（shop.order_prepare・shop.order_ship・order.seller_cancel）
@@ -14,6 +14,9 @@
 --   ・店のキャラとのメッセージ: 店はキャラとして会話を読み、返事をする（送った人はキャラ・打った人は監査ログ）。キャラあてのお知らせも読める。
 --     よその店・ふつうの出品者・審査中の店・取り消した店は読めず送れない。購入者の側は今までどおり。店は自分のキャラをフォローできない。
 --     キャラあてのメールは使える店のアドレスへだけ
+--   ・再点検（#49）: 承認済みの店は request_payout を使えない（一括の申請だけ）。一括の申請には、申請の時の店名と名義を残す。
+--     店は、キャラの取引中の注文・残高があると退会できない。承認済みの店は購入者へロールを替えられない。
+--     利用停止のキャラの注文は店も取り消せない。取り消した店・退会した店のキャラのプロフィールは人前に出さない
 create function pg_temp.apply(p_phone text default '0312345678') returns text language sql as $f$
   select format('select public.shop_apply(%L, %L, %L, %L, %L, %L)', 'テスト店', '代表 太郎', '東京都千代田区1-1', p_phone, 'shop@example.test', 'テストテン');
 $f$;
@@ -92,6 +95,7 @@ declare
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; lo uuid; ls uuid; ls2 uuid;
   o1 uuid; o2 uuid; o3 uuid; o4 uuid; o5 uuid; os uuid; os2 uuid; pid uuid; p1 text; cm text; v text; bb uuid; th uuid;
   m1 text; m2 text; m3 text; th2 uuid; em text;
+  ks uuid; kc uuid; ok1 uuid; ws uuid; wc uuid; ws2 uuid; wc2 uuid;
 begin
   -- 率・振込の額を決めておく（試験の終わりに全部取り消される）
   update public.site_settings set fee_rate = 0.15, shop_fee_rate = 0.10, min_payout = 1000, payout_fee = 200, mail_order = true where id;
@@ -376,6 +380,58 @@ begin
   perform pg_temp.eq('S15zx キャラあてのお知らせのメールは、店舗のアドレスへ', null, 'service_role',
     format('select count(*)::text from public.claim_mail_batch(200) where user_id = %L and email = %L and title = %L', c1, em, '試験の注文'), '1');
 
+  -- 再点検（#49）: 一括の申請・退会・ロールの変更・利用停止のキャラ -----------------------------------------------------
+  perform pg_temp.eq('S16 一括の申請に、申請の時の店名と振込先の名義を残す', null, 'postgres',
+    format('select shop_name || %L || shop_payee_name from public.payouts where id = %L', '/', pid), 'テスト店/テストテン');
+  -- 本人確認済みの店も、request_payout で店の残高だけを申請できない（キャラのマイナスを飛ばさない）
+  ks := pg_temp.mkuser('かくにんずみのみせ', 'seller');
+  perform pg_temp.run(ks, 'authenticated', pg_temp.apply());
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_approve_shop', adm::text, ks::text));
+  kc := pg_temp.mkcast(ks, 'かくにんきゃら');
+  insert into public.ledger_entries (user_id, kind, amount, note) values (ks, 'adjustment', 10000, '試験'), (kc, 'adjustment', -3000, '試験');
+  perform pg_temp.run(ks, 'authenticated',
+    format('insert into public.bank_accounts (bank_name, branch_name, account_type, account_number, holder_kana) values (%L, %L, %L, %L, %L)',
+      'テスト銀行', '本店', 'ordinary', '7654321', 'テストテン'));
+  perform pg_temp.ng('S16b 本人確認済みの承認済みの店も request_payout は使えない（一括の申請だけ）', ks, 'authenticated', 'select public.request_payout(10000)', 'not_allowed');
+  perform pg_temp.eq('S16c 断ったので申請は無い', null, 'postgres', format('select count(*)::text from public.payouts where user_id = %L', ks), '0');
+  perform pg_temp.ng('S16d 一括の申請は、キャラのマイナスを引いた 7,000 より多くは申請できない', ks, 'authenticated', 'select public.shop_request_payout(7001)', 'over_balance');
+  -- 利用停止のキャラの注文は、店も取り消せない（発送と同じ）
+  ok1 := pg_temp.buy(pg_temp.cast_listing(ks, kc));
+  update public.profiles set status = 'suspended' where id = kc;
+  perform pg_temp.ng('S16e 利用停止のキャラの注文は、店も取り消せない', ks, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', ok1, '在庫切れ', pg_temp.shown(ok1)), 'bad_state');
+  perform pg_temp.eq('S16f 注文はそのまま', null, 'postgres', format('select status from public.orders where id = %L', ok1), 'paid');
+  update public.profiles set status = 'active' where id = kc;
+  perform pg_temp.ok('S16g 利用中に戻れば取り消せる', ks, 'authenticated',
+    format('select public.seller_cancel_order_shown(%L, %L, %L::jsonb)', ok1, '在庫切れ', pg_temp.shown(ok1)));
+  -- 承認済みの店は、購入者へロールを替えられない（キャラの注文と入金を扱えなくなるため）
+  perform pg_temp.ng('S16h 承認済みの店は、購入者へのロールの変更を申し込めない', other, 'authenticated',
+    format('select public.request_role_change(%L)', '購入だけにしたい'), 'shop_role');
+  perform pg_temp.eq('S16i 申込みは残らない', null, 'postgres', format('select count(*)::text from public.role_change_requests where user_id = %L', other), '0');
+  -- 店は、キャラの取引中の注文・残高があると退会できない
+  ws := pg_temp.mkuser('たいかいのみせ', 'seller', 'unsubmitted');
+  perform pg_temp.run(ws, 'authenticated', pg_temp.apply());
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_approve_shop', adm::text, ws::text));
+  wc := pg_temp.mkcast(ws, 'たいかいきゃら');
+  perform pg_temp.buy(pg_temp.cast_listing(ws, wc));
+  perform pg_temp.ng('S16j 店は、キャラの取引中の注文があると退会できない', null, 'postgres',
+    format('select public.withdraw_internal(%L, null, %L, false)::text', ws, '試験'), 'open_orders');
+  perform pg_temp.ng('S16k 運営の強制の退会でも同じ', null, 'postgres',
+    format('select public.withdraw_internal(%L, %L, %L, true)::text', ws, adm, '試験'), 'open_orders');
+  ws2 := pg_temp.mkuser('たいかいのみせに', 'seller', 'unsubmitted');
+  perform pg_temp.run(ws2, 'authenticated', pg_temp.apply());
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_approve_shop', adm::text, ws2::text));
+  wc2 := pg_temp.mkcast(ws2, 'たいかいきゃらに');
+  insert into public.ledger_entries (user_id, kind, amount, note) values (wc2, 'adjustment', 500, '試験');
+  perform pg_temp.ng('S16l 店は、キャラに売上の残高があると退会できない', null, 'postgres',
+    format('select public.withdraw_internal(%L, null, %L, false)::text', ws2, '試験'), 'balance_left');
+  perform pg_temp.eq('S16m 退会の前は、キャラのプロフィールは人前に出る', null, 'anon', format('select count(*)::text from public.profiles where id = %L', wc2), '1');
+  perform pg_temp.ok('S16n 運営の強制の退会なら退会できる（残高は運営が扱う）', null, 'postgres',
+    format('select public.withdraw_internal(%L, %L, %L, true)::text', ws2, adm, '試験'));
+  perform pg_temp.eq('S16o 退会した店のキャラのプロフィールは、匿名にも購入者にも出さない', null, 'postgres',
+    format('select %L || %L || %L', pg_temp.val(null, 'anon', format('select count(*)::text from public.profiles where id = %L', wc2)), '/',
+      pg_temp.val(b1, 'authenticated', format('select count(*)::text from public.profiles where id = %L', wc2))), '0/0');
+
   -- 取り消した店 ---------------------------------------------------------------------------
   perform pg_temp.ok('S14 運営が店を取り消す', null, 'service_role', pg_temp.adm_sql('admin_revoke_shop', adm::text, app1::text, '規約違反'));
   perform pg_temp.eq('S14b 取り消した店はキャラの注文を読めない', app1, 'authenticated', format('select count(*)::text from public.orders where id = %L', o2), '0');
@@ -401,4 +457,10 @@ begin
   update public.notifications set mailed_at = null where user_id = oc1 and title = '試験の注文その3';
   perform pg_temp.eq('S14n よその店のキャラあては今までどおり店のアドレスへ', null, 'service_role',
     format('select count(*)::text from public.claim_mail_batch(200) where user_id = %L and email = %L', oc1, (select email from auth.users where id = other)), '1');
+  -- 取り消した店のキャラのプロフィールは人前に出さない（seller_is_public と同じ。よその店のキャラは今までどおり）
+  perform pg_temp.eq('S14o 取り消した店のキャラのプロフィールは匿名に見えない', null, 'anon', format('select count(*)::text from public.profiles where id = %L', c1), '0');
+  perform pg_temp.eq('S14p 購入者にも見えない', b1, 'authenticated', format('select count(*)::text from public.profiles where id = %L', c1), '0');
+  perform pg_temp.eq('S14q 取り消した店のキャラは止めの対象（出品・つぶやき・カートを断る）', null, 'postgres', format('select public.shop_cast_held(%L)::text', c1), 'true');
+  perform pg_temp.eq('S14r よその店のキャラは今までどおり見える', null, 'anon', format('select count(*)::text from public.profiles where id = %L', oc1), '1');
+  perform pg_temp.eq('S14s 個人の出品者も今までどおり', null, 'anon', format('select count(*)::text from public.profiles where id = %L', solo), '1');
 end $t$;

@@ -71,6 +71,22 @@ export function sideOf(t: { buyer_id: string; seller_id: string }, viewerId: str
   return t.buyer_id === viewerId ? viewerId : t.seller_id;
 }
 
+/** 「キャラで絞る」の「店舗あての会話」（店舗そのものの会話） */
+export const AS_OWN = "own";
+
+/** 会話の一覧を「キャラで絞る」（/messages?as=<キャラの id>）。as は ""（すべて）・AS_OWN（店舗あて）・キャラの id。
+    キャラの id は、店のキャラ（castIds）か一覧に出ているキャラのときだけ効く（会話が無ければ空。ほかのキャラの会話は出さない）。
+    ほかの値は「すべて」として扱う。絞るのは画面の上だけ（読める範囲は RLS） */
+export function threadsByAs<T extends { asId: string | null; asName: string | null }>(
+  rows: readonly T[],
+  as: string,
+  castIds: ReadonlySet<string>,
+): { as: string; rows: T[] } {
+  const known = as === AS_OWN || castIds.has(as) || rows.some((r) => !!r.asName && r.asId === as);
+  if (as === "" || !known) return { as: "", rows: [...rows] };
+  return { as, rows: rows.filter((r) => (as === AS_OWN ? !r.asName : !!r.asName && r.asId === as)) };
+}
+
 /** 開いている会話の今の状態（loadLatest が返す）。相手の既読時刻と交渉中。
     Realtime が切れている間の変化も、つなぎ直し・読み直しのときにこれで拾う */
 export function threadStateOf(

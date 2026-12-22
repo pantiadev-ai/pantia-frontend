@@ -23,7 +23,7 @@ import { ORDER_STATUS } from "@/lib/labels";
 import { consentState } from "@/lib/message-consent";
 import { isUuid } from "@/lib/search";
 import { avatarImage, listingImage } from "@/lib/storage";
-import { getActingIds, getCastProfile } from "@/lib/shop";
+import { getActingIds, getCastProfile, threadListCasts } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 import "@/styles/chat.css";
 import "@/components/chat/chat-extra.css";
@@ -139,6 +139,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   }));
   const muted = isSeller ? t.seller_muted : t.buyer_muted;
   const threads = (threadsRes.data ?? []).map(toThreadRow);
+  const shopCasts = await threadListCasts(viewer);
   const empty = listEmpty(viewer.role);
 
   // 送れないときの理由（DB でも断られるが、先に分かる物は欄の代わりに案内を出す）
@@ -187,7 +188,14 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
       <ChatHeaderBar viewer={viewer} />
       <div className="chat-layout is-room">
         <NegotiatingProvider initial={!!t.negotiating}>
-          <ThreadList initial={threads} activeId={tid} emptyText={empty.text} emptyLink={empty.link} showPresence={settings.showPresence} />
+          <ThreadList
+            initial={threads}
+            activeId={tid}
+            emptyText={empty.text}
+            emptyLink={empty.link}
+            showPresence={settings.showPresence}
+            shopCasts={shopCasts}
+          />
 
           <main className="chat-main">
             <div className="chat-header">

@@ -1,7 +1,8 @@
 -- 0040 shop plan 2 — 店舗プランの第2段（店のキャラの公開を始め、注文・売上・入金を店舗で扱う。2026-12-22）
 --
 -- 第1段（0037）で作った店舗とキャラの上に、次を足す:
---   1. 止めを外す: shop_cast_held を false にする（0037 の 3b。trigger と式は残すので、また止めるときはここを true の式に戻す）
+--   1. 止めを外す: shop_cast_held を「使えない店（取り消し・退会）のキャラだけ true」にする（0037 の 3b。trigger と式は残す。
+--      承認済みの店のキャラは人前に出し、取り消した店・退会した店のキャラはプロフィール・出品・つぶやきを人前に出さない。再点検 #49）
 --   2. 注文の RLS: 出品者の読み（orders_party_read）とお届け先（order_addresses_seller）を acting_ids に。
 --      お届け先は今の出品者と同じ範囲（代理配送でない・支払い済み〜発送済み）。代理配送の注文では店にも見せない
 --   3. 注文の操作: prepare_order・ship_order・prepare_shipment・ship_shipment・seller_cancel_order_run・seller_order_money を
@@ -10,7 +11,8 @@
 --      呼んだ人にし、detail に出品者を残す）
 --   4. 手数料の率: seller_fee_rate（0034）を作り直し、承認済みの店のキャラにも店の率を返す（引数と返り値は同じ）
 --   5. 売上と入金: shop_sales（キャラ別の売上と残高）・shop_request_payout（キャラの残高を店の台帳へまとめて、店の口座へ申請）。
---      台帳の種類に shop_sweep を足す。キャラは自分では request_payout を使えない
+--      台帳の種類に shop_sweep を足す。キャラと承認済みの店は request_payout を使えない（店は一括の申請だけ。キャラのマイナスを飛ばさない）。
+--      一括の申請には、申請の時の店名と振込先の名義を残す（payouts.shop_name・shop_payee_name。運営の画面は申請の時の物で照らす）
 --   6. 店は自分のキャラの商品をカート・お気に入りに入れられない（cart_own_insert・favorites_own_insert）
 --   7. 店はキャラのつぶやきに付いたコメントを消せる（post_comments_delete）
 --   8. 店舗プランの申込みが届いたら、運営あてに知らせを1通積む（0039 の enqueue_admin_mail。個人情報は書かない）
@@ -18,6 +20,9 @@
 --      send_message・mark_thread_read・set_thread_muted・toggle_message_heart・set_thread_negotiating・my_threads・file_report を acting_ids に。
 --      購入者の側は auth.uid() のまま）。店から会話を開く shop_open_thread。店は自分のキャラをフォローできない（follows_insert）。
 --      キャラあてのメールは、使える店（shop_ok）のアドレスへだけ送る（claim_mail_batch）
+--
+--  10. 店の退会とロール（再点検 #49）: 店は、キャラの取引中の注文・残高があると退会できない（withdraw_internal。0038 の版から）。
+--      承認済みの店は購入者へロールを替えられない（seller_can_leave が shop_role）。利用停止のキャラの注文は店も取り消せない（3 の seller_cancel_order_run）
 --
 -- 変えない物: 月額の料金（サイトの外で請求）。
 
@@ -31,7 +36,8 @@ stable
 security definer
 set search_path = ''
 as $$
-  select false;
+  -- 店のキャラで、その店が使えない（取り消し・退会・is_shop を外した）ときだけ止める
+  select exists (select 1 from public.shop_casts c where c.cast_id = p_user and not public.shop_ok(c.shop_id));
 $$;
 revoke all on function public.shop_cast_held(uuid) from public;
 grant execute on function public.shop_cast_held(uuid) to anon, authenticated, service_role;
@@ -224,9 +230,10 @@ begin
   if p_shown is not null and jsonb_typeof(p_shown) <> 'object' then
     raise exception 'pantia:bad_request' using errcode = '22023';
   end if;
-  -- 本人か、承認済みの店でそのキャラを持っている人の注文だけ（ほかは入金前などと同じく bad_state）
+  -- 本人か、承認済みの店でそのキャラを持っている人の注文だけ（ほかは入金前などと同じく bad_state）。
+  -- 出品者（キャラ）が利用停止なら、発送と同じく断る（再点検 #49）
   select o2.seller_id into v_seller from public.orders o2 where o2.id = p_order;
-  if v_seller is null or not public.acts_for(v_seller) then
+  if v_seller is null or not public.acts_for(v_seller) or not public.seller_active(v_seller) then
     raise exception 'pantia:bad_state';
   end if;
   -- 同じ箱の注文を先に押さえる（箱ごとに一列にする。5回目の再点検 P2）。その出品者の箱だけ。
@@ -361,6 +368,11 @@ $$;
 revoke all on function public.shop_sales() from public, anon;
 grant execute on function public.shop_sales() to authenticated;
 
+-- 一括の申請の、申請の時の店名と振込先の名義（運営の画面で口座の名義と照らす。今の shops の行は申し込み直しで替わるため）。
+-- 個人の申請は null。画面の利用者には列を渡さない（payouts の列の GRANT に足さない）
+alter table public.payouts add column if not exists shop_name text;
+alter table public.payouts add column if not exists shop_payee_name text;
+
 -- 一括の入金: キャラの残高を店の台帳へまとめ（shop_sweep。出と入の2行）、店の口座へ申請する
 --   決まりは request_payout（0004）と同じ（口座あり・申請中は1件まで・最低額以上・振込手数料より多い・残高以内・同じ店の申請を1本ずつ）。
 --   本人確認の代わりに、店の承認（shop_ok）を見る（店舗は運営が審査する。キャラの確認は店舗が行う）。
@@ -418,9 +430,11 @@ begin
   if p_amount > v_balance then
     raise exception 'pantia:over_balance';
   end if;
-  insert into public.payouts (id, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana)
-  values (v_id, v_uid, p_amount, v_set.payout_fee, p_amount - v_set.payout_fee, v_bank.bank_name, v_bank.branch_name,
-          v_bank.account_type, v_bank.account_number, right(v_bank.account_number, 4), v_bank.holder_kana);
+  insert into public.payouts (id, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana,
+                              shop_name, shop_payee_name)
+  select v_id, v_uid, p_amount, v_set.payout_fee, p_amount - v_set.payout_fee, v_bank.bank_name, v_bank.branch_name,
+         v_bank.account_type, v_bank.account_number, right(v_bank.account_number, 4), v_bank.holder_kana, s.name, s.payee_name
+  from public.shops s where s.user_id = v_uid;
   insert into public.ledger_entries (user_id, kind, amount, payout_id, note)
   values (v_uid, 'payout', -p_amount, v_id, left('振込申請（' || v_bank.bank_name || '）', 100));
   perform public.audit(v_uid, 'payout.request', 'payout', v_id::text,
@@ -431,7 +445,7 @@ $$;
 revoke all on function public.shop_request_payout(integer) from public, anon;
 grant execute on function public.shop_request_payout(integer) to authenticated;
 
--- 振込申請（0004 のまま。店のキャラは自分では申請しない＝店の一括の入金だけ）
+-- 振込申請（0004 のまま。店のキャラと承認済みの店は使えない＝店の一括の入金だけ。店がここで申請すると、キャラのマイナスの残高を飛ばせるため）
 create or replace function public.request_payout(p_amount integer)
 returns uuid
 language plpgsql
@@ -448,7 +462,7 @@ begin
   if v_uid is null or not exists (
     select 1 from public.profiles p
     where p.id = v_uid and p.role = 'seller' and p.status = 'active' and p.kyc_status = 'approved'
-  ) or exists (select 1 from public.shop_casts c where c.cast_id = v_uid) then
+  ) or exists (select 1 from public.shop_casts c where c.cast_id = v_uid) or public.shop_ok(v_uid) then
     raise exception 'pantia:not_allowed' using errcode = '42501';
   end if;
   -- 同じ人の申請を1本ずつ通す（残高の二重引きを止める）
@@ -976,3 +990,108 @@ as $$
 $$;
 revoke all on function public.claim_mail_batch(integer) from public, anon, authenticated;
 grant execute on function public.claim_mail_batch(integer) to service_role;
+
+-- -----------------------------------------------------------------------------
+-- 10. 店の退会とロール（再点検 #49）
+-- -----------------------------------------------------------------------------
+-- 退会の中身（0038 の withdraw_internal のまま。店なら、持っているキャラの取引中の注文と残高も見る。
+-- 運営の強制の退会（p_force）は、今までどおり残高だけを飛ばす。取引中の注文は飛ばさない）
+create or replace function public.withdraw_internal(p_user uuid, p_actor uuid, p_reason text, p_force boolean)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_p       public.profiles;
+  v_avatars text[];
+  v_listing text[];
+  v_post    text[];
+  v_videos  text[];
+  v_kyc     text[];
+begin
+  select * into v_p from public.profiles where id = p_user for update;
+  if not found or v_p.status = 'withdrawn' then
+    raise exception 'pantia:bad_state';
+  end if;
+  -- 店なら、持っているキャラの注文と残高も見る（退会すると店はキャラの発送・入金を扱えなくなるため。再点検 #49）
+  if exists (select 1 from public.orders o
+             where (o.seller_id = p_user or o.buyer_id = p_user
+                    or o.seller_id in (select c.cast_id from public.shop_casts c where c.shop_id = p_user))
+               and o.status in ('pending', 'paid', 'preparing', 'shipped')) then
+    raise exception 'pantia:open_orders';
+  end if;
+  if exists (select 1 from public.payouts p where p.user_id = p_user and p.status = 'requested') then
+    raise exception 'pantia:payout_open';
+  end if;
+  if not p_force and exists (
+    select 1 from public.ledger_entries e
+    where e.user_id = p_user or e.user_id in (select c.cast_id from public.shop_casts c where c.shop_id = p_user)
+    group by e.user_id
+    having sum(e.amount) <> 0
+  ) then
+    raise exception 'pantia:balance_left';
+  end if;
+
+  v_avatars := array_remove(array[v_p.avatar_path, v_p.cover_path], null) || coalesce(v_p.photo_paths, '{}');
+  select coalesce(array_agg(x), '{}') into v_listing
+  from public.listings l, unnest(l.image_paths) x where l.seller_id = p_user and l.sales_count = 0;
+  select coalesce(array_agg(x), '{}') into v_post
+  from public.posts po, unnest(po.image_paths) x where po.author_id = p_user;
+  -- 0038: 動画の最初のコマの絵（post-images）と、動画（post-videos）も消す対象に入れる
+  v_post := v_post || coalesce((select array_agg(po.video_poster_path) from public.posts po where po.author_id = p_user and po.video_poster_path is not null), '{}');
+  select coalesce(array_agg(po.video_path), '{}') into v_videos
+  from public.posts po where po.author_id = p_user and po.video_path is not null;
+  select coalesce(array_agg(x), '{}') into v_kyc
+  from public.kyc_applications k, unnest(k.document_paths) x where k.user_id = p_user;
+  update public.kyc_applications
+  set status = 'rejected', reject_reason = '退会', resubmit_allowed = false, decided_at = now(), decided_by = p_actor
+  where user_id = p_user and status in ('pending', 'reviewing');
+  update public.kyc_applications set document_paths = '{}', documents_purged_at = coalesce(documents_purged_at, now())
+  where user_id = p_user and (cardinality(document_paths) > 0 or documents_purged_at is null);
+
+  update public.listings set status = 'deleted' where seller_id = p_user and status <> 'deleted';
+  update public.listings set image_paths = '{}' where seller_id = p_user and sales_count = 0;
+  delete from public.posts where author_id = p_user;
+  delete from public.post_comments where author_id = p_user;
+  delete from public.post_likes where user_id = p_user;
+  delete from public.follows where follower_id = p_user or seller_id = p_user;
+  delete from public.favorites where user_id = p_user;
+  delete from public.cart_items where user_id = p_user;
+  delete from public.saved_addresses where user_id = p_user;
+  delete from public.bank_accounts where user_id = p_user;
+  delete from public.blocks where blocker_id = p_user or blocked_id = p_user;
+  delete from public.notifications where user_id = p_user;
+  update public.profiles
+  set status = 'withdrawn', nickname = '退会したユーザー', bio = '', avatar_path = null, cover_path = null, photo_paths = '{}',
+      occupation = null, age = null, height_cm = null, body_type = null, supported_options = '{}', ng_note = '',
+      accept_messages = false, notify_order = false, notify_message = false, notify_follow = false, notify_news = false,
+      notify_new_post = false, notify_new_listing = false
+  where id = p_user;
+  insert into public.user_sanctions (user_id, kind, reason, admin_id) values (p_user, 'withdraw', left(coalesce(p_reason, ''), 500), p_actor);
+  perform public.audit(coalesce(p_actor, p_user), 'user.withdraw', 'user', p_user::text,
+    jsonb_build_object('by_admin', p_actor is not null, 'reason', left(coalesce(p_reason, ''), 200)));
+  return jsonb_build_object('purge_paths', jsonb_build_object(
+    'avatars', to_jsonb(v_avatars), 'listing-images', to_jsonb(v_listing), 'post-images', to_jsonb(v_post), 'post-videos', to_jsonb(v_videos),
+    'kyc-documents', to_jsonb(v_kyc)));
+end;
+$$;
+revoke all on function public.withdraw_internal(uuid, uuid, text, boolean) from public, anon, authenticated;
+
+-- 出品者をやめられるか（0006 の seller_can_leave。承認済みの店は購入者へロールを替えられない：
+-- 替えると、店はキャラの注文・入金の画面を使えなくなるため。替えたいときは運営が店を取り消してから）
+create or replace function public.seller_can_leave(p_user uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+    when exists (select 1 from public.shops s where s.user_id = p_user and s.status = 'approved') then 'shop_role'
+    when exists (select 1 from public.orders o where o.seller_id = p_user and o.status in ('pending', 'paid', 'preparing', 'shipped')) then 'open_orders'
+    when exists (select 1 from public.payouts p where p.user_id = p_user and p.status = 'requested') then 'payout_open'
+    when coalesce((select sum(e.amount) from public.ledger_entries e where e.user_id = p_user), 0) <> 0 then 'balance_left'
+    else null end;
+$$;
+revoke all on function public.seller_can_leave(uuid) from public, anon, authenticated;

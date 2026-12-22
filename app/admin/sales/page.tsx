@@ -1,6 +1,7 @@
 /* 売上・振込管理（見本の panel-sales）。今月の数字・振込申請の処理（振込済み／却下）・台帳の手動の調整。
    口座番号の全桁は、申請中の振込を処理する確認の窓にだけ出す（一覧は下4桁）。
-   店舗（店舗プラン・0040）の一括の申請には「店舗」の印と、申込みの振込先の名義を出す（口座の名義と照らす）。 */
+   店舗（店舗プラン・0040）の一括の申請には「店舗」の印と、申請の時の店名・申込みの振込先の名義を出す（口座の名義と照らす）。
+   印と名義は申請ごとに残した列（payouts.shop_name・shop_payee_name）で出す。今の shops の行は申し込み直し・取り消しで替わるため使わない */
 import type { Metadata } from "next";
 import Link from "next/link";
 import ActionButton from "@/components/admin/ActionButton";
@@ -35,7 +36,7 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
   const service = createServiceClient();
   let query = service
     .from("payouts")
-    .select("id, payout_no, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana, status, reject_reason, requested_at, decided_at, decided_by", {
+    .select("id, payout_no, user_id, amount, fee, net, bank_name, branch_name, account_type, account_number, account_last4, holder_kana, status, reject_reason, requested_at, decided_at, decided_by, shop_name, shop_payee_name", {
       count: "exact",
     });
   if (status !== "all") query = query.eq("status", status);
@@ -51,15 +52,7 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
   if (payouts.error) console.error("[admin] payouts", payouts.error.message);
   const d = obj(dash.data);
   const rows = payouts.data ?? [];
-  const [names, shopsRes] = await Promise.all([
-    nicknamesOf(service, rows.flatMap((p) => [p.user_id, p.decided_by])),
-    // 申請した人が店舗なら、店名と申込みの振込先の名義（承認の状態は問わない。取り消したあとの申請の跡も分かるように）
-    rows.length > 0
-      ? service.from("shops").select("user_id, name, payee_name").in("user_id", [...new Set(rows.map((p) => p.user_id))])
-      : Promise.resolve({ data: [], error: null }),
-  ]);
-  if (shopsRes.error) console.error("[admin] payout shops", shopsRes.error.message);
-  const shopOf = new Map((shopsRes.data ?? []).map((s) => [s.user_id, s]));
+  const names = await nicknamesOf(service, rows.flatMap((p) => [p.user_id, p.decided_by]));
   const feeRate = settings.data?.fee_rate;
 
   return (
@@ -125,7 +118,8 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
               <tbody>
                 {rows.map((p) => {
                   const name = names.get(p.user_id) ?? "退会したユーザー";
-                  const shop = shopOf.get(p.user_id);
+                  // 店舗の一括の申請（申請の時の店名と名義。個人の申請・0040 より前の申請は null）
+                  const shop = p.shop_name ? { name: p.shop_name, payee_name: p.shop_payee_name ?? "" } : null;
                   const transfer = [
                     ...(shop ? [`店舗の一括の申請（${shop.name}）・申込みの振込先の名義: ${shop.payee_name}`] : []),
                     `振込先: ${p.bank_name} ${p.branch_name}`,

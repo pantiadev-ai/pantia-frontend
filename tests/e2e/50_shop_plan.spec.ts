@@ -138,8 +138,18 @@ test.describe("店舗プラン", () => {
     await page.getByRole("button", { name: "つぶやく", exact: true }).click();
     await expect(page.locator(".pt-msg.ok")).toContainText("つぶやきました。");
     await expect(page.locator(".tweet-log-item", { hasText: body })).toBeVisible();
-    const [post] = await sql<{ author_id: string }>(`select author_id from public.posts where body = ${lit(body)}`);
+    const [post] = await sql<{ id: string; author_id: string }>(`select id, author_id from public.posts where body = ${lit(body)}`);
     expect(post.author_id).toBe(castId);
+
+    // キャラのつぶやきに付いた購入者のコメントは、店舗がつぶやきの画面から消せる（RLS の post_comments_delete と同じ）
+    const commenter = await freshUser("e-shop-cmt", { role: "buyer" });
+    const cmtBody = `すてきです ${rid()}`;
+    const { error: cmtError } = await (await userClient(commenter)).from("post_comments").insert({ post_id: post.id, body: cmtBody });
+    expect(cmtError).toBeNull();
+    await page.goto(`/tweets/${post.id}`);
+    page.once("dialog", (d) => void d.accept());
+    await page.locator(".comment-item", { hasText: cmtBody }).getByRole("button", { name: "削除", exact: true }).click();
+    await expect(page.locator(".comment-item", { hasText: cmtBody })).toHaveCount(0);
 
     // 記録は操作した店舗のユーザーで残る（キャラとしてログインしていない）
     const logs = await sql<{ action: string; actor_id: string }>(

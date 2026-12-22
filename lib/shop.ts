@@ -6,6 +6,7 @@
 import "server-only";
 import { cache } from "react";
 import { ActionError, assertKyc, type Viewer } from "@/lib/auth";
+import { displayName } from "@/lib/format";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 import type { ShopStatus } from "@/lib/shop-rules";
@@ -190,6 +191,12 @@ export const getActingIds = cache(async (viewerId: string): Promise<ReadonlySet<
     店舗は出品者なので、購入者は問い合わせずに本人だけ */
 export async function noticeOwnerIds(v: Pick<Viewer, "id" | "role">): Promise<string[]> {
   return v.role === "seller" ? [...(await getActingIds(v.id))] : [v.id];
+}
+
+/** 会話の一覧の「キャラで絞る」に出す店のキャラ（店舗のときだけ。会話の無いキャラも出す。出品者でなければ問い合わせない） */
+export async function threadListCasts(v: Pick<Viewer, "role">): Promise<{ id: string; name: string }[]> {
+  if (v.role !== "seller") return [];
+  return (await getShopCasts()).map((c) => ({ id: c.id, name: displayName(c.nickname) }));
 }
 
 export type ShopSale = {

@@ -1,7 +1,7 @@
 /* 会話の一覧の行の変換（my_threads の1行 → 画面の形） */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sideOf, threadStateOf, toThreadRow } from "../../components/chat/view.ts";
+import { AS_OWN, sideOf, threadsByAs, threadStateOf, toThreadRow } from "../../components/chat/view.ts";
 
 const base = {
   thread_id: "00000000-0000-4000-8000-000000000001",
@@ -70,4 +70,43 @@ test("自分の側: 購入者は本人、出品者は本人、店舗はキャラ
 test("店舗が開いたキャラの会話の「相手の既読」は購入者の既読時刻（自分の側＝キャラで見る）", () => {
   const t = { ...thread, seller_id: CAST, buyer_id: BUYER };
   assert.equal(threadStateOf(t, sideOf(t, SHOP)).otherReadAt, thread.buyer_last_read_at);
+});
+
+// 「キャラで絞る」（/messages?as=<キャラ>）。店のキャラなら会話が無くても絞る（ほかのキャラの会話を出さない）
+const C1 = "00000000-0000-4000-8000-0000000000c1";
+const C2 = "00000000-0000-4000-8000-0000000000c2";
+const rowsAs = [
+  { threadId: "t1", asId: C1, asName: "いち" },
+  { threadId: "t2", asId: C2, asName: "に" },
+  { threadId: "t3", asId: SHOP, asName: null },
+];
+
+test("キャラで絞ると、そのキャラあての会話だけ", () => {
+  const r = threadsByAs(rowsAs, C1, new Set([C1, C2]));
+  assert.equal(r.as, C1);
+  assert.deepEqual(r.rows.map((x) => x.threadId), ["t1"]);
+});
+
+test("会話の無い店のキャラで絞ると、空（ほかのキャラの会話を出さない）", () => {
+  const C3 = "00000000-0000-4000-8000-0000000000c3";
+  const r = threadsByAs(rowsAs, C3, new Set([C1, C2, C3]));
+  assert.equal(r.as, C3);
+  assert.deepEqual(r.rows, []);
+});
+
+test("店のキャラでない id は「すべて」として扱う", () => {
+  const r = threadsByAs(rowsAs, "00000000-0000-4000-8000-0000000000ff", new Set([C1, C2]));
+  assert.equal(r.as, "");
+  assert.equal(r.rows.length, 3);
+});
+
+test("店舗あて（own）は、キャラの印の無い会話だけ", () => {
+  const r = threadsByAs(rowsAs, AS_OWN, new Set([C1, C2]));
+  assert.equal(r.as, AS_OWN);
+  assert.deepEqual(r.rows.map((x) => x.threadId), ["t3"]);
+});
+
+test("一覧に出ているキャラは、店のキャラの一覧に無くても絞れる（読み込みに失敗したとき）", () => {
+  const r = threadsByAs(rowsAs, C2, new Set());
+  assert.deepEqual(r.rows.map((x) => x.threadId), ["t2"]);
 });

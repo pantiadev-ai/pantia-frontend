@@ -947,9 +947,9 @@ select 44, '代理配送の到着と再発送（0036）。記録の表 proxy_res
   '移行前の印: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s where legacy',
     coalesce(to_regclass('public.proxy_reships')::text, '(select false as legacy where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
 union all
-select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast_held は false。trigger と式は残す）。注文の読み・お届け先・カート・お気に入り・コメントの削除の方針は acting_ids を使い、お届け先は代理配送を見る。注文の操作の6つの関数・shop_sales・shop_request_payout・request_payout は search_path を固定した definer で、acts_for か shop_ok を使う（キャラは request_payout を使えない）。seller_fee_rate は店のキャラも見る。台帳の種類に shop_sweep。申込みを運営へ知らせる trigger。店のキャラとのメッセージ: 会話・メッセージ・お知らせの方針と、送る・既読・ミュート・ハート・交渉中・一覧・通報の関数は acting_ids／acts_for を使い、案A の止め（trigger messages_shop_cast と open_thread の断り）は無い。店から開く shop_open_thread。follows_insert は acting_ids。claim_mail_batch は shop_ok の店だけ。中の関数は画面から呼べない',
+select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast_held は使えない店のキャラだけ true＝shop_ok を見る。trigger と式は残す）。注文の読み・お届け先・カート・お気に入り・コメントの削除の方針は acting_ids を使い、お届け先は代理配送を見る。注文の操作の6つの関数・shop_sales・shop_request_payout・request_payout は search_path を固定した definer で、acts_for か shop_ok を使う（キャラは request_payout を使えない）。seller_fee_rate は店のキャラも見る。台帳の種類に shop_sweep。申込みを運営へ知らせる trigger。店のキャラとのメッセージ: 会話・メッセージ・お知らせの方針と、送る・既読・ミュート・ハート・交渉中・一覧・通報の関数は acting_ids／acts_for を使い、案A の止め（trigger messages_shop_cast と open_thread の断り）は無い。店から開く shop_open_thread。follows_insert は acting_ids。claim_mail_batch は shop_ok の店だけ。再点検 #49: request_payout は承認済みの店も断る（shop_ok）。一括の申請は payouts.shop_name・shop_payee_name に申請の時の店名と名義を残す。withdraw_internal は店のキャラの注文と残高も見る。seller_can_leave は承認済みの店を断る（shop_role）。seller_cancel_order_run は seller_active を見る。中の関数は画面から呼べない',
   case when to_regprocedure('public.shop_cast_held(uuid)') is null
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_cast_held(uuid)')) like '%shop_casts%' then 'NG'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_cast_held(uuid)')) not like '%shop_ok(%' then 'NG'
        when exists (select 1 from (values ('orders', 'orders_party_read'), ('order_addresses', 'order_addresses_seller'), ('cart_items', 'cart_own_insert'),
                                           ('favorites', 'favorites_own_insert'), ('post_comments', 'post_comments_delete')) x(tbl, pol)
                     where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
@@ -970,6 +970,7 @@ select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_sales()')) not like '%shop_ok(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%shop_ok(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.request_payout(integer)')) not like '%shop_casts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.request_payout(integer)')) not like '%shop_ok(%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_fee_rate(uuid)')) not like '%shop_casts%' then 'NG'
        when has_function_privilege('anon', 'public.shop_sales()', 'EXECUTE') or not has_function_privilege('authenticated', 'public.shop_sales()', 'EXECUTE')
          or has_function_privilege('anon', 'public.shop_request_payout(integer)', 'EXECUTE')
@@ -999,7 +1000,16 @@ select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast
        when (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads()')) not like '%acting_ids%'
          or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_threads()') and pg_get_function_result(oid) like '%as_id uuid, as_name text%')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%shop_ok%' then 'NG'
+       -- 再点検 #49（一括の申請の名義・退会・ロール・利用停止のキャラの取り消し）
+       when (select count(*) from information_schema.columns
+             where table_schema = 'public' and table_name = 'payouts' and column_name in ('shop_name', 'shop_payee_name')) <> 2
+         or has_column_privilege('authenticated', 'public.payouts', 'shop_payee_name', 'SELECT')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_request_payout(integer)')) not like '%shop_payee_name%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.withdraw_internal(uuid,uuid,text,boolean)')) not like '%shop_casts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_can_leave(uuid)')) not like '%shop_role%'
+         or has_function_privilege('authenticated', 'public.seller_can_leave(uuid)', 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')) not like '%seller_active(%' then 'NG'
        else 'OK' end,
   -- 店の振込申請の件数（記録。行の中身は読まない）
-  '店の振込申請 ' || coalesce((select count(*)::text from public.payouts p where exists (select 1 from public.shops s where s.user_id = p.user_id)), '?') || ' 件'
+  '店の一括の振込申請 ' || coalesce((select count(*)::text from public.payouts p where p.shop_name is not null), '?') || ' 件'
 order by no;

@@ -9,6 +9,7 @@ import { listEmpty, toThreadRow } from "@/components/chat/view";
 import { requireViewer } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { isUuid } from "@/lib/search";
+import { threadListCasts } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 import "@/styles/chat.css";
 import "@/components/chat/chat-extra.css";
@@ -32,6 +33,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   if (error) throw new Error(`会話の一覧を読めませんでした: ${error.code ?? ""}`);
   const rows = (data ?? []).map(toThreadRow);
   const empty = listEmpty(viewer.role);
+  const shopCasts = await threadListCasts(viewer);
 
   return (
     <div className="pg-chat">
@@ -44,6 +46,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
           emptyLink={empty.link}
           showPresence={settings.showPresence}
           initialAs={initialAs}
+          shopCasts={shopCasts}
         />
         <main className="chat-main chat-placeholder">
           <div className="chat-placeholder-icon" aria-hidden="true">

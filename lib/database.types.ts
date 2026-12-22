@@ -1226,6 +1226,8 @@ export type Database = {
           payout_no: number
           reject_reason: string | null
           requested_at: string
+          shop_name: string | null
+          shop_payee_name: string | null
           status: string
           user_id: string
         }
@@ -1245,6 +1247,8 @@ export type Database = {
           payout_no?: never
           reject_reason?: string | null
           requested_at?: string
+          shop_name?: string | null
+          shop_payee_name?: string | null
           status?: string
           user_id: string
         }
@@ -1264,6 +1268,8 @@ export type Database = {
           payout_no?: never
           reject_reason?: string | null
           requested_at?: string
+          shop_name?: string | null
+          shop_payee_name?: string | null
           status?: string
           user_id?: string
         }
