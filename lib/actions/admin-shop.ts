@@ -13,7 +13,8 @@ import { ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/admin";
 import { dbCode } from "@/lib/db-errors";
 import { removeNewAccount } from "@/lib/discard-account";
-import { publicEnv } from "@/lib/env";
+import { publicEnv, serverEnv } from "@/lib/env";
+import { mailNotSentWorthLogging } from "@/lib/mail-config";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
 import { after } from "next/server";
@@ -251,9 +252,12 @@ function noticeOldEmail(to: string, userId: string): void {
   try {
     after(async () => {
       try {
-        // 送れなかったときも sendMail は投げずに { sent: false } を返す（控えの mail_outbox に理由が残る）
+        // 送れなかったときも sendMail は投げずに { sent: false } を返す（控えの mail_outbox に理由が残る）。
+        // mock（既定）はいつも sent=false なので、live のときだけログに残す
         const r = await sendMail(mail);
-        if (!r.sent) console.error("[shop] 前のアドレスへの知らせを送れませんでした（控えに理由があります）");
+        if (mailNotSentWorthLogging(r.sent, serverEnv.mailMode)) {
+          console.error("[shop] 前のアドレスへの知らせを送れませんでした（控えに理由があります）");
+        }
       } catch (e) {
         console.error("[shop] 前のアドレスへの知らせを送れませんでした", e instanceof Error ? e.message : e);
       }

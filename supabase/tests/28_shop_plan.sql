@@ -439,9 +439,12 @@ begin
   perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_revoke_shop', adm::text, rs2::text, '規約違反'));
   perform pg_temp.ng('R08h 取り消した店（印は外れている）に付け直せない', null, 'service_role',
     format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, rs2), 'bad_state');
-  -- R09 注文の作成は、購入者の profile を for share で読む（承認の for update とぶつけ、承認と注文が並んでも、出品者に替わった人の支払い待ちを残さない。#48 の点検 P2）
-  perform pg_temp.eq('R09 create_checkout は購入者の profile を for share で読む', null, 'postgres',
-    $q$select (pg_get_functiondef('public.create_checkout(uuid,jsonb,text,jsonb)'::regprocedure) ~ 'from public\.profiles where id = p_buyer for share;')::text$q$, 'true');
+  -- R09 注文の作成は、購入者の profile を for key share で読む（承認の for update とぶつけ、承認と注文が並んでも、出品者に替わった人の支払い待ちを残さない。#48 の点検 P2）。
+  --   for share だと、入金の確定（mark_group_paid: listings の update → profiles の purchase_count の update）と鍵の順が逆になり、互いを待って止まる（#48 の再点検 P2）
+  perform pg_temp.eq('R09 create_checkout は購入者の profile を for key share で読む', null, 'postgres',
+    $q$select (pg_get_functiondef('public.create_checkout(uuid,jsonb,text,jsonb)'::regprocedure) ~ 'from public\.profiles where id = p_buyer for key share;')::text$q$, 'true');
+  perform pg_temp.eq('R09c for share（purchase_count の update とぶつかる強さ）では読まない', null, 'postgres',
+    $q$select (pg_get_functiondef('public.create_checkout(uuid,jsonb,text,jsonb)'::regprocedure) ~ 'p_buyer for share')::text$q$, 'false');
   perform pg_temp.eq('R09b 承認は profile を for update で読んでから注文を数える', null, 'postgres',
     $q$select (pg_get_functiondef('public.admin_approve_shop(uuid,uuid)'::regprocedure) ~ 'from public\.profiles where id = p_shop for update;')::text$q$, 'true');
   -- R07 キャラの auth のユーザーを消しても、年齢・本人確認の記録は消えない（消すこと自体を断る）。最後に置く

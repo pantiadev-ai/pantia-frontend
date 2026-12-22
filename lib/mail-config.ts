@@ -29,6 +29,12 @@ function isSingleAddress(v: string): boolean {
   return SingleAddress.safeParse(v).success;
 }
 
+/** 送ったメールが届かなかった（sendMail の sent=false）ことを、ログに残すか。
+    mock（既定）は送らずに控えに残すだけで、いつも sent=false になるので残さない。live のときだけ残す（#48 の再点検 P3） */
+export function mailNotSentWorthLogging(sent: boolean, mode: string): boolean {
+  return !sent && mode === "live";
+}
+
 /** お知らせのメール（kind が notice.〜）にだけ、運営の控えの BCC を付ける（改修リスト 行16）。
     MAIL_BCC が空・アドレス1件の形でないときは付けない（お知らせは本人に送る。形が違うときは管理画面に警告）。
     会員登録の確認・パスワード再設定は Supabase Auth が送るので、ここでは付けられない。 */
