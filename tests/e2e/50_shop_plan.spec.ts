@@ -288,7 +288,9 @@ test.describe("店舗プラン", () => {
 
     // 4. 会話の一覧に、キャラの印と、キャラで絞る欄が出る。キャラの画面からは、そのキャラの会話へ
     await page.goto(`/shop/casts/${castId}`);
-    await expect(page.getByLabel("メッセージを受け付ける")).toBeVisible();
+    // 受付の切り替え（チェックの欄は見た目のスライダーの下に隠れているので、行の名前で見る）
+    await expect(page.locator(".setting-name", { hasText: "メッセージを受け付ける" })).toBeVisible();
+    await expect(page.getByLabel("メッセージを受け付ける")).toHaveCount(1);
     await page.getByRole("link", { name: "このキャラのメッセージ →" }).click();
     await expect(page).toHaveURL(new RegExp(`/messages\\?as=${castId}$`));
     await expect(page.getByLabel("キャラで絞る")).toHaveValue(castId);
