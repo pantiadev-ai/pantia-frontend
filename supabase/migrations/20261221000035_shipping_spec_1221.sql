@@ -1581,7 +1581,8 @@ $$;
 revoke all on function public.admin_cancel_order_shown(uuid, uuid, text, jsonb) from public, anon, authenticated;
 grant execute on function public.admin_cancel_order_shown(uuid, uuid, text, jsonb) to service_role;
 
--- 前の呼び方（見せた額なし）。照らさずに取り消す
+-- 前の呼び方（見せた額なし）。照らさずに取り消す。
+-- 管理者の確かめは中の admin_cancel_order_shown でもするが、admin_ の関数はどれも自分で確かめる決まり（04 の G02）なので、ここでも確かめる
 create or replace function public.admin_cancel_order(p_admin uuid, p_order uuid, p_reason text)
 returns jsonb
 language plpgsql
@@ -1589,6 +1590,7 @@ security definer
 set search_path = ''
 as $$
 begin
+  perform public.assert_admin(p_admin);
   return public.admin_cancel_order_shown(p_admin, p_order, p_reason, null);
 end;
 $$;
