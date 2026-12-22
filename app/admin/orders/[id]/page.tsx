@@ -11,8 +11,9 @@ import ProxyReshipCard from "@/components/admin/ProxyReshipCard";
 import { Badge, Card, Dl, Empty } from "@/components/admin/parts";
 import { nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { orderExtras } from "@/lib/commerce";
-import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
-import { boxFeeMove, boxFeeMoveText, boxOrderOf, shipMethodOf } from "@/lib/shipping";
+import { feePercentLabel } from "@/lib/fee-rate";
+import { proxyByLabel, sellerChargeWhat, splitOrderMoney } from "@/lib/order-money";
+import { adminCancelBody, boxOrderOf, cancelShownOf, PROXY_FEE_NAME, PROXY_NAME, sellerCancelPlan, shipMethodOf } from "@/lib/shipping";
 import { dateTimeJst, num, orderNo, yen } from "@/lib/format";
 import { CARRIERS, categoryLabel, labelOf, LEDGER_KINDS, PAYMENT_METHODS } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -30,7 +31,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   const { data: o, error } = await service
     .from("orders")
     .select(
-      "id, order_no, group_id, listing_id, seller_id, buyer_id, title, category, image_path, total, subtotal, fee, fee_rate, seller_net, base_price, worn_days, worn_surcharge, video_fee, anonymous, anonymous_fee, options, extras_fee, payment_method, payment_ref, refund_ref, needs_refund, refunded_at, status, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to",
+      "id, order_no, group_id, listing_id, seller_id, buyer_id, title, category, image_path, total, subtotal, fee, fee_rate, seller_net, base_price, worn_days, worn_surcharge, video_fee, anonymous, anonymous_fee, options, extras_fee, payment_method, payment_ref, refund_ref, needs_refund, refunded_at, status, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator, anonymous_by, seller_charge",
     )
     .eq("id", id)
     .maybeSingle();
@@ -39,8 +40,8 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   const extras = orderExtras(o.options);
 
   const ship = shipMethodOf(o.ship_method);
-  const shipTo = o.shipping_fee_to as ShippingFeeTo;
-  const opShipping = operatorShipping(o.shipping_fee, shipTo);
+  // 購入者が払った額・出品者の額・運営の受け取りに分ける（配送仕様書 2026-12-21。lib/order-money.ts）
+  const money = splitOrderMoney(o);
 
   const [ledger, logs, siblings, boxRes] = await Promise.all([
     service.from("ledger_entries").select("id, user_id, amount, kind, note, created_at").eq("order_id", id).order("created_at", { ascending: true }).limit(50),
@@ -52,10 +53,10 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
       .order("created_at", { ascending: false })
       .limit(30),
     service.from("orders").select("id, order_no").eq("group_id", o.group_id).neq("id", id).limit(20),
-    // 同じ箱（同じ購入・同じ出品者・同じ匿名配送か）の注文（0030）。取り消しで箱の料金が移るかを見る（0032）
+    // 同じ箱（同じ購入・同じ出品者・同じ代理配送か）の注文（0030）。取り消しで箱の料金が移るかを見る（0032）
     service
       .from("orders")
-      .select("id, order_no, status, anonymous, anonymous_fee, shipping_fee")
+      .select("id, order_no, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, seller_net")
       .eq("shipment_id", o.shipment_id)
       .neq("id", id)
       .order("order_no")
@@ -64,13 +65,17 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   // 受け取り方は注文の写しを読む（住所・氏名・電話は読まない。お届け先が消えたあとも残る）
   const deliveryLabel = o.delivery === "post_office" ? "郵便局留め" : "自宅など";
   if (boxRes.error) console.error("[admin] order box", boxRes.error.message);
-  const box = boxRes.data ?? [];
-  const boxOthers = box.length;
-  // 取り消すと、送料・匿名配送の料金が同じ箱の取引中の注文へ移る（DB の box_fee_target・box_fee_give と同じ決まり。返金はその分だけ減る）
-  const cancelMove = boxFeeMove(boxOrderOf(o), box.map(boxOrderOf));
-  const refundAmount = cancelMove ? o.total - cancelMove.shipping - cancelMove.anonymous : o.total;
-  // 匿名配送の料金は同じ箱のほかの注文が払っている（この注文は ¥0。0032）
-  const anonPaidInBox = o.anonymous && o.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
+  // 読めなかったときは null（空の箱として「運営の負担」と見せない。5回目の再点検 P1）
+  const box = boxRes.error ? null : (boxRes.data ?? []);
+  const boxOthers = box?.length ?? 0;
+  // 取り消すと、送料・代理配送料が同じ箱の取引中の注文へ移る（DB の box_fee_target・box_fee_give と同じ決まり。返金はその分だけ減る）。
+  // 確認で見せた額（shown）を取り消しの関数に渡し、DB が実際に動く額と照らす（違えば止めて今の額を返す）。支払い前の注文は何も動かない
+  const cancelPlan =
+    o.status === "pending"
+      ? { note: null, blocked: null, shown: cancelShownOf(null, o.total) }
+      : sellerCancelPlan(boxOrderOf(o), box ? box.map(boxOrderOf) : null, o.total);
+  // 代理配送料は同じ箱のほかの注文が払っている（この注文は ¥0。0032）
+  const anonPaidInBox = o.anonymous && o.anonymous_fee === 0 && (box ?? []).some((b) => b.anonymous_fee > 0);
   if (ledger.error) console.error("[admin] order ledger", ledger.error.message);
   if (logs.error) console.error("[admin] order logs", logs.error.message);
   const names = await nicknamesOf(service, [o.seller_id, o.buyer_id, ...(logs.data ?? []).map((l) => l.actor_id), ...(ledger.data ?? []).map((e) => e.user_id)]);
@@ -129,13 +134,13 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
                 </Link>,
               ],
               ["着用日数", o.worn_days > 0 ? `${num(o.worn_days)}日` : ""],
-              ["匿名配送", o.anonymous ? "あり" : "なし"],
+              [PROXY_NAME, proxyByLabel(money.proxyBy)],
               ["受け取り方", deliveryLabel],
               ["配送方法", ship ? `${ship.label}${ship.cod ? "（着払い）" : ""}` : ""],
               [
                 "同じ箱の注文",
                 boxOthers > 0
-                  ? `ほか${num(boxOthers)}件（送料${o.anonymous ? "・匿名配送の料金" : ""}は箱に1回。料金の付いた注文1件に入る）`
+                  ? `ほか${num(boxOthers)}件（送料${o.anonymous ? (money.proxyBy === "seller" ? "・出品者の負担" : `・${PROXY_FEE_NAME}`) : ""}は箱に1回。料金の付いた注文1件に入る）`
                   : "",
               ],
               ["動画オプション", o.video_fee > 0 ? "あり" : "なし"],
@@ -164,6 +169,9 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
         </Card>
 
         <Card icon="💴" tone="green" title="金額の内訳">
+          {/* 購入者が払った額・出品者・運営の3つに分ける（配送仕様書 2026-12-21。分け方は lib/order-money.ts）。
+              先方の声 ㊳（2026-12-04）: 説明のない「小計」は出さない（代理配送料・送料を含まない額で、購入者の払った額と合わなかった） */}
+          <div className="adm-label">購入者が払った額</div>
           <div className="adm-statline">
             <span>商品の価格</span>
             <b>{yen(o.base_price)}</b>
@@ -180,54 +188,92 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
               <b>{yen(o.video_fee)}</b>
             </div>
           )}
-          {o.anonymous_fee > 0 && (
-            <div className="adm-statline">
-              <span>匿名配送</span>
-              <b>{yen(o.anonymous_fee)}</b>
-            </div>
-          )}
-          {anonPaidInBox && (
-            <div className="adm-statline">
-              <span>匿名配送（同じ箱の注文で払い済み）</span>
-              <b>{yen(0)}</b>
-            </div>
-          )}
           {extras.map((x) => (
             <div className="adm-statline" key={x.id}>
               <span>{x.name}</span>
               <b>{yen(x.price)}</b>
             </div>
           ))}
+          {o.subtotal !== o.base_price && (
+            <div className="adm-statline">
+              <span>商品代金（小計。手数料の計算の元）</span>
+              <b>{yen(o.subtotal)}</b>
+            </div>
+          )}
+          {money.proxyBy === "seller" ? (
+            <div className="adm-statline">
+              <span>{PROXY_FEE_NAME}（出品者の負担。購入者は払わない）</span>
+              <b>{yen(0)}</b>
+            </div>
+          ) : o.anonymous_fee > 0 ? (
+            <div className="adm-statline">
+              <span>{PROXY_FEE_NAME}（購入者の負担）</span>
+              <b>{yen(o.anonymous_fee)}</b>
+            </div>
+          ) : anonPaidInBox ? (
+            <div className="adm-statline">
+              <span>{PROXY_FEE_NAME}（同じ箱の注文で払い済み）</span>
+              <b>{yen(0)}</b>
+            </div>
+          ) : null}
           {o.shipping_fee > 0 && (
             <div className="adm-statline">
-              <span>送料（{ship?.label ?? o.ship_method}・{shipTo === "operator" ? "運営が受け取る" : "出品者の売上に入る"}）</span>
+              <span>送料（{ship?.label ?? o.ship_method}）</span>
               <b>{yen(o.shipping_fee)}</b>
             </div>
           )}
-          {/* 先方の声 ㊳（2026-12-04）: 前は「小計」（匿名配送の料金を含まない額）を説明なしに出していて、
-              匿名配送だけの注文では商品の値段と同じに見え、購入者の払った額と合わなかった。
-              上の行を足すと購入者の合計。匿名配送の料金は運営が受け取るので、手数料と売上の計算には入れない */}
+          {money.buyer.shippingOperator > 0 && (
+            <div className="adm-statline">
+              <span>うち運営の分の送料（運営 → お届け先）</span>
+              <b>{yen(money.buyer.shippingOperator)}</b>
+            </div>
+          )}
           <div className="adm-statline">
             <span>お支払い（購入者の合計）</span>
             <b className="adm-price">{yen(o.total)}</b>
           </div>
-          {o.subtotal !== o.total && (
+
+          <div className="adm-label" style={{ marginTop: 14 }}>
+            出品者
+          </div>
+          <div className="adm-statline">
+            <span>販売手数料（{feePercentLabel(o.fee_rate)}）</span>
+            <b>−{yen(o.fee)}</b>
+          </div>
+          {o.shipping_fee > 0 && (
             <div className="adm-statline">
-              <span>手数料・売上の計算の元（匿名配送・送料を除く）</span>
-              <b>{yen(o.subtotal)}</b>
+              <span>送料（出品者の分。入金額に足す）</span>
+              <b>+{yen(money.seller.shipping)}</b>
+            </div>
+          )}
+          {money.seller.charge > 0 && (
+            <div className="adm-statline">
+              <span>出品者の負担（{sellerChargeWhat(o.ship_method)}）</span>
+              <b>−{yen(money.seller.charge)}</b>
             </div>
           )}
           <div className="adm-statline">
-            <span>手数料（{Math.round(o.fee_rate * 1000) / 10}%）</span>
-            <b>{yen(o.fee)}</b>
-          </div>
-          <div className="adm-statline">
-            <span>出品者の受け取り</span>
+            <span>出品者の受け取り（入金額）</span>
             <b className="adm-ok-text">{yen(o.seller_net)}</b>
           </div>
+
+          <div className="adm-label" style={{ marginTop: 14 }}>
+            運営
+          </div>
           <div className="adm-statline">
-            <span>運営の受け取り（手数料＋匿名配送{opShipping > 0 ? "＋送料" : ""}）</span>
-            <b>{yen(o.fee + o.anonymous_fee + opShipping)}</b>
+            <span>
+              運営の受け取り（
+              {[
+                "手数料",
+                money.operator.proxyFee > 0 ? PROXY_FEE_NAME : "",
+                money.operator.shipping > 0 ? "運営の分の送料" : "",
+                money.operator.charge > 0 ? "出品者の負担" : "",
+              ]
+                .filter(Boolean)
+                .join("＋")}
+              ）
+            </span>
+            <b>{yen(money.operator.total)}</b>
           </div>
           <div style={{ marginTop: 14 }}>
             <Dl
@@ -251,19 +297,23 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
           <Empty>{o.status === "completed" ? "取引が完了した注文はキャンセルできません。" : "この注文に今できる操作はありません。"}</Empty>
         ) : (
           <div className="adm-actions">
-            {canCancel && (
+            {canCancel && cancelPlan.blocked && (
+              <p className="adm-msg error" role="alert" data-testid="admin-cancel-blocked">
+                {cancelPlan.blocked}
+              </p>
+            )}
+            {canCancel && cancelPlan.shown && (
               <ActionButton
                 op="order.cancel"
                 id={o.id}
+                sub={JSON.stringify(cancelPlan.shown)}
                 label="注文をキャンセル"
                 className="reject"
                 title={`${orderNo(o.order_no)} をキャンセルしますか？`}
                 body={
                   o.status === "pending"
                     ? "支払い前の注文を取り消します。出品者・購入者に通知が届きます。"
-                    : cancelMove
-                      ? `元に戻せません。${boxFeeMoveText(cancelMove, refundAmount)}（購入者に返金し、出品者の売上から取り消します）。出品者・購入者に通知が届きます。`
-                      : `元に戻せません。支払い済みの ${yen(o.total)} を購入者に返金し、出品者の売上から取り消します。出品者・購入者に通知が届きます。`
+                    : adminCancelBody(cancelPlan.note, o.total)
                 }
                 reason="required"
                 reasonLabel="キャンセルの理由"

@@ -11,23 +11,28 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import type { SettingsValues } from "@/components/admin/SettingsForm";
+import { SETTINGS_COLUMNS, settingsValuesOf } from "@/components/admin/settings-input";
 import { refundOrder } from "@/lib/adapters/payment";
+import type { RetryResult } from "@/lib/action-result";
 import { actionAdmin, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/admin";
 import { BANNED_WORD_MAX, BANNED_WORDS_MAX, bannedWordsError } from "@/lib/banned-words";
 import { parseBankView, type BankView } from "@/lib/character-bank";
-import { dbCode } from "@/lib/db-errors";
+import { dbCode, dbMessage } from "@/lib/db-errors";
 import { ImageError, processImage, type ImageKind } from "@/lib/images";
 import { INCOMPLETE, ListingSchema, isComplete, listingRow, listingRowError, type ParsedListing } from "@/lib/listing-input";
 import { mailTemplateInput } from "@/lib/mail-templates";
 import { jstLocalToIso, publishedAtError } from "@/lib/published-at";
 import { isUuid } from "@/lib/search";
+import { adminCancelBody, cancelShownText, parseCancelShown, type CancelShown } from "@/lib/shipping";
 import { SITE_NAME } from "@/lib/site";
 import { publicImageUrl } from "@/lib/storage";
 import { putImage, removeImages, signedUrls, type Bucket } from "@/lib/storage-server";
 import { purgeWithdrawnVideos } from "@/lib/post-video-server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { shownProfileOptions } from "@/lib/listing-options";
 
 /* ───────────── 共通の小道具 ───────────── */
 
@@ -291,7 +296,8 @@ export async function adminUpdateProfile(userId: string, input: AdminProfileInpu
       p_height_cm: d.height_cm,
       p_body_type: d.body_type,
       p_ship_estimate: d.ship_estimate,
-      p_supported_options: Array.from(new Set(d.supported_options)),
+      // 代理配送（前の値）は受けても保存しない（選択肢から外した。開いたままの前の画面から来ても止めない）
+      p_supported_options: shownProfileOptions(Array.from(new Set(d.supported_options))),
       p_ng_note: d.ng_note,
       p_accept_messages: d.accept_messages,
       p_reason: why,
@@ -387,6 +393,43 @@ export async function unmarkCharacter(userId: string): Promise<ActionResult> {
     adminThrowDb(error);
     refresh();
     return { ok: true, message: "キャラを外しました。" };
+  });
+}
+
+/* ───────────── 店舗（販売手数料の率。0034） ─────────────
+   店舗の印は管理者だけが替える（本人は書けない。DB の admin_set_shop が記録 user.shop_on / user.shop_off を残す）。 */
+
+/** 出品者に「店舗」の印を付ける（true）・外す（false）。店舗の販売手数料は site_settings.shop_fee_rate。
+    fromRate・toRate は確認の窓に出した「替わる前の率」と「替わったあとの率」（小数）。
+    どちらかが今の率と違えば DB が pantia:fee_rate_changed で断る（PR #43 の再点検 3・4回目の点検） */
+export async function setShop(userId: string, isShop: boolean, fromRate: number, toRate: number): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin();
+    const rate = z.number("画面を読み込み直してください。").min(0, "画面を読み込み直してください。").max(0.5, "画面を読み込み直してください。");
+    const input = parse(z.object({ userId: Id, isShop: z.boolean("操作が違います。"), fromRate: rate, toRate: rate }), {
+      userId,
+      isShop,
+      fromRate,
+      toRate,
+    });
+    const { error } = await createServiceClient().rpc("admin_set_shop", {
+      p_admin: v.id,
+      p_user: input.userId,
+      p_is_shop: input.isShop,
+      p_from: input.fromRate,
+      p_to: input.toRate,
+    });
+    const code = error ? dbCode(error) : null;
+    if (code === "bad_state" || code === "bad_request") {
+      throw new ActionError(
+        input.isShop
+          ? "店舗にできるのは、利用中か停止中の出品者（自分を除く）で、まだ店舗でない人だけです。画面を読み込み直してください。"
+          : "店舗の印が付いていません。画面を読み込み直してください。",
+      );
+    }
+    adminThrowDb(error);
+    refresh();
+    return { ok: true, message: input.isShop ? "店舗にしました。" : "店舗の印を外しました。" };
   });
 }
 
@@ -606,15 +649,42 @@ export async function unpinRanking(kind: unknown, position: unknown): Promise<Ac
 /* ───────────── 注文・返金 ───────────── */
 
 /** 運営による注文のキャンセル。支払い済みなら、続けて返金を試す */
-export async function cancelOrder(orderId: string, reason: string): Promise<ActionResult> {
-  return runAction(async () => {
+/** JSON の文字（画面の確認で見せた額・DB の detail）を CancelShown として読む。読めなければ null */
+function shownOf(json: unknown): CancelShown | null {
+  if (typeof json !== "string" || json.length > 20_000) return null;
+  try {
+    return parseCancelShown(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+/** 運営の取り消し（→ 返金）。shownJson は確認で見せた額（lib/shipping.ts の CancelShown の JSON）。DB は実際に動く額と照らし、
+    違えば止めて今の額を返す。そのときは確認の文と送る額を今の物に替えて返し、もう一度押してもらう（5回目の再点検 P1・P2） */
+export async function cancelOrder(orderId: string, reason: string, shownJson: string): Promise<ActionResult | RetryResult> {
+  return runAction<undefined>(async () => {
     const v = await begin();
     const input = parse(z.object({ orderId: Id, reason: need(200, "キャンセルの理由") }), { orderId, reason });
-    const { data, error } = await createServiceClient().rpc("admin_cancel_order", {
+    const seen = shownOf(shownJson);
+    if (!seen) throw new ActionError("取り消しの額を確かめられませんでした。ページを読み直してから取り消してください。");
+    const { data, error } = await createServiceClient().rpc("admin_cancel_order_shown", {
       p_admin: v.id,
       p_order: input.orderId,
       p_reason: input.reason,
+      p_shown: seen,
     });
+    if (dbCode(error) === "cancel_changed") {
+      const now = shownOf(error?.details);
+      refresh();
+      // 今の額を読めなければ、ページを読み直してもらう（読み直したときの額で確かめ直す）
+      if (!now) throw new ActionError(dbMessage(error));
+      const retry: RetryResult = {
+        ok: false,
+        error: "取り消しで動く額が、確かめたときから変わりました（同じ箱の注文が変わりました）。上の今の額を確かめて、よければもう一度「キャンセルする」を押してください。",
+        retry: { sub: JSON.stringify(now), body: adminCancelBody(cancelShownText(now), now.refund) },
+      };
+      return retry;
+    }
     adminThrowDb(error);
     const out = record(data);
     const no = typeof out.order_no === "number" ? `#${out.order_no}` : "";
@@ -976,7 +1046,13 @@ const SettingsSchema = z.object({
     .min(0, "手数料率は0%以上にしてください。")
     .max(49.9, "手数料率は49.9%以下にしてください。")
     .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-6, "手数料率は小数第1位までで入れてください。"),
-  anonymousFee: yen(0, 5000, "匿名配送の手数料"),
+  // 店舗の出品者の手数料率（0034。DB は 0 以上 0.5 未満）
+  shopFeePercent: z
+    .number("店舗の手数料率を数字で入れてください。")
+    .min(0, "店舗の手数料率は0%以上にしてください。")
+    .max(49.9, "店舗の手数料率は49.9%以下にしてください。")
+    .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-6, "店舗の手数料率は小数第1位までで入れてください。"),
+  anonymousFee: yen(0, 5000, "代理配送料"),
   videoFee: yen(0, 10000, "動画オプションの料金"),
   extendFeePerDay: yen(0, 10000, "着用日数の延長料金"),
   minPayout: yen(1, 1_000_000, "最低振込額"),
@@ -990,7 +1066,7 @@ const SettingsSchema = z.object({
   mailPayout: z.boolean(),
   modSpamFilter: z.boolean(),
   showPresence: z.boolean(),
-  forwardingAddress: optional(300, "匿名配送の転送先"),
+  forwardingAddress: optional(300, "代理配送の送り先"),
   transferEnabled: z.boolean(),
   transferBank: optional(30, "銀行名"),
   transferBranch: optional(30, "支店名"),
@@ -1000,27 +1076,46 @@ const SettingsSchema = z.object({
     .trim()
     .regex(/^([0-9]{7})?$/, "口座番号は7桁の数字で入れてください。"),
   transferHolder: optional(40, "口座名義"),
+  // 画面を開いたとき（最後に保存したとき）の振込先と受付の状態。振込先を変える・受付をオンにするときに一緒に送る（DB が必ず求める）。
+  // DB が今の値と比べ、違えば pantia:settings_conflict で断る（PR #43 の点検 Codex P1・再点検 P1）。DB の値そのままと比べるので trim しない
+  transferExpected: z.object(
+    {
+      transferEnabled: z.boolean(),
+      transferBank: z.string().max(30),
+      transferBranch: z.string().max(30),
+      transferType: z.string().max(10),
+      transferNumber: z.string().max(7),
+      transferHolder: z.string().max(40),
+    },
+    "画面を読み込み直してから、もう一度お試しください。",
+  ),
   // メッセージの禁止ワード。細かい決まりは bannedWordsError と DB の banned_words_ok
   bannedWords: z
     .array(z.string().max(BANNED_WORD_MAX * 2), "禁止ワードを確かめてください。")
     .max(BANNED_WORDS_MAX * 2, `禁止ワードは${BANNED_WORDS_MAX}語までです。`),
-}).refine(
-  (s) => !s.transferEnabled || (s.transferBank !== "" && s.transferBranch !== "" && s.transferNumber !== "" && s.transferHolder !== ""),
-  "振込の受付をオンにするには、振込先をすべて入れてください。",
-);
+})
+  // 画面は変えた項目だけを送る（開いたままの古い画面で保存しても、ほかの管理者が変えた項目を前の値に戻さない。PR #43 の点検 P2）。
+  // ただし振込先（銀行名・支店名・種別・口座番号・名義）は5つまとめて、開いたときの振込先と一緒に送る（同 P1。DB が確かめる: pantia:bad_request）。
+  // 振込先がそろっているかは、今の値と合わせて DB の admin_update_settings が確かめる（pantia:transfer_incomplete）
+  .partial();
 
 export type SettingsInput = z.input<typeof SettingsSchema>;
 
-/** サイト設定の保存（決まった項目だけ。手数料率は % で受けて小数に直す） */
-export async function updateSettings(raw: SettingsInput): Promise<ActionResult> {
+/** サイト設定の保存（決まった項目のうち、送られてきた＝変えた項目だけ。手数料率は % で受けて小数に直す）。
+    保存できたら今の値（ほかの管理者が変えた項目も入る）を返す。画面はこれで入力欄と比べる元をそろえる（PR #43 の再点検 P2） */
+export async function updateSettings(raw: SettingsInput): Promise<ActionResult<SettingsValues>> {
   return runAction(async () => {
     const v = await begin();
     const s = parse(SettingsSchema, raw);
-    const wordsError = bannedWordsError(s.bannedWords);
-    if (wordsError) throw new ActionError(wordsError);
-    // 列を1つずつ選んで渡す（受け取った object をそのまま渡さない）
-    const patch = {
-      fee_rate: Math.round(s.feePercent * 10) / 1000,
+    if (s.bannedWords !== undefined) {
+      const wordsError = bannedWordsError(s.bannedWords);
+      if (wordsError) throw new ActionError(wordsError);
+    }
+    const rate = (percent: number | undefined) => (percent === undefined ? undefined : Math.round(percent * 10) / 1000);
+    // 列を1つずつ選んで渡す（受け取った object をそのまま渡さない）。送られてこなかった項目（undefined）は下で落とす
+    const all = {
+      fee_rate: rate(s.feePercent),
+      shop_fee_rate: rate(s.shopFeePercent),
       anonymous_fee: s.anonymousFee,
       video_fee: s.videoFee,
       extend_fee_per_day: s.extendFeePerDay,
@@ -1043,15 +1138,31 @@ export async function updateSettings(raw: SettingsInput): Promise<ActionResult> 
       transfer_type: s.transferType,
       transfer_number: s.transferNumber,
       transfer_holder: s.transferHolder,
+      // 開いたときの振込先（DB が今の振込先と比べる。監査ログには残さない）
+      transfer_expected: s.transferExpected && {
+        transfer_enabled: s.transferExpected.transferEnabled,
+        transfer_bank: s.transferExpected.transferBank,
+        transfer_branch: s.transferExpected.transferBranch,
+        transfer_type: s.transferExpected.transferType,
+        transfer_number: s.transferExpected.transferNumber,
+        transfer_holder: s.transferExpected.transferHolder,
+      },
       // 監査ログには語を残さず、語の数だけ（DB が書く）
       banned_words: s.bannedWords,
     };
-    const { error } = await createServiceClient().rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
+    const patch = Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined));
+    // 開いたときの振込先（transfer_expected）だけでは、変えた項目にならない
+    if (Object.keys(patch).every((k) => k === "transfer_expected")) throw new ActionError("変えた項目がありません。");
+    const service = createServiceClient();
+    const { error } = await service.rpc("admin_update_settings", { p_admin: v.id, p_patch: patch });
     adminThrowDb(error);
+    // 保存のあとの今の値。読めなければ返さない（画面は送った値で比べる元をそろえる）
+    const { data: now, error: readError } = await service.from("site_settings").select(SETTINGS_COLUMNS).limit(1).maybeSingle();
+    if (readError) console.error("[admin] site_settings", readError.message);
     refresh();
     // お知らせ・メンテナンスの帯はすべてのページに出るので、全体も作り直す
     revalidatePath("/", "layout");
-    return { ok: true, message: "設定を保存しました。" };
+    return { ok: true, message: "設定を保存しました。", data: now ? settingsValuesOf(now) : undefined };
   });
 }
 

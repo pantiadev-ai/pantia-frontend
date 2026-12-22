@@ -1,14 +1,27 @@
 "use server";
 /* 出品の保存と、状態（公開・非公開・削除）の切り替え。
    書き込みは利用者の権限で行い、DB の RLS と listings_guard（状態の決まり・本人確認）でも止める。
-   公開（published）にできるのは本人確認が済んだ出品者だけ（ここと DB の両方で確かめる）。 */
+   公開（published）にできるのは本人確認が済んだ出品者だけ（ここと DB の両方で確かめる）。
+   「代理配送で送る」（anonymous_only）の商品は、本人の率と今の代理配送料で受け取り額が 0 円以上になる価格だけ（DB の trigger
+   listings_proxy_price と同じく、新しく作るとき・価格か印を替えたときだけ見る。DB の pantia:proxy_price_low も文になる）。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { getMyProfile } from "@/components/mypage/data";
 import { actionViewer, assertKyc, ActionError, runAction, type ActionResult, type Viewer } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
-import { INCOMPLETE, ListingSchema, isComplete, listingRow, listingRowError, type ParsedListing } from "@/lib/listing-input";
+import { feeRateFor } from "@/lib/fee-rate";
+import {
+  INCOMPLETE,
+  ListingSchema,
+  isComplete,
+  listingRow,
+  listingRowError,
+  proxySaveError,
+  type ParsedListing,
+} from "@/lib/listing-input";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
+import { getSettings } from "@/lib/settings";
 import { createClient } from "@/lib/supabase/server";
 
 /* 入力の確かめ方と DB に渡す列は lib/listing-input.ts（キャラの出品と同じ物を使う） */
@@ -55,11 +68,11 @@ export async function saveListing(
 
     const supabase = await createClient();
 
-    let current: { id: string; status: string } | null = null;
+    let current: { id: string; status: string; price: number | null; anonymous_only: boolean } | null = null;
     if (listingId) {
       const { data, error } = await supabase
         .from("listings")
-        .select("id, status")
+        .select("id, status, price, anonymous_only")
         .eq("id", listingId)
         .eq("seller_id", v.id)
         .maybeSingle();
@@ -83,6 +96,21 @@ export async function saveListing(
 
     if (status === "published" && current?.status !== "published") assertKyc(v);
     if (status !== "draft" && !isComplete(d)) throw new ActionError(INCOMPLETE);
+
+    // 「代理配送で送る」: 受け取り額が 0 円を下回る価格は止める（DB の trigger と同じく、新しく作る・価格か印を替えたときだけ）。
+    // 代理配送料を読めないときは、前の既定の額で確かめずに止める。値段と印を替えていなくても、公開の状態にする保存は止める
+    // （画面と同じ部品 proxySaveError。6回目・7回目の再点検 P2）
+    const proxyChanged = !current || d.price !== current.price || !current.anonymous_only;
+    if (d.anonymous_only && (proxyChanged || status === "published")) {
+      const [settings, me] = await Promise.all([getSettings(), getMyProfile()]);
+      const proxyError = proxySaveError(d, {
+        feeRate: feeRateFor(me?.is_shop, settings),
+        proxyFee: settings.anonymousFee,
+        changed: proxyChanged,
+        publish: status === "published",
+      });
+      if (proxyError) throw new ActionError(proxyError);
+    }
 
     // 列を1つずつ選んで渡す（受け取った object をそのまま DB に渡さない）
     const row = listingRow(d);

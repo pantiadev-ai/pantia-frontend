@@ -6,7 +6,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { refundOrder } from "@/lib/adapters/payment";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
-import { throwDb } from "@/lib/db-errors";
+import { dbCode, dbMessage, throwDb } from "@/lib/db-errors";
+import { parseCancelShown, type CancelShown } from "@/lib/shipping";
 import { CARRIERS } from "@/lib/labels";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
@@ -23,7 +24,7 @@ function refresh(orderId: string) {
   revalidatePath("/mypage/sales");
 }
 
-/** 出品者: 発送の準備に入る。wholeBox なら同じ箱（同じ購入・同じ出品者・同じ匿名配送か）の注文もまとめて（0030） */
+/** 出品者: 発送の準備に入る。wholeBox なら同じ箱（同じ購入・同じ出品者・同じ代理配送か）の注文もまとめて（0030） */
 export async function prepareOrder(orderId: string, wholeBox = false): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();
@@ -84,14 +85,33 @@ export async function completeOrder(orderId: string): Promise<ActionResult> {
   });
 }
 
-/** 出品者: 発送の前に取り消す（その注文の代金を返金。送料・匿名配送の料金は、同じ箱の取引中の注文があればそちらへ移る。0032・0033） */
-export async function sellerCancelOrder(orderId: string, reason: string): Promise<ActionResult> {
-  return runAction(async () => {
+/** 取り消しで動く額が、確かめたときから変わったときの結果（DB が返した今の額。画面はこれを見せて、もう一度押してもらう） */
+export type SellerCancelResult = ActionResult | { ok: false; error: string; changed: CancelShown };
+
+/** 出品者: 発送の前に取り消す（その注文の代金を返金。送料・代理配送料・出品者の負担は、同じ箱の取引中の注文があればそちらへ移る。0032・0033・0035）。
+    shown は確認で見せた額（lib/shipping.ts の CancelShown）。DB は実際に動く額と照らし、違えば止めて今の額を返す（4回目の再点検 P1） */
+export async function sellerCancelOrder(orderId: string, reason: string, shown: CancelShown): Promise<SellerCancelResult> {
+  return runAction<undefined>(async () => {
     await actionViewer();
     const id = checkedId(orderId);
     const r = String(reason ?? "").trim();
     if (r.length < 1 || r.length > 200) throw new ActionError("取り消しの理由を200字以内で入力してください。");
-    const { error } = await (await createClient()).rpc("seller_cancel_order", { p_order: id, p_reason: r });
+    const seen = parseCancelShown(shown);
+    if (!seen) throw new ActionError("取り消しの額を確かめられませんでした。ページを読み直してから取り消してください。");
+    const { error } = await (await createClient()).rpc("seller_cancel_order_shown", { p_order: id, p_reason: r, p_shown: seen });
+    if (dbCode(error) === "cancel_changed") {
+      let now: CancelShown | null = null;
+      try {
+        now = parseCancelShown(JSON.parse(error?.details ?? ""));
+      } catch {
+        now = null;
+      }
+      refresh(id);
+      // 今の額を読めなければ、ページを読み直してもらう（画面は読み直したときの額で確かめ直す）
+      if (!now) throw new ActionError(dbMessage(error));
+      const changed = { ok: false as const, error: dbMessage(error), changed: now };
+      return changed;
+    }
     throwDb(error);
     const refund = await refundOrder(id);
     refresh(id);

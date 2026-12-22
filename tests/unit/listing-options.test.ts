@@ -1,6 +1,7 @@
 /* 対応オプションの決まり（lib/listing-options.ts）。
    出品者のページ・商品のページの札・購入の欄が、同じ物を出すための1か所。
-   2026-11-09 に運営から「購入者から見ると、オプションが入っている所と入っていない所があった」 */
+   2026-11-09 に運営から「購入者から見ると、オプションが入っている所と入っていない所があった」
+   配送仕様書 2026-12-21: 名前は「代理配送」。出品の前の印（anonymous_ok）からは足さない（どの商品でも代理配送を選べる） */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -10,14 +11,16 @@ import {
   listingOptionKeys,
   optionLabel,
   sellerOptionKeys,
+  shownProfileOptions,
   type ListingOptionFlags,
 } from "../../lib/listing-options.ts";
+import { PROFILE_OPTIONS } from "../../components/mypage/ui.ts";
+import { CARRIERS, SHIP_CARRIERS, SUPPORTED_OPTIONS, shipCarrierChoices } from "../../lib/labels.ts";
 
 const none: ListingOptionFlags = {
   optPhoto: false,
   optExtend: false,
   sameDay: false,
-  anonymousOk: false,
   optLetter: false,
   optVideo: false,
   optZiplock: false,
@@ -29,7 +32,6 @@ test("出品の印は、プロフィールと同じ名前の対応オプショ�
   assert.deepEqual(listingOptionKeys(flags({ optPhoto: true })), ["photo"]);
   assert.deepEqual(listingOptionKeys(flags({ optExtend: true })), ["days"]);
   assert.deepEqual(listingOptionKeys(flags({ sameDay: true })), ["same_day"]);
-  assert.deepEqual(listingOptionKeys(flags({ anonymousOk: true })), ["anonymous"]);
   assert.deepEqual(listingOptionKeys(flags({ optLetter: true })), ["letter"]);
   assert.deepEqual(listingOptionKeys(flags({ optVideo: true })), ["video"]);
   assert.deepEqual(listingOptionKeys(flags({ optZiplock: true })), ["ziplock"]);
@@ -42,13 +44,12 @@ test("全部付いた出品は、決まった順に全部出る", () => {
     optPhoto: true,
     optExtend: true,
     sameDay: true,
-    anonymousOk: true,
     optLetter: true,
     optVideo: true,
     optZiplock: true,
     optCard: true,
   });
-  assert.deepEqual(listingOptionKeys(all), ["photo", "days", "same_day", "anonymous", "letter", "video", "ziplock", "card"]);
+  assert.deepEqual(listingOptionKeys(all), ["photo", "days", "same_day", "letter", "video", "ziplock", "card"]);
 });
 
 // request_only は「リクエストを受けた人だけが買える」という購入の制限で、プロフィールの「🎀 リクエスト対応」とは別の物
@@ -79,7 +80,7 @@ test("出品者のページ：プロフィールに知らない値が入って�
 });
 
 test("付いてくる物（選ばなくても付く）は、ジップロック梱包とメッセージカードだけ", () => {
-  const all = flags({ optPhoto: true, optLetter: true, optVideo: true, optZiplock: true, optCard: true, anonymousOk: true });
+  const all = flags({ optPhoto: true, optLetter: true, optVideo: true, optZiplock: true, optCard: true });
   assert.deepEqual(includedOptionKeys(all), ["ziplock", "card"]);
   assert.deepEqual(includedOptionKeys(flags({ optCard: true })), ["card"]);
   assert.deepEqual(includedOptionKeys(flags({ optPhoto: true })), []);
@@ -94,4 +95,31 @@ test("名前は、どの対応オプションにも絵文字と名前がある�
   assert.equal(optionLabel("card"), "✉️ メッセージカード");
   assert.equal(optionLabel("video"), "🎬 着用動画");
   assert.equal(optionLabel("photo"), "📸 着用写真");
+});
+
+// 配送仕様書 2026-12-21: 代理配送はどの商品でも選べる（運営の仕組み）。出品者の対応オプションには出さない。
+// 出品の前の印（anonymous_ok）からも、プロフィールに残った前の値（"anonymous"）からも出さない（6回目の再点検 P2）
+test("代理配送は対応オプションに出さない（出品の前の印からも、プロフィールの前の値からも）", () => {
+  const oldFlag = { ...none, anonymousOk: true };
+  assert.deepEqual(listingOptionKeys(oldFlag), []);
+  assert.deepEqual(sellerOptionKeys([], [oldFlag]), []);
+  assert.deepEqual(sellerOptionKeys(["anonymous", "letter"], [oldFlag]), ["letter"]);
+  assert.ok(!(OPTION_ORDER as readonly string[]).includes("anonymous"));
+  for (const k of OPTION_ORDER) assert.doesNotMatch(OPTION_LABELS[k].label, /匿名|代理配送/, k);
+  // 出品者の一覧の札・プロフィールの選択肢
+  assert.deepEqual(shownProfileOptions(["photo", "anonymous", "same_day"]), ["photo", "same_day"]);
+  assert.ok(!PROFILE_OPTIONS.some((o) => (o.value as string) === "anonymous" || /代理配送/.test(o.label)));
+  assert.ok(!SUPPORTED_OPTIONS.some((o) => (o.value as string) === "anonymous"));
+});
+
+// 発送の連絡で選べる配送会社は日本郵便だけ（着払いはゆうパック・元払いはレターパックライト）。
+// 表示の表 CARRIERS は前の注文（ヤマト・佐川）の名前を出すために残す
+test("発送の連絡で選べる配送会社は日本郵便だけ。表示の表は前の値も読める", () => {
+  assert.deepEqual(SHIP_CARRIERS.map((c) => c.value), ["japanpost"]);
+  assert.deepEqual(CARRIERS.map((c) => c.value), ["yamato", "sagawa", "japanpost", "other"]);
+  // 前の配送方法（ヤマト着払いなど）で買われて、まだ発送していない注文だけ、その配送会社も選べる
+  assert.deepEqual(shipCarrierChoices(undefined).map((c) => c.value), ["japanpost"]);
+  assert.deepEqual(shipCarrierChoices("japanpost").map((c) => c.value), ["japanpost"]);
+  assert.deepEqual(shipCarrierChoices("yamato").map((c) => c.value), ["japanpost", "yamato"]);
+  assert.deepEqual(shipCarrierChoices("unknown").map((c) => c.value), ["japanpost"]);
 });

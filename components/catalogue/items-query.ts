@@ -4,11 +4,11 @@
 import { CATEGORIES, SORTS, WORN_FILTERS } from "../../lib/labels.ts";
 import { safeSearch } from "../../lib/search.ts";
 
-/** チェックの絞り込み。key は search_listings の key と同じ */
+/** チェックの絞り込み。key は search_listings の key と同じ。
+    「匿名配送対応」は外した（配送仕様書 2026-12-21: どの商品でも代理配送を選べる。前の ?anonymous=1 は読まない） */
 export const ITEM_FLAGS = [
   { key: "same_day", label: "即日発送のみ", short: "即日発送", group: "option" },
   { key: "photo", label: "着用写真付き", short: "写真付き", group: "option" },
-  { key: "anonymous", label: "匿名配送対応", short: "匿名配送", group: "option" },
   { key: "letter", label: "手紙同封あり", short: "手紙同封", group: "option" },
   { key: "negotiable", label: "オプション相談可", short: "相談可", group: "option" },
   { key: "online", label: "🟢 オンライン中", short: "オンライン中", group: "seller" },

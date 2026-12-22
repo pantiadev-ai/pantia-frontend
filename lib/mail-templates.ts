@@ -34,6 +34,7 @@ const DEFS = [
   { key: "order.admin_cancelled", kind: "order", title: "注文が運営によりキャンセルされました", to: "売手", when: "運営が注文をキャンセルしたとき" },
   { key: "order.expired_seller", kind: "order", title: "入金がなく注文が取り消されました", to: "売手", when: "振込の注文が期限までに入金されず、取り消されたとき" },
   { key: "order.buyer_cancelled_seller", kind: "order", title: "入金前に注文が取り消されました", to: "売手", when: "購入者が振込の注文を入金の前に取り消したとき" },
+  { key: "order.seller_charge_clawed", kind: "order", title: "代理配送の費用を売上から差し引きました", to: "売手", when: "出品者の負担の代理配送の箱で、費用の付いた注文を取り消した（または遅れた入金で返金した）とき、取引中の注文で受けきれない費用を、同じ箱の完了した注文の売上から差し引いたとき" },
   { key: "order.refunded", kind: "order", title: "ご返金の振込が済みました", to: "購入者", when: "運営が返金の振込を済ませたとき" },
   { key: "kyc.approved", kind: "kyc", title: "本人確認が完了しました", to: "本人", when: "本人確認が承認されたとき" },
   { key: "kyc.resubmit", kind: "kyc", title: "本人確認の再申請ができるようになりました", to: "本人", when: "運営が本人確認の再申請を許したとき" },
@@ -45,7 +46,7 @@ const DEFS = [
 export type MailTemplateKey = (typeof DEFS)[number]["key"];
 export type MailTemplateDef = Def & { key: MailTemplateKey };
 
-/** お知らせのメールの種類（21）。並びは管理画面の並び */
+/** お知らせのメールの種類（22）。並びは管理画面の並び */
 export const MAIL_TEMPLATES: readonly MailTemplateDef[] = DEFS;
 
 /** 書き換えた件名と書き出し。null は既定のまま */

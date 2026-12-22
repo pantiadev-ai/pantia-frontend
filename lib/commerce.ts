@@ -6,6 +6,7 @@ import { authorsOf, toQuote } from "@/lib/catalogue";
 import { dbMessage } from "@/lib/db-errors";
 import { displayName } from "@/lib/format";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, toPaidOptions, type PaidOption } from "@/lib/paid-options";
+import { cartProxyChanged, PROXY_NAME, PROXY_NET_TEXT, PROXY_UNSET_TEXT } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -28,12 +29,12 @@ export type CartLine = {
   imageUrl: string | null;
   sellerId: string | null;
   sellerName: string;
-  /** 出品で「クール便で発送」が付いている（クール ヤマト宅急便を選べる） */
-  coolShipping: boolean;
   options: ItemOptions;
   quote: Quote | null;
   /** 買えない理由（売り切れ・公開終了・オプションが使えなくなった等）。買えるなら null */
   problem: string | null;
+  /** 出品者の負担の代理配送と見せて入れたのに、出品者が指定を外した（カートで選び直してもらう。0035） */
+  proxyChanged?: boolean;
 };
 
 function toOptions(v: unknown): ItemOptions {
@@ -63,7 +64,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   const supabase = await createClient();
   const { data: rows, error } = await supabase
     .from("cart_items")
-    .select("listing_id, options, added_at")
+    .select("listing_id, options, added_at, shown_proxy")
     .eq("user_id", userId)
     .order("added_at", { ascending: false })
     .limit(30);
@@ -73,7 +74,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   const ids = rows.map((r) => r.listing_id);
   const { data: listings, error: lErr } = await supabase
     .from("listings")
-    .select("id, title, image_paths, seller_id, status, cool_shipping")
+    .select("id, title, image_paths, seller_id, status")
     .in("id", ids);
   if (lErr) throw new Error(lErr.message);
   const byId = new Map((listings ?? []).map((l) => [l.id, l]));
@@ -89,7 +90,6 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
         imageUrl: l ? listingImage(l.image_paths[0]) : null,
         sellerId: l?.seller_id ?? null,
         sellerName: l ? displayName(authors.get(l.seller_id)?.publicName) : "",
-        coolShipping: l?.cool_shipping ?? false,
         options,
         quote: null,
         problem: null,
@@ -98,7 +98,15 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
       if (l.status !== "published") return { ...base, problem: l.status === "sold" ? "売り切れました。" : "公開が終わりました。" };
       const { data, error: qErr } = await supabase.rpc("quote_listing", { p_listing: l.id, p_opts: options });
       if (qErr) return { ...base, problem: dbMessage(qErr) };
-      return { ...base, quote: toQuote(data) };
+      const quote = toQuote(data);
+      // 出品者の負担と見せて入れた物を、出品者が指定を外した。黙って直接配送・購入者の負担にせず、選び直してもらう（3回目の再点検 P1）
+      if (quote && cartProxyChanged(r.shown_proxy, quote.anonymous ? quote.anonymousBy : null)) {
+        return { ...base, quote, problem: PROXY_UNSET_TEXT, proxyChanged: true };
+      }
+      // 「代理配送で送る」の出品で、今の率と代理配送料では出品者の入金額が 0 円を下回る（DB の create_checkout も止める。
+      // 6回目の再点検 P2）。行ごとの小計で見る（同じ箱のほかの物が負担を受けられる稀な場合も、ここでは止める）
+      if (quote && !quote.proxyOk) return { ...base, quote, problem: PROXY_NET_TEXT };
+      return { ...base, quote };
     }),
   );
 }
@@ -114,9 +122,12 @@ export async function savedAddress(userId: string) {
   return data ?? null;
 }
 
-/** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない） */
+/** 注文の列（payment_ref・refund_ref は利用者から読めないので入れない）。
+    shipping_fee_operator（送料のうち運営の分）・anonymous_by（代理配送の負担）は 0035。
+    出品者の手数料の率・手数料・入金額・出品者の負担（fee_rate・fee・seller_net・seller_charge）は表から読まず、
+    出品者だけ lib/seller-money.ts で足す（0035 の 13） */
 export const ORDER_COLUMNS =
-  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, fee, seller_net, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to";
+  "id, order_no, group_id, buyer_id, seller_id, listing_id, title, category, image_path, base_price, worn_days, worn_surcharge, options, video_fee, anonymous_fee, extras_fee, subtotal, total, anonymous, payment_method, status, needs_refund, refunded_at, cancel_reason, cancelled_at, paid_at, preparing_at, shipped_at, completed_at, auto_completed, carrier, tracking_no, expires_at, created_at, delivery, shipment_id, ship_method, shipping_fee, shipping_fee_to, shipping_fee_operator, anonymous_by";
 
 /** 選んだオプションの短い言い方。有料オプションの名前は extras（カートは見積もりの物）か、注文の写しから */
 export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {
@@ -126,7 +137,7 @@ export function optionLabels(v: unknown, extras?: PaidOption[]): string[] {
   if (o.photo) out.push("写真付き");
   if (o.letter) out.push("手紙付き");
   if (o.video) out.push("動画付き");
-  if (o.anonymous) out.push("匿名配送");
+  if (o.anonymous) out.push(PROXY_NAME);
   for (const x of extras ?? orderExtras(v)) out.push(x.name);
   return out;
 }

@@ -10,14 +10,18 @@
 --   ・入金前に取り消された（期限切れ・運営の取り消し）料金の付いた注文が、遅れて届いた入金で返金になり、
 --     同じ箱の残りが入金で支払い済みになったときも、料金をその注文へ移す（mark_group_paid。点検の指摘 P2-1）
 --   ・0032 より前の注文（物ごとに匿名配送の料金が付いた箱）は書き換えない。移す先にもう料金があれば移さない（二重にしない）
+-- 0035（配送仕様書 2026-12-21）で変わった所: 匿名配送は「代理配送」、レターパックプラスは選べない。
+--   購入者の負担の代理配送のライトは2枚分（860）で、出品者の売上に入るのは1枚分（430）。残りの 430 は運営の受け取り（再発送の分）。
+--   この試験の匿名配送の箱はライト（画面に出した送料 860 を送る）。運営の分を移すことと、出品者の負担は 26 番で見る
 create function pg_temp.co2(p_buyer uuid, p_items jsonb, p_addr jsonb default null, p_method text default 'mock') returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format('select public.create_checkout(%L, %L::jsonb, %L, %L::jsonb)::text',
     p_buyer, p_items, p_method, coalesce(p_addr, pg_temp.addr())));
 $f$;
--- 買う物1つ（匿名配送・配送方法つき）
-create function pg_temp.an(p_listing uuid, p_ship text default 'letterpack_plus') returns jsonb language sql as $f$
+-- 買う物1つ（匿名配送・配送方法と、画面に出した箱の送料つき。購入者の負担の代理配送は2枚分。0035）
+create function pg_temp.an(p_listing uuid, p_ship text default 'letterpack_light') returns jsonb language sql as $f$
   select jsonb_build_object('listing_id', p_listing, 'options', '{"anonymous":true}'::jsonb)
-         || case when p_ship is null then '{}'::jsonb else jsonb_build_object('ship', p_ship) end;
+         || case when p_ship is null then '{}'::jsonb
+                 else jsonb_build_object('ship', p_ship, 'ship_fee', 2 * coalesce(public.ship_method_fee(p_ship), 0)) end;
 $f$;
 -- 買う物1つ（匿名配送なし）
 create function pg_temp.it(p_listing uuid, p_ship text) returns jsonb language sql as $f$
@@ -84,15 +88,15 @@ begin
   perform pg_temp.chk('A01 同じ出品者の2点を匿名配送で買える', r not like 'ERR %', r);
   g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
   perform pg_temp.chk('A01b 返す合計（決済に渡す額）は 2点 ＋ 匿名配送1回 ＋ 送料1回',
-    (r::jsonb ->> 'total')::integer = 2 * 3000 + 900 + 600, r);
+    (r::jsonb ->> 'total')::integer = 2 * 3000 + 900 + 860, r);
   perform pg_temp.chk('A01c 匿名配送の料金は箱の最初の注文にだけ付く（送料と同じ注文）',
-    (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 3000 + 900 + 600 from public.orders o where o.id = oa)
+    (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 3000 + 900 + 860 from public.orders o where o.id = oa)
       and (select o.anonymous_fee = 0 and o.shipping_fee = 0 and o.total = 3000 from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('A01d どちらも匿名配送の注文で、同じ箱',
     (select bool_and(o.anonymous) and count(distinct o.shipment_id) = 1 from public.orders o where o.group_id = g), '');
   perform pg_temp.chk('A01e 手数料と売上は匿名配送の料金を含まない（今までどおり）',
-    (select o.fee = v_fee and o.seller_net = 3000 - v_fee + 600 from public.orders o where o.id = oa)
+    (select o.fee = v_fee and o.seller_net = 3000 - v_fee + 430 from public.orders o where o.id = oa)
       and (select o.fee = v_fee and o.seller_net = 3000 - v_fee from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('A01f 購入全体の合計は、注文の合計の足し算と同じ',
@@ -100,14 +104,14 @@ begin
 
   -- 入金の照合が合う -----------------------------------------------------------------------------------
   perform pg_temp.chk('A02 物ごとに匿名配送を足した額（前の決まり）では、入金が合わない',
-    pg_temp.pay(g, 2 * 3000 + 2 * 900 + 600) = 'amount_mismatch', '');
+    pg_temp.pay(g, 2 * 3000 + 2 * 900 + 860) = 'amount_mismatch', '');
   perform pg_temp.chk('A02b 箱に1回の額で、入金が合う', pg_temp.pay(g) = 'paid', '');
   v_after := pg_temp.fee_month(adm);
-  perform pg_temp.chk('A02c 運営の今月の受け取り（手数料＋匿名配送）に、匿名配送の料金は1回だけ入る',
-    v_after - v_before = 2 * v_fee + 900, format('before %s after %s', v_before, v_after));
+  perform pg_temp.chk('A02c 運営の今月の受け取り（手数料＋代理配送料＋再発送の送料）に、代理配送料と再発送の送料は1回だけ入る',
+    v_after - v_before = 2 * v_fee + 900 + 430, format('before %s after %s', v_before, v_after));
   v_got := pg_temp.val(s1, 'authenticated', 'select public.seller_stats(''month'') ->> ''sales_month''');
-  perform pg_temp.chk('A02d 出品者の売上に匿名配送の料金は入らない（小計 ＋ 送料）',
-    v_got::integer = (select coalesce(sum(o.subtotal + o.shipping_fee), 0) from public.orders o
+  perform pg_temp.chk('A02d 出品者の売上に代理配送料と再発送の送料は入らない（小計 ＋ 出品者の分の送料）',
+    v_got::integer = (select coalesce(sum(o.subtotal + o.shipping_fee - o.shipping_fee_operator), 0) from public.orders o
                       where o.seller_id = s1 and o.paid_at is not null and o.status <> 'cancelled'), v_got);
 
   -- 1点を取り消す → 移る ----------------------------------------------------------------------------
@@ -119,8 +123,8 @@ begin
     (select o.status = 'cancelled' and o.needs_refund and o.anonymous_fee = 0 and o.shipping_fee = 0 and o.total = 3000
             and o.fee = v_fee and o.seller_net = 3000 - v_fee from public.orders o where o.id = oa), pg_temp.money(oa));
   perform pg_temp.chk('A03c 同じ箱の残りの注文に、匿名配送の料金と送料が移る',
-    (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 3000 + 900 + 600
-            and o.fee = v_fee and o.seller_net = 3000 - v_fee + 600 from public.orders o where o.id = ob), pg_temp.money(ob));
+    (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 3000 + 900 + 860
+            and o.fee = v_fee and o.seller_net = 3000 - v_fee + 430 from public.orders o where o.id = ob), pg_temp.money(ob));
   perform pg_temp.chk('A03d 購入全体の額は変わらない（入金の照合はそのまま）', (select sum(total) from public.orders where group_id = g) = v_sum, '');
   perform pg_temp.chk('A03e 箱の中で匿名配送の料金が付いた注文は1件だけ（二重に移らない）',
     (select count(*) from public.orders o where o.group_id = g and o.anonymous_fee > 0) = 1
@@ -131,7 +135,7 @@ begin
               and a.actor_id = s1), '');
   perform pg_temp.chk('A03g 送料を移した監査ログも今までどおり残る',
     exists (select 1 from public.audit_logs a where a.action = 'order.shipping_moved' and a.target_id = oa::text
-              and (a.detail ->> 'shipping_fee')::integer = 600), '');
+              and (a.detail ->> 'shipping_fee')::integer = 860 and (a.detail ->> 'shipping_fee_operator')::integer = 430), '');
   v_after := pg_temp.fee_month(adm);
   perform pg_temp.chk('A03h 運営の受け取りは、取り消した注文の手数料の分だけ減り、匿名配送の料金は残る',
     v_before - v_after = v_fee, format('before %s after %s', v_before, v_after));
@@ -139,7 +143,7 @@ begin
   -- 全部取り消す → 返る ------------------------------------------------------------------------------
   perform pg_temp.ok('A04 残りの注文も取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'));
   perform pg_temp.chk('A04b 箱の全部を取り消したら、最後の注文が匿名配送の料金と送料ごと返金になる',
-    (select o.status = 'cancelled' and o.needs_refund and o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500
+    (select o.status = 'cancelled' and o.needs_refund and o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760
        from public.orders o where o.id = ob), pg_temp.money(ob));
   perform pg_temp.chk('A04c 返金の合計は、払った額と同じ（ずれない）',
     (select sum(o.total) from public.orders o where o.group_id = g and o.needs_refund) = v_sum, '');
@@ -149,19 +153,19 @@ begin
   -- 料金の付いていない注文を取り消しても、何も動かない ---------------------------------------------------------
   r := pg_temp.co2(b2, jsonb_build_array(pg_temp.an(a3), pg_temp.an(a4), pg_temp.an(a6)));
   g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1); oc := pg_temp.oid(r, 2);
-  perform pg_temp.chk('A05 3点でも匿名配送の料金は1回', r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 3 * 3000 + 900 + 600, r);
+  perform pg_temp.chk('A05 3点でも匿名配送の料金は1回', r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 3 * 3000 + 900 + 860, r);
   perform pg_temp.chk('A05b 下ごしらえ（入金）', pg_temp.pay(g) = 'paid', '');
   perform pg_temp.ok('A05c 料金の付いていない注文を取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'));
   perform pg_temp.chk('A05d 料金の付いていない注文の返金は商品の分だけ。料金の付いた注文は変わらない',
     (select o.total = 3000 and o.anonymous_fee = 0 from public.orders o where o.id = ob)
-      and (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500 from public.orders o where o.id = oa),
+      and (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760 from public.orders o where o.id = oa),
     pg_temp.money(ob) || ' / ' || pg_temp.money(oa));
   perform pg_temp.chk('A05e 移していないので監査ログも無い',
     not exists (select 1 from public.audit_logs a where a.action in ('order.anonymous_fee_moved', 'order.shipping_moved') and a.target_id = ob::text), '');
   perform pg_temp.ok('A05f 料金の付いた注文を取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
   perform pg_temp.chk('A05g 取り消し済みの注文には移さず、取引中の残りへ移す',
     (select o.anonymous_fee = 0 and o.total = 3000 from public.orders o where o.id = ob)
-      and (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500 from public.orders o where o.id = oc),
+      and (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760 from public.orders o where o.id = oc),
     pg_temp.money(ob) || ' / ' || pg_temp.money(oc));
 
   -- 残りが取引完了なら移さず、一緒に返す（完了した注文の残高を動かさない）---------------------------------------
@@ -173,7 +177,7 @@ begin
   perform pg_temp.eq('A06b 運営が料金の付いた注文（発送済み）を取り消す', null, 'service_role',
     format('select (public.admin_cancel_order(%L, %L, %L) ->> %L)', adm, oa, '試験の取り消し', 'needs_refund'), 'true');
   perform pg_temp.chk('A06c 残りが完了済みなら、匿名配送の料金も取り消した注文と一緒に返金する',
-    (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500 and o.needs_refund from public.orders o where o.id = oa)
+    (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760 and o.needs_refund from public.orders o where o.id = oa)
       and (select o.anonymous_fee = 0 and o.shipping_fee = 0 and o.total = 3000 and o.status = 'completed' from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('A06d 完了した注文の台帳は変わらない',
@@ -193,8 +197,8 @@ begin
   perform pg_temp.chk('A07d 返金になる注文から、支払い済みになった同じ箱の注文へ、匿名配送の料金と送料を移す',
     (select o.status = 'cancelled' and o.needs_refund and o.anonymous_fee = 0 and o.shipping_fee = 0 and o.total = 3000
             and o.seller_net = 3000 - v_fee from public.orders o where o.id = oa)
-      and (select o.status = 'paid' and o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500
-            and o.fee = v_fee and o.seller_net = 3000 - v_fee + 600 from public.orders o where o.id = ob),
+      and (select o.status = 'paid' and o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760
+            and o.fee = v_fee and o.seller_net = 3000 - v_fee + 430 from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('A07e 購入全体の額は変わらない', (select sum(total) from public.orders where group_id = g) = v_sum, '');
   perform pg_temp.chk('A07f 入金のときに移したことを監査ログに残す（送料・匿名配送の料金。入金のときの印）',
@@ -204,9 +208,9 @@ begin
               and (a.detail ->> 'anonymous_fee')::integer = 900 and a.detail ->> 'via' = 'late_payment'), '');
 
   -- 期限切れのあとに、料金の付いた注文の商品が別の人に売れてから入金が届いた（P2-1 の1つ目の道）--------------------------
-  r := pg_temp.co2(b7, jsonb_build_array(pg_temp.it(a22, 'letterpack_plus'), pg_temp.it(a23, 'letterpack_plus')), null, 'transfer');
-  perform pg_temp.chk('A13 下ごしらえ（振込・レターパックプラス・同じ箱の2点）',
-    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 2 * 3000 + 600, r);
+  r := pg_temp.co2(b7, jsonb_build_array(pg_temp.it(a22, 'letterpack_light'), pg_temp.it(a23, 'letterpack_light')), null, 'transfer');
+  perform pg_temp.chk('A13 下ごしらえ（振込・レターパックライト・同じ箱の2点）',
+    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 2 * 3000 + 430, r);
   g := pg_temp.gid(r); oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
   select sum(total) into v_sum from public.orders where group_id = g;
   update public.orders set status = 'cancelled', cancelled_at = now(), cancel_reason = 'expired' where group_id = g;
@@ -214,7 +218,7 @@ begin
   perform pg_temp.chk('A13b 遅れた入金で、売れた商品の注文は返金になり、残りは支払い済みに戻る', pg_temp.pay(g) = 'refund_needed', '');
   perform pg_temp.chk('A13c 送料は、支払い済みに戻った同じ箱の注文へ移る（出品者がレターパックの代金を受け取れる）',
     (select o.status = 'cancelled' and o.needs_refund and o.shipping_fee = 0 and o.total = 3000 from public.orders o where o.id = oa)
-      and (select o.status = 'paid' and o.shipping_fee = 600 and o.total = 3600 and o.seller_net = 3000 - v_fee + 600
+      and (select o.status = 'paid' and o.shipping_fee = 430 and o.total = 3430 and o.seller_net = 3000 - v_fee + 430
              from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('A13d 購入全体の額（入金の額）は変わらない', (select sum(total) from public.orders where group_id = g) = v_sum, '');
@@ -228,7 +232,7 @@ begin
   update public.listings set status = 'sold' where id in (a20, a21);
   perform pg_temp.chk('A14 遅れた入金で全部が返金になる', pg_temp.pay(g) = 'refund_needed', '');
   perform pg_temp.chk('A14b 移す先が無いので、料金は付いた注文のまま返金する',
-    (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500 and o.needs_refund from public.orders o where o.id = oa)
+    (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760 and o.needs_refund from public.orders o where o.id = oa)
       and (select o.anonymous_fee = 0 and o.total = 3000 and o.needs_refund from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
 
@@ -238,13 +242,13 @@ begin
   perform pg_temp.chk('A08 下ごしらえ（入金）', pg_temp.pay(g) = 'paid', r);
   update public.orders set status = 'cancelled', cancelled_at = now(), needs_refund = false, cancel_reason = '試験の戻し' where id = oa;
   perform pg_temp.chk('A08b 返金しない取り消しでは移さない',
-    (select o.anonymous_fee = 900 and o.total = 4500 from public.orders o where o.id = oa)
+    (select o.anonymous_fee = 900 and o.total = 4760 from public.orders o where o.id = oa)
       and (select o.anonymous_fee = 0 and o.total = 3000 from public.orders o where o.id = ob), pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
 
   -- 別の出品者・匿名配送でない物は別の箱（それぞれに付く・付かない）------------------------------------------------------
   r := pg_temp.co2(b6, jsonb_build_array(pg_temp.an(a13), pg_temp.an(a5), pg_temp.it(n1, 'yupack_cod'), pg_temp.an(a14)));
   perform pg_temp.chk('A09 匿名配送の料金は、匿名配送の箱ごとに1回（別の出品者の箱は別）。匿名配送でない箱には付かない',
-    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 4 * 3000 + 2 * 900 + 2 * 600, r);
+    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 4 * 3000 + 2 * 900 + 2 * 860, r);
   perform pg_temp.chk('A09b 箱ごとの付き方（s1 の匿名配送の箱は最初の1件・s2 の箱・匿名配送でない箱は ¥0）',
     (select o.anonymous_fee from public.orders o where o.id = pg_temp.oid(r, 0)) = 900
       and (select o.anonymous_fee from public.orders o where o.id = pg_temp.oid(r, 1)) = 900
@@ -280,7 +284,7 @@ begin
   perform pg_temp.ok('A11b 料金の付いた最初の注文を取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', oa, '在庫の都合'));
   perform pg_temp.chk('A11c 送料は移り、匿名配送の料金は移さない（移す先にもう付いている。取り消した注文の分は返金）',
     (select o.anonymous_fee = 900 and o.shipping_fee = 0 and o.total = 3900 from public.orders o where o.id = oa)
-      and (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500 from public.orders o where o.id = ob),
+      and (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760 from public.orders o where o.id = ob),
     pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('A11d 購入全体の額は変わらない', (select sum(total) from public.orders where group_id = g) = v_sum, '');
   perform pg_temp.chk('A11e 匿名配送の料金を移していないので、その監査ログは無い',
@@ -292,7 +296,7 @@ begin
   perform pg_temp.ok('A11g 前の決まりの箱で、送料の付いていない注文を取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'));
   perform pg_temp.chk('A11h その注文の匿名配送の料金は、その注文と一緒に返金する（移さない）',
     (select o.anonymous_fee = 900 and o.total = 3900 and o.needs_refund from public.orders o where o.id = ob)
-      and (select o.anonymous_fee = 900 and o.shipping_fee = 600 and o.total = 4500 from public.orders o where o.id = oa),
+      and (select o.anonymous_fee = 900 and o.shipping_fee = 860 and o.total = 4760 from public.orders o where o.id = oa),
     pg_temp.money(ob) || ' / ' || pg_temp.money(oa));
 
   -- 表の決まり（合計 = 小計 ＋ 匿名配送 ＋ 送料）は今までどおり ---------------------------------------------------------

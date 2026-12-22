@@ -405,3 +405,42 @@
   color: var(--primary);
   font-weight: 700;
 }
+
+/* 代理配送の2択（配送仕様書 2026-12-21）。ラジオの右に名前、その下に説明 */
+.pg-item-form .lf-proxy-opt {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: start;
+  padding: 8px 0;
+}
+.pg-item-form .lf-proxy-opt input {
+  margin: 2px 0 0;
+  accent-color: var(--primary);
+}
+.pg-item-form .lf-proxy-opt label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.pg-item-form .lf-proxy-opt .toggle-desc {
+  grid-column: 2;
+}
+.pg-item-form .lf-proxy-note {
+  margin-top: 6px;
+  line-height: 1.6;
+}
+/* 受け取り額のレターパックライトの行（着払いの行より小さく） */
+.pg-item-form .lf-pp-light {
+  gap: 12px;
+}
+.pg-item-form .lf-pp-light > span:first-child {
+  min-width: 0;
+}
+.pg-item-form .lf-pp-light-total {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--primary);
+}

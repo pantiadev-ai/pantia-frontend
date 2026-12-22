@@ -83,7 +83,7 @@ function Hero({ viewer }: { viewer: Viewer | null }) {
         tone: "seller",
         icon: shirt,
         title: "売りたい方（出品者）",
-        text: "プライバシーを守りながら安全に販売。匿名発送オプション完備。",
+        text: "プライバシーを守りながら安全に販売。代理配送オプション完備。",
         button: "出品者として登録",
       },
       {
@@ -429,7 +429,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           <div className="trust-grid">
             <div className="trust-card">
               <div className="trust-icon">📦</div>
-              <h4>匿名配送</h4>
+              <h4>代理配送</h4>
               <p>住所・氏名を開示せずに安全にお届け可能。</p>
             </div>
             <div className="trust-card">

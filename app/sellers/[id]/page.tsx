@@ -30,6 +30,7 @@ import PostVideo from "@/components/posts/PostVideo";
 import { BODY_TYPES, SHIP_ESTIMATES, labelOf } from "@/lib/labels";
 import { dateJst, displayName, excerpt, num, presenceView, ratingAvg, relTime } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
+import { SHIP_SUMMARY } from "@/lib/shipping";
 import ItemCard from "@/components/catalogue/ItemCard";
 import MessageButton from "@/components/catalogue/MessageButton";
 import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
@@ -432,7 +433,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
             </div>
             <div className="info-row">
               <span className="info-label">配送方法</span>
-              <span className="info-val">{seller.supportedOptions.includes("anonymous") ? "匿名配送対応" : "通常配送"}</span>
+              <span className="info-val">{SHIP_SUMMARY}</span>
             </div>
           </div>
 

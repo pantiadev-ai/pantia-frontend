@@ -14,7 +14,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import type { ListingCard, Quote } from "@/components/catalogue/types";
 import { toPaidOptions, type PaidOption } from "@/lib/paid-options";
-import type { ListingOptionFlags } from "@/lib/listing-options";
+import { shownProfileOptions, type ListingOptionFlags } from "@/lib/listing-options";
 
 /* ───────── jsonb を読む小さな道具 ───────── */
 
@@ -86,7 +86,8 @@ export type SearchResult = {
   facets: { categories: Record<string, number>; options: Record<string, number>; available: Record<string, number> };
 };
 
-const FLAG_KEYS = ["same_day", "photo", "anonymous", "letter", "negotiable", "online", "rating4", "sales10"] as const;
+/* 「匿名配送対応」（anonymous）の絞り込みは外した（配送仕様書 2026-12-21: どの商品でも代理配送を選べる） */
+const FLAG_KEYS = ["same_day", "photo", "letter", "negotiable", "online", "rating4", "sales10"] as const;
 
 function numMap(v: unknown): Record<string, number> {
   const o = obj(v);
@@ -232,7 +233,8 @@ const toSeller = (r: SellerRow): SellerCard => ({
   salesCount: r.sales_count ?? 0,
   ratingSum: r.rating_sum ?? 0,
   ratingCount: r.rating_count ?? 0,
-  supportedOptions: r.supported_options ?? [],
+  // 代理配送（前の値 "anonymous"）は対応オプションに出さない（運営の仕組みで、どの商品でも選べる。6回目の再点検 P2）
+  supportedOptions: shownProfileOptions(r.supported_options ?? []),
   shipEstimate: r.ship_estimate,
   createdAt: r.created_at,
 });
@@ -350,10 +352,10 @@ export type ListingDetail = {
   maxWornDays: number | null;
   requestOnly: boolean;
   sameDay: boolean;
-  anonymousOk: boolean;
+  /** 「代理配送で送る（費用は出品者の負担）」（listings.anonymous_only。0035）。前の anonymous_ok とクール便は読まない */
+  anonymousOnly: boolean;
   preMessageOk: boolean;
   followersOnly: boolean;
-  coolShipping: boolean;
   shipEstimate: string;
   ngNote: string;
   /** 出品者が決めた有料オプション */
@@ -373,7 +375,7 @@ export const getListingDetail = cache(async (id: string): Promise<ListingDetail 
   const { data, error } = await supabase
     .from("listings")
     .select(
-      "id, seller_id, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_ok, pre_message_ok, followers_only, cool_shipping, ship_estimate, ng_note, paid_options, image_paths, status, like_count, sales_count, published_at, created_at",
+      "id, seller_id, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_only, pre_message_ok, followers_only, ship_estimate, ng_note, paid_options, image_paths, status, like_count, sales_count, published_at, created_at",
     )
     .eq("id", id)
     .neq("status", "deleted")
@@ -401,10 +403,9 @@ export const getListingDetail = cache(async (id: string): Promise<ListingDetail 
     maxWornDays: data.max_worn_days,
     requestOnly: data.request_only,
     sameDay: data.same_day,
-    anonymousOk: data.anonymous_ok,
+    anonymousOnly: data.anonymous_only,
     preMessageOk: data.pre_message_ok,
     followersOnly: data.followers_only,
-    coolShipping: data.cool_shipping,
     shipEstimate: data.ship_estimate ?? "",
     ngNote: data.ng_note ?? "",
     paidOptions: toPaidOptions(data.paid_options),
@@ -429,7 +430,6 @@ export async function sellerListingOptionFlags(sellerId: string): Promise<Listin
     optPhoto: d.opt_photo,
     optExtend: d.opt_extend,
     sameDay: d.same_day,
-    anonymousOk: d.anonymous_ok,
     optLetter: d.opt_letter,
     optVideo: d.opt_video,
     optZiplock: d.opt_ziplock,
@@ -446,11 +446,15 @@ export function toQuote(v: unknown): Quote | null {
     basePrice: int(o.base_price),
     wornSurcharge: int(o.worn_surcharge),
     videoFee: int(o.video_fee),
+    anonymous: bool(o.anonymous),
+    anonymousBy: o.anonymous_by === "seller" ? "seller" : o.anonymous_by === "buyer" ? "buyer" : null,
     anonymousFee: int(o.anonymous_fee),
     extras: toPaidOptions(o.extras),
     extrasFee: int(o.extras_fee),
     subtotal: int(o.subtotal),
     total: int(o.total),
+    // 前の DB（proxy_ok を返さない）では買える
+    proxyOk: o.proxy_ok !== false,
   };
 }
 

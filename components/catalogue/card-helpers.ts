@@ -11,14 +11,13 @@ export function isRecent(v: string | null | undefined, days: number): boolean {
   return Number.isFinite(t) && Date.now() - t < days * DAY;
 }
 
-/** カードの右下の札は1つだけ。即日 → 写真付 → 相談可 → 匿名可 → 手紙 の順で最初に当たった物 */
-export function itemBadge(c: Pick<ListingCard, "sameDay" | "optPhoto" | "preMessageOk" | "anonymousOk" | "optLetter" | "coolShipping">): string | null {
+/** カードの右下の札は1つだけ。即日 → 写真付 → 相談可 → 手紙 の順で最初に当たった物。
+    配送仕様書 2026-12-21: 代理配送はどの商品でも選べるので「匿名可」の札は外した。クール便はやめたので「冷凍便」の札も外した */
+export function itemBadge(c: Pick<ListingCard, "sameDay" | "optPhoto" | "preMessageOk" | "optLetter">): string | null {
   if (c.sameDay) return "即日";
   if (c.optPhoto) return "写真付";
   if (c.preMessageOk) return "相談可";
-  if (c.anonymousOk) return "匿名可";
   if (c.optLetter) return "手紙";
-  if (c.coolShipping) return "冷凍便";
   return null;
 }
 

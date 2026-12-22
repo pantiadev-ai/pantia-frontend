@@ -435,6 +435,12 @@ a.page-btn { text-decoration: none; color: inherit; }
 /* 出品者のアカウントで見たときの、送れない理由（ボタンの下に幅いっぱいで出す） */
 .cat-msg-note { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-sub); }
 .pg-item-detail button.opt-chip { font: inherit; }
+/* 代理配送の選択（配送仕様書 2026-12-21）と、商品情報の「配送方法と追加料金」の注意書き */
+.pg-item-detail .opt-proxy { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; font-weight: 700; color: var(--text-main); cursor: pointer; }
+.pg-item-detail .opt-proxy input { margin: 3px 0 0; flex-shrink: 0; accent-color: var(--primary); }
+.pg-item-detail .opt-proxy-fee { display: block; font-size: 11px; font-weight: 600; color: var(--text-sub); }
+.pg-item-detail .opt-proxy-fixed { font-size: 13px; font-weight: 700; color: var(--secondary); }
+.pg-item-detail .cat-ship-note { margin: 10px 0 0; font-size: 11px; line-height: 1.7; color: var(--text-muted); font-weight: 500; }
 .pg-item-detail a.btn-buy,
 .pg-item-detail a.btn-cart { display: block; text-align: center; text-decoration: none; }
 .pg-item-detail .btn-buy:disabled,

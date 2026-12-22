@@ -179,18 +179,21 @@ export type Database = {
           added_at: string
           listing_id: string
           options: Json
+          shown_proxy: string | null
           user_id: string
         }
         Insert: {
           added_at?: string
           listing_id: string
           options?: Json
+          shown_proxy?: string | null
           user_id?: string
         }
         Update: {
           added_at?: string
           listing_id?: string
           options?: Json
+          shown_proxy?: string | null
           user_id?: string
         }
         Relationships: [
@@ -577,6 +580,7 @@ export type Database = {
       listings: {
         Row: {
           anonymous_ok: boolean
+          anonymous_only: boolean
           category: string | null
           color: string | null
           cool_shipping: boolean
@@ -614,6 +618,7 @@ export type Database = {
         }
         Insert: {
           anonymous_ok?: boolean
+          anonymous_only?: boolean
           category?: string | null
           color?: string | null
           cool_shipping?: boolean
@@ -651,6 +656,7 @@ export type Database = {
         }
         Update: {
           anonymous_ok?: boolean
+          anonymous_only?: boolean
           category?: string | null
           color?: string | null
           cool_shipping?: boolean
@@ -1042,6 +1048,9 @@ export type Database = {
           shipped_at: string | null
           shipping_fee: number
           shipping_fee_to: string
+          shipping_fee_operator: number
+          anonymous_by: string | null
+          seller_charge: number
           single_stock: boolean
           status: string
           subtotal: number
@@ -1090,6 +1099,9 @@ export type Database = {
           shipped_at?: string | null
           shipping_fee?: number
           shipping_fee_to?: string
+          shipping_fee_operator?: number
+          anonymous_by?: string | null
+          seller_charge?: number
           single_stock: boolean
           status?: string
           subtotal: number
@@ -1138,6 +1150,9 @@ export type Database = {
           shipped_at?: string | null
           shipping_fee?: number
           shipping_fee_to?: string
+          shipping_fee_operator?: number
+          anonymous_by?: string | null
+          seller_charge?: number
           single_stock?: boolean
           status?: string
           subtotal?: number
@@ -1422,6 +1437,7 @@ export type Database = {
           following_count: number
           height_cm: number | null
           id: string
+          is_shop: boolean
           kyc_status: string
           last_seen_at: string | null
           ng_note: string
@@ -1457,6 +1473,7 @@ export type Database = {
           following_count?: number
           height_cm?: number | null
           id: string
+          is_shop?: boolean
           kyc_status?: string
           last_seen_at?: string | null
           ng_note?: string
@@ -1492,6 +1509,7 @@ export type Database = {
           following_count?: number
           height_cm?: number | null
           id?: string
+          is_shop?: boolean
           kyc_status?: string
           last_seen_at?: string | null
           ng_note?: string
@@ -1962,6 +1980,7 @@ export type Database = {
           notice: string
           payout_fee: number
           registration_open: boolean
+          shop_fee_rate: number
           show_presence: boolean
           transfer_bank: string
           transfer_branch: string
@@ -1991,6 +2010,7 @@ export type Database = {
           notice?: string
           payout_fee?: number
           registration_open?: boolean
+          shop_fee_rate?: number
           show_presence?: boolean
           transfer_bank?: string
           transfer_branch?: string
@@ -2020,6 +2040,7 @@ export type Database = {
           notice?: string
           payout_fee?: number
           registration_open?: boolean
+          shop_fee_rate?: number
           show_presence?: boolean
           transfer_bank?: string
           transfer_branch?: string
@@ -2164,6 +2185,10 @@ export type Database = {
     Functions: {
       admin_cancel_order: {
         Args: { p_admin: string; p_order: string; p_reason: string }
+        Returns: Json
+      }
+      admin_cancel_order_shown: {
+        Args: { p_admin: string; p_order: string; p_reason: string; p_shown: Json }
         Returns: Json
       }
       admin_character_bank: {
@@ -2354,6 +2379,16 @@ export type Database = {
           p_body: string
           p_key: string
           p_subject: string
+        }
+        Returns: undefined
+      }
+      admin_set_shop: {
+        Args: {
+          p_admin: string
+          p_from: number
+          p_is_shop: boolean
+          p_to: number
+          p_user: string
         }
         Returns: undefined
       }
@@ -2597,6 +2632,7 @@ export type Database = {
           following_count: number
           height_cm: number | null
           id: string
+          is_shop: boolean
           kyc_status: string
           last_seen_at: string | null
           ng_note: string
@@ -2719,6 +2755,11 @@ export type Database = {
         Args: { p_order: string; p_reason: string }
         Returns: undefined
       }
+      seller_cancel_order_shown: {
+        Args: { p_order: string; p_reason: string; p_shown: Json }
+        Returns: undefined
+      }
+      seller_fee_rate: { Args: { p_seller: string }; Returns: number }
       seller_is_public: { Args: { p_uid: string }; Returns: boolean }
       seller_listing_option_flags: {
         Args: { p_seller: string }
@@ -2731,6 +2772,16 @@ export type Database = {
           opt_video: boolean
           opt_ziplock: boolean
           same_day: boolean
+        }[]
+      }
+      seller_order_money: {
+        Args: { p_ids: string[] }
+        Returns: {
+          fee: number
+          fee_rate: number
+          id: string
+          seller_charge: number
+          seller_net: number
         }[]
       }
       seller_stats: { Args: { p_period?: string }; Returns: Json }

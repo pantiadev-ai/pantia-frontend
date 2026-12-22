@@ -3,12 +3,13 @@
    サイト名・送信元・メールの送り方は環境変数で決まるので、ここでは見せるだけ（変えられない）。 */
 import Link from "next/link";
 import { useState, useTransition, type ReactNode } from "react";
-import { updateSettings, type SettingsInput } from "@/lib/actions/admin";
+import { updateSettings } from "@/lib/actions/admin";
 import { BANNED_WORD_MAX, BANNED_WORDS_MAX, bannedWordsError, parseBannedWords } from "@/lib/banned-words";
 import { useFlash } from "./Flash";
 import { Modal } from "./Modal";
+import { settingsInput } from "./settings-input";
 
-type NumKey = "feePercent" | "anonymousFee" | "videoFee" | "extendFeePerDay" | "minPayout" | "payoutFee" | "autoCompleteDays";
+type NumKey = "feePercent" | "shopFeePercent" | "anonymousFee" | "videoFee" | "extendFeePerDay" | "minPayout" | "payoutFee" | "autoCompleteDays";
 type BoolKey = "registrationOpen" | "maintenance" | "mailOrder" | "mailKyc" | "mailPayout" | "modSpamFilter" | "showPresence" | "transferEnabled";
 type TextKey = "notice" | "forwardingAddress" | "transferBank" | "transferBranch" | "transferType" | "transferNumber" | "transferHolder";
 
@@ -16,7 +17,8 @@ export type SettingsValues = { [K in NumKey]: number } & { [K in BoolKey]: boole
 
 const LABELS: Record<NumKey | BoolKey | TextKey, string> = {
   feePercent: "手数料率（%）",
-  anonymousFee: "匿名配送の手数料（円）",
+  shopFeePercent: "店舗の手数料率（%）",
+  anonymousFee: "代理配送料（円）",
   videoFee: "動画オプションの料金（円）",
   extendFeePerDay: "着用日数の延長料金（円／日）",
   minPayout: "最低振込申請額（円）",
@@ -30,7 +32,7 @@ const LABELS: Record<NumKey | BoolKey | TextKey, string> = {
   modSpamFilter: "スパムフィルター",
   showPresence: "ログイン中の表示",
   notice: "お知らせ（全ページの上に出す文）",
-  forwardingAddress: "匿名配送の転送先（非公開）",
+  forwardingAddress: "代理配送の送り先（非公開）",
   transferEnabled: "銀行振込の受付",
   transferBank: "銀行名",
   transferBranch: "支店名",
@@ -48,9 +50,27 @@ function wordList(list: string[]): string {
 
 const ACCOUNT_TYPES = { ordinary: "普通", checking: "当座" } as const;
 
-const NUM_KEYS: NumKey[] = ["feePercent", "anonymousFee", "videoFee", "extendFeePerDay", "minPayout", "payoutFee", "autoCompleteDays"];
+const NUM_KEYS: NumKey[] = ["feePercent", "shopFeePercent", "anonymousFee", "videoFee", "extendFeePerDay", "minPayout", "payoutFee", "autoCompleteDays"];
 const BOOL_KEYS: BoolKey[] = ["registrationOpen", "maintenance", "mailOrder", "mailKyc", "mailPayout", "modSpamFilter", "showPresence", "transferEnabled"];
 const TEXT_KEYS: TextKey[] = ["notice", "forwardingAddress", "transferBank", "transferBranch", "transferType", "transferNumber", "transferHolder"];
+
+function numsOf(v: SettingsValues): Record<NumKey, string> {
+  const o = {} as Record<NumKey, string>;
+  for (const k of NUM_KEYS) o[k] = String(v[k]);
+  return o;
+}
+
+function boolsOf(v: SettingsValues): Record<BoolKey, boolean> {
+  const o = {} as Record<BoolKey, boolean>;
+  for (const k of BOOL_KEYS) o[k] = v[k];
+  return o;
+}
+
+function textsOf(v: SettingsValues): Record<TextKey, string> {
+  const o = {} as Record<TextKey, string>;
+  for (const k of TEXT_KEYS) o[k] = v[k];
+  return o;
+}
 
 function toNum(s: string): number {
   const t = s.trim();
@@ -65,21 +85,9 @@ export default function SettingsForm({
   env: { siteName: string; mailFrom: string; mailMode: string };
 }) {
   const [saved, setSaved] = useState<SettingsValues>(initial);
-  const [nums, setNums] = useState<Record<NumKey, string>>(() => {
-    const o = {} as Record<NumKey, string>;
-    for (const k of NUM_KEYS) o[k] = String(initial[k]);
-    return o;
-  });
-  const [bools, setBools] = useState<Record<BoolKey, boolean>>(() => {
-    const o = {} as Record<BoolKey, boolean>;
-    for (const k of BOOL_KEYS) o[k] = initial[k];
-    return o;
-  });
-  const [texts, setTexts] = useState<Record<TextKey, string>>(() => {
-    const o = {} as Record<TextKey, string>;
-    for (const k of TEXT_KEYS) o[k] = initial[k];
-    return o;
-  });
+  const [nums, setNums] = useState<Record<NumKey, string>>(() => numsOf(initial));
+  const [bools, setBools] = useState<Record<BoolKey, boolean>>(() => boolsOf(initial));
+  const [texts, setTexts] = useState<Record<TextKey, string>>(() => textsOf(initial));
   // 禁止ワードは1行に1語で書き、保存するときに語の並びに直す
   const [wordsText, setWordsText] = useState(() => initial.bannedWords.join("\n"));
   const [error, setError] = useState<string | null>(null);
@@ -148,40 +156,25 @@ export default function SettingsForm({
 
   function submit() {
     const v = current();
-    const input: SettingsInput = {
-      feePercent: v.feePercent,
-      anonymousFee: v.anonymousFee,
-      videoFee: v.videoFee,
-      extendFeePerDay: v.extendFeePerDay,
-      minPayout: v.minPayout,
-      payoutFee: v.payoutFee,
-      autoCompleteDays: v.autoCompleteDays,
-      registrationOpen: v.registrationOpen,
-      maintenance: v.maintenance,
-      notice: v.notice,
-      mailOrder: v.mailOrder,
-      mailKyc: v.mailKyc,
-      mailPayout: v.mailPayout,
-      modSpamFilter: v.modSpamFilter,
-      showPresence: v.showPresence,
-      forwardingAddress: v.forwardingAddress,
-      transferEnabled: v.transferEnabled,
-      transferBank: v.transferBank,
-      transferBranch: v.transferBranch,
-      transferType: v.transferType === "checking" ? "checking" : "ordinary",
-      transferNumber: v.transferNumber,
-      transferHolder: v.transferHolder,
-      bannedWords: v.bannedWords,
-    };
+    // 変えた項目だけを送る（PR #43 の点検 P2）。振込先は一組で、開いたときの振込先と一緒に送る（同 P1。settings-input.ts）
+    const input = settingsInput(saved, v);
     start(async () => {
       try {
         const r = await updateSettings(input);
         setConfirming(false);
         if (r.ok) {
-          const trimmed = { ...v };
-          for (const k of TEXT_KEYS) trimmed[k] = v[k].trim();
-          setSaved(trimmed);
-          setWordsText(v.bannedWords.join("\n"));
+          // 保存のあとの今の値（ほかの管理者が変えた項目も入る）で、入力欄と比べる元をそろえる（PR #43 の再点検 P2）。
+          // 読めなかったときは、送った値（文字は前後の空白を除く）でそろえる
+          let next = r.data;
+          if (!next) {
+            next = { ...v };
+            for (const k of TEXT_KEYS) next[k] = v[k].trim();
+          }
+          setSaved(next);
+          setNums(numsOf(next));
+          setBools(boolsOf(next));
+          setTexts(textsOf(next));
+          setWordsText(next.bannedWords.join("\n"));
           flash(r.message ?? "設定を保存しました。", "ok");
         } else {
           setError(r.error);
@@ -275,6 +268,8 @@ export default function SettingsForm({
           <div className="adm-form">
             {readOnly("サービス名（環境変数で決まります）", env.siteName, "set-site")}
             {numField("feePercent", { step: "0.1", min: 0, max: 49.9 })}
+            {/* 店舗の印は、ユーザーの詳細（/admin/users/[id]）で出品者ごとに付ける（0034） */}
+            {numField("shopFeePercent", { step: "0.1", min: 0, max: 49.9 })}
             {numField("minPayout", { min: 1 })}
             {toggle("registrationOpen", "ユーザー登録を受け付ける")}
             {toggle("maintenance", "管理者以外の利用を一時停止する")}
@@ -353,7 +348,7 @@ export default function SettingsForm({
                 maxLength={300}
                 value={texts.forwardingAddress}
                 onChange={(e) => setTexts((s) => ({ ...s, forwardingAddress: e.target.value }))}
-                placeholder="匿名配送のときに出品者が送る先（購入者には見せません）"
+                placeholder="代理配送のときに出品者が送る先（購入者には見せません）"
               />
             </div>
             {toggle("modSpamFilter", "不審な投稿・メッセージを自動で保留にする")}

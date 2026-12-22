@@ -6,7 +6,10 @@
    ・決済会社の準備に失敗したら、作った支払い待ちをその場で取り消す（1点物を押さえたままにしない）。
    ・運営の口座への振込（transfer）は決済会社を通さない。create_checkout が振込名義の番号を決め、案内の画面へ移る。
    ・受け取り方（自宅など・郵便局留め）は p_address、配送方法は p_items の物ごとに渡す。送料は create_checkout が
-     発送のまとまり（同じ出品者・匿名配送か）ごとに1回だけ付ける（0030）。
+     発送のまとまり（同じ出品者・代理配送か）ごとに1回だけ付ける（0030）。画面に出した箱の送料も物ごとに "ship_fee" で渡し、
+     DB の額と違えば DB が止める（0035。代理配送＋ライトは2枚分）。
+     画面に出した箱の区分（直接配送・購入者の負担の代理配送・出品者の負担の代理配送）は "proxy"、お支払い合計は "shown_total" で
+     渡し、DB が決め直した区分・合計と違えば DB が止める（0035。出品者が「代理配送で送る」を替えたあとのずれを止める）。
      郵便局留めの受取先は「次回のために保存」しない（保存先は自宅などの1件だけ）。 */
 import { revalidatePath } from "next/cache";
 import {
@@ -25,6 +28,7 @@ import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { PROXY_UNSET_TEXT, proxyNetText } from "@/lib/shipping";
 import type { Json } from "@/lib/database.types";
 
 // 入力の決まりと誤りの文は lib/checkout-input.ts（tests/unit/checkout-input.test.ts で試す）
@@ -38,7 +42,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     assertKyc(v);
     const parsed = parsePlaceInput(input);
     if (!parsed.ok) throw new ActionError(parsed.message);
-    const { listingIds, method, ships, address, saveAddress } = parsed.data;
+    const { listingIds, method, ships, shipFees, proxies, shownTotal, address, saveAddress } = parsed.data;
     if (!(await checkoutMethods()).includes(method)) throw new ActionError("この支払い方法は、いまは使えません。");
     const limit = await takeRateLimit([{ rule: RULES.checkoutUser, kind: "user", id: v.id }], { failClosed: true });
     if (!limit.ok) throw new ActionError(limit.message);
@@ -47,16 +51,24 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     const ids = [...new Set(listingIds)];
     const { data: cart, error: cartErr } = await supabase
       .from("cart_items")
-      .select("listing_id, options")
+      .select("listing_id, options, shown_proxy")
       .eq("user_id", v.id)
       .in("listing_id", ids);
     throwDb(cartErr);
     if (!cart || cart.length !== ids.length) throw new ActionError("カートの中身が変わりました。カートを確かめてください。");
-    // 配送方法は物ごと（同じ箱の物は同じ値。違えば DB が pantia:bad_ship で止める）
+    // 出品者の負担の代理配送と見せてカートに入れた物は、購入の画面でも出品者の負担の代理配送のはず。違えば（画面を開いたあとに
+    // 出品者が指定を外した等）、カートで選び直してもらう。画面に出した区分と DB の今の区分の違いは、create_checkout が
+    // pantia:ship_changed で止める（3回目の再点検 P1）
+    if (cart.some((c) => c.shown_proxy === "seller" && proxies[c.listing_id] !== "seller")) throw new ActionError(PROXY_UNSET_TEXT);
+    // 配送方法・画面に出した送料・箱の区分は物ごと（同じ箱の物は同じ値。違えば DB が pantia:bad_ship で止める）。
+    // お支払い合計は全部の物に同じ値を入れる
     const items: Json = ids.map((id) => ({
       listing_id: id,
       options: cart.find((c) => c.listing_id === id)?.options ?? {},
       ship: ships[id] ?? null,
+      ship_fee: shipFees[id] ?? null,
+      proxy: proxies[id] ?? null,
+      shown_total: shownTotal,
     }));
 
     const service = createServiceClient();
@@ -70,6 +82,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
       await expireStaleOrders().catch((e: unknown) => console.error("[checkout] 期限切れの片付けに失敗", e instanceof Error ? e.message : e));
       ({ data, error } = await create());
     }
+    // 「代理配送で送る」の出品で、出品者の入金額が 0 円を下回る物（DB が商品の名前を detail に入れる）。どの商品かを書く（6回目の再点検 P2）
+    if (dbCode(error) === "proxy_net") throw new ActionError(proxyNetText(error?.details));
     throwDb(error, "注文を作れませんでした。時間をおいて、もう一度お試しください。");
     const created = data as { group_id?: unknown; total?: unknown } | null;
     if (!created || !isUuid(created.group_id) || typeof created.total !== "number") {

@@ -5,6 +5,7 @@ import AdminMailToForm from "@/components/admin/AdminMailToForm";
 import AdminShell from "@/components/admin/AdminShell";
 import { Card, Empty } from "@/components/admin/parts";
 import SettingsForm, { type SettingsValues } from "@/components/admin/SettingsForm";
+import { settingsValuesOf } from "@/components/admin/settings-input";
 import { envRows, nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { dateTimeJst } from "@/lib/format";
 import { SITE_NAME } from "@/lib/site";
@@ -18,7 +19,7 @@ export default async function AdminSettingsPage() {
   const { data: st, error } = await service
     .from("site_settings")
     .select(
-      "fee_rate, anonymous_fee, video_fee, extend_fee_per_day, min_payout, payout_fee, auto_complete_days, registration_open, maintenance, notice, mail_order, mail_kyc, mail_payout, mod_spam_filter, show_presence, forwarding_address, transfer_enabled, transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder, banned_words, updated_at, updated_by",
+      "fee_rate, shop_fee_rate, anonymous_fee, video_fee, extend_fee_per_day, min_payout, payout_fee, auto_complete_days, registration_open, maintenance, notice, mail_order, mail_kyc, mail_payout, mod_spam_filter, show_presence, forwarding_address, transfer_enabled, transfer_bank, transfer_branch, transfer_type, transfer_number, transfer_holder, banned_words, updated_at, updated_by",
     )
     .limit(1)
     .maybeSingle();
@@ -30,33 +31,8 @@ export default async function AdminSettingsPage() {
   const env = envRows();
   const envValue = (label: string) => env.find((r) => r.label === label)?.value ?? "未設定";
 
-  const initial: SettingsValues | null = st
-    ? {
-        feePercent: Math.round(st.fee_rate * 1000) / 10,
-        anonymousFee: st.anonymous_fee,
-        videoFee: st.video_fee,
-        extendFeePerDay: st.extend_fee_per_day,
-        minPayout: st.min_payout,
-        payoutFee: st.payout_fee,
-        autoCompleteDays: st.auto_complete_days,
-        registrationOpen: st.registration_open,
-        maintenance: st.maintenance,
-        mailOrder: st.mail_order,
-        mailKyc: st.mail_kyc,
-        mailPayout: st.mail_payout,
-        modSpamFilter: st.mod_spam_filter,
-        showPresence: st.show_presence,
-        notice: st.notice,
-        forwardingAddress: st.forwarding_address,
-        transferEnabled: st.transfer_enabled,
-        transferBank: st.transfer_bank,
-        transferBranch: st.transfer_branch,
-        transferType: st.transfer_type === "checking" ? "checking" : "ordinary",
-        transferNumber: st.transfer_number,
-        transferHolder: st.transfer_holder,
-        bannedWords: st.banned_words,
-      }
-    : null;
+  // 保存のあとの読み直し（updateSettings）と同じ形にする
+  const initial: SettingsValues | null = st ? settingsValuesOf(st) : null;
 
   return (
     <AdminShell active="settings" title="サイト設定">

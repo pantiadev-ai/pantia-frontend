@@ -9,12 +9,14 @@ import AdminShell from "@/components/admin/AdminShell";
 import { characterBadge, kycAppBadge, kycBadge, orderBadge, reportBadge, reportTypeBadge, roleBadge, userStatusBadge } from "@/components/admin/badges";
 import CharacterBank from "@/components/admin/CharacterBank";
 import LedgerAdjustForm from "@/components/admin/LedgerAdjustForm";
+import ShopToggle from "@/components/admin/ShopToggle";
 import { list, s } from "@/components/admin/json";
 import { Badge, Card, Dl, Empty } from "@/components/admin/parts";
 import type { UploadedImage } from "@/components/ImageUploader";
 import type { ProfileInitial } from "@/components/mypage/ProfileForm";
 import { nicknamesOf, requireAdminPage } from "@/lib/admin";
 import { canMarkCharacter, characterBlockReason, type CharacterCandidate } from "@/lib/character";
+import { feePercentLabel, feeRateFor } from "@/lib/fee-rate";
 import { dateJst, dateTimeJst, excerpt, isOnline, num, orderNo, ratingAvg, relTime, san, yen } from "@/lib/format";
 import { labelOf, LEDGER_KINDS, REPORT_REASONS } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -24,6 +26,9 @@ import { createServiceClient } from "@/lib/supabase/service";
 export const metadata: Metadata = { title: "ユーザーの詳細" };
 
 const OPEN_ORDER = ["pending", "paid", "preparing", "shipped"];
+
+/** 店舗の印（0034。販売手数料が店舗の率になる） */
+const SHOP_BADGE = { cls: "badge-active", label: "店舗" };
 
 const SANCTION: Record<string, { label: string; cls: string }> = {
   warning: { label: "警告", cls: "badge-warn" },
@@ -46,7 +51,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
   const { data: p, error } = await service
     .from("profiles")
     .select(
-      "id, nickname, avatar_path, role, status, kyc_status, created_at, last_seen_at, sales_count, purchase_count, rating_sum, rating_count, follower_count, bio, cover_path, photo_paths, age, occupation, height_cm, body_type, ship_estimate, supported_options, ng_note, accept_messages",
+      "id, nickname, avatar_path, role, status, kyc_status, created_at, last_seen_at, sales_count, purchase_count, rating_sum, rating_count, follower_count, bio, cover_path, photo_paths, age, occupation, height_cm, body_type, ship_estimate, supported_options, ng_note, accept_messages, is_shop",
     )
     .eq("id", id)
     .maybeSingle();
@@ -54,6 +59,13 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
   if (!p) notFound();
 
   const head = { count: "exact" as const, head: true };
+  // 販売手数料の率（個人・店舗。0034）。下の Promise.all と並べて読む（then を呼ぶと、その場で問い合わせが始まる）
+  const ratesQuery = service
+    .from("site_settings")
+    .select("fee_rate, shop_fee_rate")
+    .limit(1)
+    .maybeSingle()
+    .then((r) => r);
   const [auth, asSeller, asBuyer, openOrders, listings, ledger, ledgerRecent, reports, sanctions, kycApps, orders, proxy, character, adminRow, threads] = await Promise.all([
     service.auth.admin.getUserById(id),
     service.from("orders").select("id", head).eq("seller_id", id),
@@ -89,6 +101,8 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
   for (const [name, r] of Object.entries({ asSeller, asBuyer, openOrders, listings, ledger, ledgerRecent, reports, sanctions, kycApps, orders, proxy, character, adminRow, threads })) {
     if (r.error) console.error(`[admin] user ${name}`, r.error.message);
   }
+  const rates = await ratesQuery;
+  if (rates.error) console.error("[admin] user fee rates", rates.error.message);
   const user = auth.data?.user ?? null;
   const threadRows = list(threads.data).map((t) => ({
     id: s(t.thread_id),
@@ -174,7 +188,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
           title={name}
           right={
             <>
-              {isCharacter && <Badge b={characterBadge} />} <Badge b={userStatusBadge(p.status)} />
+              {isCharacter && <Badge b={characterBadge} />} {p.is_shop && <Badge b={SHOP_BADGE} />} <Badge b={userStatusBadge(p.status)} />
             </>
           }
         >
@@ -259,6 +273,44 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
           </div>
         </Card>
       </div>
+
+      {/* 店舗の印と販売手数料の率（0034）。印を替えられるのは管理者だけ（本人は替えられない。DB の admin_set_shop） */}
+      {(p.role === "seller" || p.is_shop) && (
+        <Card icon="🏪" tone="yellow" title="販売手数料">
+          <div className="adm-statline">
+            <span>いまの率</span>
+            <b>
+              {!rates.data
+                ? "読めませんでした"
+                : `${p.is_shop ? "店舗（承認済み）" : "個人"}・手数料 ${feePercentLabel(feeRateFor(p.is_shop, { feeRate: rates.data.fee_rate, shopFeeRate: rates.data.shop_fee_rate }))}`}
+            </b>
+          </div>
+          {self ? (
+            <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
+              自分自身の店舗の印は替えられません。
+            </p>
+          ) : p.status === "withdrawn" ? (
+            <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
+              退会済みの利用者の店舗の印は替えられません。
+            </p>
+          ) : (
+            rates.data && (
+              <div className="adm-actions" style={{ marginTop: 12 }}>
+                <ShopToggle
+                  userId={p.id}
+                  userName={san(name)}
+                  isShop={p.is_shop}
+                  shopRate={rates.data.shop_fee_rate}
+                  baseRate={rates.data.fee_rate}
+                />
+              </div>
+            )
+          )}
+          <p className="adm-hint" style={{ marginTop: 10 }}>
+            店舗の率と個人の率は「サイト設定」で替えます。印を替えると、これからの注文から替わります。
+          </p>
+        </Card>
+      )}
 
       {/* キャラの売上は運営の口座に入るので、運営が全桁を見られる（一般の売手は出さない。DB でも断る） */}
       {isCharacter && (

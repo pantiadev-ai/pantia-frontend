@@ -9,6 +9,7 @@ import SiteHeader from "@/components/SiteHeader";
 import ListingForm, { type ListingFormStatus, type ListingFormValues } from "@/components/listings/ListingForm";
 import { getMyProfile } from "@/components/mypage/data";
 import { requireViewer } from "@/lib/auth";
+import { feeRateFor } from "@/lib/fee-rate";
 import { displayName } from "@/lib/format";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
@@ -20,7 +21,7 @@ import { createClient } from "@/lib/supabase/server";
 export const metadata: Metadata = { title: "出品を編集する", robots: { index: false, follow: false } };
 
 const COLUMNS =
-  "id, status, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_ok, pre_message_ok, followers_only, cool_shipping, ship_estimate, ng_note, paid_options, image_paths";
+  "id, status, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_ok, anonymous_only, pre_message_ok, followers_only, ship_estimate, ng_note, paid_options, image_paths";
 
 /** DB の文字を、決まった値の一覧の中の物に（無ければ null） */
 function pick<T extends string>(list: readonly { value: T }[], v: string | null): T | null {
@@ -99,10 +100,11 @@ export default async function EditListingPage({ params, searchParams }: PageProp
     max_worn_days: l.max_worn_days,
     request_only: l.request_only,
     same_day: l.same_day,
+    // 前の印（読まない）。DB の値をそのまま書き戻す
     anonymous_ok: l.anonymous_ok,
+    anonymous_only: l.anonymous_only,
     pre_message_ok: l.pre_message_ok,
     followers_only: l.followers_only,
-    cool_shipping: l.cool_shipping,
     ship_estimate: pick(SHIP_ESTIMATES, l.ship_estimate) ?? "same_next",
     ng_note: l.ng_note ?? "",
     paid_options: toPaidOptions(l.paid_options),
@@ -121,7 +123,7 @@ export default async function EditListingPage({ params, searchParams }: PageProp
         initial={initial}
         initialImages={images}
         kycOk={viewer.kycStatus === "approved"}
-        feeRate={settings.feeRate}
+        feeRate={feeRateFor(me?.is_shop, settings)}
         anonymousFee={settings.anonymousFee}
         videoFee={settings.videoFee}
         extendFeePerDay={settings.extendFeePerDay}
