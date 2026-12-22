@@ -3,14 +3,16 @@
    会話が動いたら（threads の Realtime）、少し待ってから自分の権限で my_threads を読み直す。
    店舗プラン（0040）: 店舗がキャラとして持つ会話には、キャラの呼び名の印を付ける。キャラが居れば、キャラで絞る欄を出す。
    絞る先は店のキャラの一覧（shopCasts）でも確かめる（会話の無いキャラで絞ると空。ほかのキャラの会話は出さない）。
-   キャラで絞ったときは、DB の側で絞って読み直す（my_threads(p_as)。店全体の新しい200件で、そのキャラの会話が切れないように） */
-import { useEffect, useMemo, useRef, useState } from "react";
+   キャラで絞っている間の一覧は、DB の側で絞って読んだ物（my_threads(p_as)）だけ。全体の一覧と混ぜず、写しも使わない
+   （店全体の新しい200件で、そのキャラの会話が切れないように）。読むのは、キャラを選んだとき（選び直しも毎回）・Realtime の知らせ・
+   定期の読み直し。状態は「読み込み中／読めた／失敗（もう一度読む）」の3つで、空の表示は「読めた」かつ0件のときだけ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { presenceView } from "@/lib/format";
 import { createClient, realtimeReady } from "@/lib/supabase/browser";
 import { useNegotiating } from "./NegotiatingToggle";
 import type { ThreadRow } from "./types";
-import { AS_OWN, castThreadRows, initialOf, listTime, threadsByAs, toThreadRow } from "./view";
+import { AS_OWN, castListResult, castListView, initialOf, listTime, threadsByAs, toThreadRow, type CastList } from "./view";
 
 type Props = {
   initial: ThreadRow[];
@@ -49,12 +51,23 @@ export default function ThreadList({
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "unread">("all");
   const [as, setAs] = useState<string>(initialAs ?? "");
-  // キャラで絞ったときに DB で絞って読んだ一覧（どのキャラの物か付きで持つ）
-  const [castRows, setCastRows] = useState<{ as: string; rows: ThreadRow[] } | null>(
-    initialAs && initialAsRows ? { as: initialAs, rows: initialAsRows } : null,
+  // はじめに絞るキャラ（店のキャラか、一覧に出ているキャラのときだけ）
+  const [initialCast] = useState(() =>
+    initialAs && (shopCasts.some((c) => c.id === initialAs) || initial.some((r) => !!r.asName && r.asId === initialAs)) ? initialAs : null,
   );
-  // Realtime の読み直しで、今絞っているキャラも読み直す
-  const castAsRef = useRef<string | null>(null);
+  // キャラで絞っている間の一覧（my_threads(p_as) で読んだ物だけ。どのキャラの物か付き）
+  const [castList, setCastList] = useState<CastList<ThreadRow> | null>(() =>
+    initialCast ? (initialAsRows ? { as: initialCast, status: "ok", rows: initialAsRows } : { as: initialCast, status: "loading", rows: [] }) : null,
+  );
+  // 今絞っているキャラ（Realtime・定期の読み直しで、そのキャラの一覧も読み直す。絞っていなければ null）
+  const castAsRef = useRef<string | null>(initialCast);
+  // キャラの一覧を DB で絞って読む。background は Realtime・定期の読み直し（失敗しても読めた一覧を残す）
+  const fetchCast = useCallback(async (target: string, background: boolean) => {
+    const { data, error } = await createClient().rpc("my_threads", { p_as: target });
+    if (castAsRef.current !== target) return; // 読む間にほかを選んだ
+    const got = !error && Array.isArray(data) ? data.map(toThreadRow) : null;
+    setCastList((prev) => castListResult(prev, target, got, background));
+  }, []);
   // 会話の画面では、開いている会話の「交渉中」は見出しと同じ値（押した直後・相手が変えた直後も合う）
   const nego = useNegotiating();
   const negoOn = nego ? nego.on : null;
@@ -71,11 +84,9 @@ export default function ThreadList({
         timer = null;
         const { data } = await supabase.rpc("my_threads");
         if (!disposed && Array.isArray(data)) setRows(data.map(toThreadRow));
+        // キャラで絞っていれば、同じ道で p_as を付けて読み直す
         const castAs = castAsRef.current;
-        if (castAs) {
-          const { data: own } = await supabase.rpc("my_threads", { p_as: castAs });
-          if (!disposed && Array.isArray(own) && castAsRef.current === castAs) setCastRows({ as: castAs, rows: own.map(toThreadRow) });
-        }
+        if (!disposed && castAs) await fetchCast(castAs, true);
       }, 1000);
     };
     let channel: ReturnType<typeof supabase.channel> | null = null;
@@ -101,7 +112,12 @@ export default function ThreadList({
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, []);
+  }, [fetchCast]);
+
+  // はじめに絞るキャラの一覧を、サーバーが読めていなければ画面で読む
+  useEffect(() => {
+    if (initialCast && !initialAsRows) void fetchCast(initialCast, false);
+  }, [initialCast, initialAsRows, fetchCast]);
 
   // 開いている会話は、その画面で既読にするので未読0として出す
   const view = useMemo(() => openAdjusted(rows, activeId, negoOn), [rows, activeId, negoOn]);
@@ -115,24 +131,26 @@ export default function ThreadList({
   const castIds = useMemo(() => new Set(casts.map(([id]) => id)), [casts]);
   const picked = threadsByAs(view, as, castIds);
   const castPicked = picked.as !== "" && picked.as !== AS_OWN;
-  // キャラで絞ったら、DB の側で絞って読み直す（読むまでは手元の一覧から絞った物を出す）
-  useEffect(() => {
-    castAsRef.current = castPicked ? picked.as : null;
-    if (!castPicked || castRows?.as === picked.as) return;
-    const target = picked.as;
-    let stale = false;
-    void createClient()
-      .rpc("my_threads", { p_as: target })
-      .then(({ data }) => {
-        if (!stale && Array.isArray(data)) setCastRows({ as: target, rows: data.map(toThreadRow) });
-      });
-    return () => {
-      stale = true;
-    };
-  }, [castPicked, picked.as, castRows?.as]);
-  const castList = castPicked ? castThreadRows(picked.rows, castRows ? { as: castRows.as, rows: openAdjusted(castRows.rows, activeId, negoOn) } : null, picked.as) : null;
-  const listed = castList ? castList.rows : picked.rows;
+  // キャラで絞っている間は、DB で絞って読んだ一覧だけを出す（全体の一覧は使わない）
+  const cast = castPicked ? castListView(castList, picked.as) : null;
+  const listed = cast ? openAdjusted(cast.rows, activeId, negoOn) : picked.rows;
   const unreadThreads = listed.filter((r) => r.unread > 0).length;
+  // 絞る先を選ぶ。キャラなら毎回読み直す（選び直しも。読む間は「読み込み中」）
+  const pickAs = (next: string) => {
+    setAs(next);
+    const isCast = next !== "" && next !== AS_OWN && castIds.has(next);
+    castAsRef.current = isCast ? next : null;
+    if (isCast) {
+      setCastList({ as: next, status: "loading", rows: [] });
+      void fetchCast(next, false);
+    }
+  };
+  const retryCast = () => {
+    if (!castPicked) return;
+    castAsRef.current = picked.as;
+    setCastList({ as: picked.as, status: "loading", rows: [] });
+    void fetchCast(picked.as, false);
+  };
   const q = query.trim().toLowerCase();
   const shown = listed.filter(
     (r) => (tab === "all" || r.unread > 0) && (!q || r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)),
@@ -152,7 +170,7 @@ export default function ThreadList({
       </div>
       {casts.length > 0 && (
         <div className="tl-as">
-          <select aria-label="キャラで絞る" value={picked.as} onChange={(e) => setAs(e.target.value)}>
+          <select aria-label="キャラで絞る" value={picked.as} onChange={(e) => pickAs(e.target.value)}>
             <option value="">すべての会話</option>
             <option value={AS_OWN}>店舗あての会話</option>
             {casts.map(([id, name]) => (
@@ -172,7 +190,24 @@ export default function ThreadList({
         </button>
       </div>
       <div className="threads-scroll">
-        {rows.length === 0 ? (
+        {cast && cast.status !== "ok" ? (
+          <div className="chat-empty">
+            {cast.status === "loading" ? (
+              <p>読み込んでいます…</p>
+            ) : (
+              <>
+                <p>読み込めませんでした。</p>
+                <button type="button" className="chat-empty-btn" onClick={retryCast}>
+                  もう一度読む
+                </button>
+              </>
+            )}
+          </div>
+        ) : cast && cast.rows.length === 0 ? (
+          <div className="chat-empty">
+            <p>まだメッセージはありません。</p>
+          </div>
+        ) : !cast && rows.length === 0 ? (
           <div className="chat-empty">
             <div className="chat-empty-icon" aria-hidden="true">
               💬
@@ -187,15 +222,7 @@ export default function ThreadList({
           </div>
         ) : shown.length === 0 ? (
           <div className="chat-empty">
-            <p>
-              {castList && castList.rows.length === 0
-                ? castList.settled
-                  ? "まだメッセージはありません。"
-                  : "読み込んでいます…"
-                : tab === "unread" && !q
-                  ? "未読の会話はありません。"
-                  : "当てはまる会話はありません。"}
-            </p>
+            <p>{tab === "unread" && !q ? "未読の会話はありません。" : "当てはまる会話はありません。"}</p>
           </div>
         ) : (
           shown.map((r) => {

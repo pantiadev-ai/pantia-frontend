@@ -298,8 +298,12 @@ begin
       '/', c1, '/', '/', th), c1::text || '/true/' || bb::text || '/true');
   perform pg_temp.eq('S15g 店の未読のバッジにも入る', app1, 'authenticated', 'select (public.my_unread_messages() >= 1)::text', 'true');
   -- キャラで絞った一覧は DB の側で絞る（店の会話が多くても、そのキャラの会話が切れて消えない）。読めないキャラなら0件
-  perform pg_temp.eq('S15g2 キャラで絞った一覧（p_as）には、そのキャラの会話だけ', app1, 'authenticated',
-    format('select count(*)::text || %L || bool_and(as_id = %L)::text from public.my_threads(%L)', '/', c1, c1), '1/true');
+  -- 数は決め打ちにしない（c1 の商品は何人もが買っていて、支払いごとに会話ができる）。そのキャラの会話の数と照らす
+  perform pg_temp.eq('S15g2 キャラで絞った一覧（p_as）には、そのキャラの会話が全部で、ほかは無い', app1, 'authenticated',
+    format('select count(*)::text || %L || bool_and(as_id = %L)::text from public.my_threads(%L)', '/', c1, c1),
+    (select count(*) from public.threads where seller_id = c1)::text || '/true');
+  perform pg_temp.chk('S15g2b （c1 には会話が2件以上ある＝絞る意味のある数で見ている）', (select count(*) from public.threads where seller_id = c1) >= 2,
+    (select count(*) from public.threads where seller_id = c1)::text);
   c3 := pg_temp.mkcast(app1, 'きゃらさん');
   perform pg_temp.eq('S15g3 会話の無い自分のキャラで絞ると0件', app1, 'authenticated', format('select count(*)::text from public.my_threads(%L)', c3), '0');
   perform pg_temp.eq('S15g4 よその店は、そのキャラで絞っても0件', other, 'authenticated', format('select count(*)::text from public.my_threads(%L)', c1), '0');

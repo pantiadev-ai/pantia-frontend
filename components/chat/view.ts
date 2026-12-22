@@ -87,15 +87,23 @@ export function threadsByAs<T extends { asId: string | null; asName: string | nu
   return { as, rows: rows.filter((r) => (as === AS_OWN ? !r.asName : !!r.asName && r.asId === as)) };
 }
 
-/** キャラで絞ったときの一覧。DB で絞って読んだ物（my_threads(p_as)。店全体の新しい200件で切られない）が、
-    そのキャラの物ならそれを使い、空なら「まだ無い」と言える（settled）。読むまでは手元の一覧から絞った物を出し、「無い」とは言わない */
-export function castThreadRows<T>(
-  picked: readonly T[],
-  fetched: { as: string; rows: readonly T[] } | null,
-  as: string,
-): { rows: T[]; settled: boolean } {
-  if (fetched && fetched.as === as) return { rows: [...fetched.rows], settled: true };
-  return { rows: [...picked], settled: false };
+/** キャラで絞ったときの一覧（my_threads(p_as) で読んだ物だけ。全体の一覧とは混ぜない）。
+    状態は3つ: 読み込み中（loading）・読めた（ok。0件なら「まだメッセージはありません。」）・失敗（error。「もう一度読む」） */
+export type CastListStatus = "loading" | "ok" | "error";
+export type CastList<T> = { as: string; status: CastListStatus; rows: T[] };
+
+/** 画面に出す状態。今選んでいるキャラの物でなければ「読み込み中」。rows は「読めた」ときだけ */
+export function castListView<T>(state: CastList<T> | null, as: string): { status: CastListStatus; rows: T[] } {
+  if (!state || state.as !== as) return { status: "loading", rows: [] };
+  return { status: state.status, rows: state.status === "ok" ? [...state.rows] : [] };
+}
+
+/** 読んだ結果で状態を決める。rows が null は失敗。
+    background（Realtime・定期の読み直し）の失敗は、同じキャラの「読めた」一覧をそのまま残す（選んだときの失敗は「失敗」） */
+export function castListResult<T>(prev: CastList<T> | null, as: string, rows: readonly T[] | null, background: boolean): CastList<T> {
+  if (rows) return { as, status: "ok", rows: [...rows] };
+  if (background && prev && prev.as === as && prev.status === "ok") return prev;
+  return { as, status: "error", rows: [] };
 }
 
 /** 開いている会話の今の状態（loadLatest が返す）。相手の既読時刻と交渉中。

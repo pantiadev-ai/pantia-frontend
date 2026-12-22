@@ -295,6 +295,13 @@ test.describe("店舗プラン", () => {
     await expect(page).toHaveURL(new RegExp(`/messages\\?as=${castId}$`));
     await expect(page.getByLabel("キャラで絞る")).toHaveValue(castId);
     await expect(page.locator(`a.thread-item[href="/messages/${tid}"] .chat-as-tag`)).toHaveText(`🎀 ${castName}`);
+    // 絞りを外している間に届いた物も、キャラを選び直すと出る（選び直しのたびに DB で絞って読み直す）
+    await page.getByLabel("キャラで絞る").selectOption("");
+    const later = `追加の質問です ${rid()}`;
+    const { error: laterError } = await (await userClient(buyer)).rpc("send_message", { p_thread: tid, p_body: later });
+    expect(laterError).toBeNull();
+    await page.getByLabel("キャラで絞る").selectOption(castId);
+    await expect(page.locator(`a.thread-item[href="/messages/${tid}"]`)).toContainText(later);
     // 会話の無いキャラで絞ると、ほかのキャラの会話は出さず「まだメッセージはありません。」
     const quietName = `キャラ${rid()}`;
     const quietId = await seedCast(owner, quietName);
