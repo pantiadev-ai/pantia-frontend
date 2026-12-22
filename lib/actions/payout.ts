@@ -1,12 +1,14 @@
 "use server";
 /* 振込先の口座の登録と、振込の申請。
    口座は bank_accounts に本人の権限で upsert（user_id は DB の既定値 auth.uid() に任せる）。
-   申請は request_payout（DB の中で、本人確認・口座・申請中の有無・最低額・残高を確かめ、同じ人の申請を1本ずつ通す）。 */
+   申請は request_payout（DB の中で、本人確認・口座・申請中の有無・最低額・残高を確かめ、同じ人の申請を1本ずつ通す）。
+   承認済みの店舗は shop_request_payout（本人確認の代わりに店の承認。店のキャラの残高を店にまとめてから同じ決まりで確かめる。0040）。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, assertKyc, ActionError, runAction, type ActionResult, type Viewer } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
+import { getMyShop } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 
 /** 口座の書き換えは1日10回まで（共通の表に無いので、ここで持つ） */
@@ -106,7 +108,8 @@ export async function saveBankAccount(input: BankInput): Promise<ActionResult> {
 export async function requestPayout(amount: number): Promise<ActionResult<{ id: string }>> {
   return runAction(async () => {
     const v = await sellerOnly();
-    assertKyc(v);
+    const asShop = (await getMyShop())?.status === "approved";
+    if (!asShop) assertKyc(v);
     const parsed = z.number().int().min(1).max(100_000_000).safeParse(amount);
     if (!parsed.success) throw new ActionError("申請する金額を確かめてください。");
 
@@ -114,7 +117,7 @@ export async function requestPayout(amount: number): Promise<ActionResult<{ id: 
     if (!limit.ok) throw new ActionError(limit.message);
 
     const supabase = await createClient();
-    const { data, error } = await supabase.rpc("request_payout", { p_amount: parsed.data });
+    const { data, error } = await supabase.rpc(asShop ? "shop_request_payout" : "request_payout", { p_amount: parsed.data });
     throwDb(error, "申請できませんでした。時間をおいて、もう一度お試しください。");
 
     revalidatePath("/payout");

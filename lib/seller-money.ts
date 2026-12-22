@@ -2,7 +2,7 @@
    分だけ読む（0035 の 13）。出品者の負担は、500 円の注文に移すと 個人 425・店舗 450 になり率が分かるので、これも表から読まない。
    ・この3つは表から読まない。購入者に見せると、店舗の率（10%）から出品者が店舗かが分かってしまう（SECURITY.md の「店舗の印」）。
      本番では新しいアプリを出したあとに、列の許可を外す（supabase/post-deploy/20_hide_seller_money.sql）
-   ・DB の public.seller_order_money は、ログイン中の人が出品者の注文だけを返す。ほかの注文（購入者として見る注文）は 0 で埋める
+   ・DB の public.seller_order_money は、ログイン中の人が出品者の注文（店舗なら店のキャラの注文も。0040）だけを返す。ほかの注文（購入者として見る注文）は 0 で埋める
    ・読めなかったときは null（呼ぶ側で額を出さない。¥0 と見せない） */
 import "server-only";
 import type { createClient } from "@/lib/supabase/server";
@@ -40,13 +40,15 @@ export async function withSellerMoney<T extends { id: string }>(supabase: Client
 }
 
 /** 1件の注文に額を足す。見ている人が出品者でなければ呼ばずに 0 で埋める（購入者の画面は、この関数が落ちても開ける。
-    支払い待ちの画面で2回呼ばない。4回目の再点検 P2）。出品者のときに読めなければ null */
+    支払い待ちの画面で2回呼ばない。4回目の再点検 P2）。出品者のときに読めなければ null。
+    sellers は見ている人が「その人として」扱える出品者（本人の id か、店舗なら本人と店のキャラの id。0040） */
 export async function sellerMoneyFor<T extends { id: string; seller_id: string | null }>(
   supabase: Client,
   row: T,
-  viewerId: string,
+  sellers: string | ReadonlySet<string>,
 ): Promise<(T & SellerMoney) | null> {
-  if (row.seller_id !== viewerId) return { ...row, ...ZERO };
+  const mine = typeof sellers === "string" ? row.seller_id === sellers : !!row.seller_id && sellers.has(row.seller_id);
+  if (!mine) return { ...row, ...ZERO };
   const rows = await withSellerMoney(supabase, [row]);
   return rows ? rows[0]! : null;
 }

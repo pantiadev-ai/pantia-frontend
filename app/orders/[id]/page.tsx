@@ -6,12 +6,15 @@
    郵便局留め（0030）: 出品者には自宅住所ではなく「局の住所・〇〇郵便局留・購入者の氏名」を出す（受取先がそのまま order_addresses に入っている）。
    配送方法と送料は入金前から両方に見せる。金額の内訳は components/commerce/OrderMoney（購入者と出品者で分ける。配送仕様書 2026-12-21）。
    代理配送料も送料と同じく箱に1回（0032）。料金の付いていない注文には「同じ箱の注文で払い済み」と出す。
-   出品者の取り消しで料金が同じ箱の注文へ移るときは、確認の文に移る額と実際の返金の額を出す（lib/shipping.ts の boxFeeMove）。 */
+   出品者の取り消しで料金が同じ箱の注文へ移るときは、確認の文に移る額と実際の返金の額を出す（lib/shipping.ts の boxFeeMove）。
+   店舗プラン（0040）: 店舗は店のキャラの注文を出品者として開き、発送・取り消しができる（DB の acts_for。お届け先も今の出品者と同じ範囲）。
+   店のキャラとのメッセージ（チャット）は、まだ扱わない。店舗にもキャラの注文の購入者にも「メッセージ」を出さず、購入者には店舗の表記へのリンクを出す。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import "@/styles/app.css";
 import { BuyerReceive, ContactButton, ReviewForm, SellerActions } from "@/components/commerce/OrderActions";
+import { sellerShop } from "@/components/shop/ShopLegalLink";
 import PendingGroupActions from "@/components/commerce/PendingGroupActions";
 import ProxyReshipStatus from "@/components/commerce/ProxyReshipStatus";
 import { publicNames } from "@/components/mypage/data";
@@ -41,17 +44,18 @@ import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sellerMoneyFor, withSellerMoney } from "@/lib/seller-money";
+import { getActingIds } from "@/lib/shop";
 
 export const metadata: Metadata = { title: "注文の詳細", robots: { index: false } };
 
-async function readOrder(id: string, viewerId: string) {
+async function readOrder(id: string, sellers: ReadonlySet<string>) {
   const supabase = await createClient();
   const { data, error } = await supabase.from("orders").select(ORDER_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
   // 出品者の手数料の率・手数料・入金額は表から読まない（0035 の 13）。呼ぶのは見ている人が出品者のときだけ。購入者は 0 で埋め、
   // この関数が落ちても購入者の画面（支払いの再開・受け取り）は開ける（4回目の再点検 P2）
-  const row = await sellerMoneyFor(supabase, data, viewerId);
+  const row = await sellerMoneyFor(supabase, data, sellers);
   if (!row) throw new Error("seller money");
   return row;
 }
@@ -61,10 +65,14 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   if (!isUuid(id)) notFound();
   const viewer = await requireViewer(`/orders/${id}`);
 
-  let order = await readOrder(id, viewer.id);
+  // 出品者として開ける出品者（本人と、店舗なら店のキャラ。0040）。購入者は本人だけ
+  const sellers = viewer.role === "seller" ? await getActingIds(viewer.id) : new Set([viewer.id]);
+  let order = await readOrder(id, sellers);
   if (!order) notFound();
   const isBuyer = order.buyer_id === viewer.id;
-  const isSeller = order.seller_id === viewer.id;
+  const isSeller = !!order.seller_id && sellers.has(order.seller_id);
+  // 店舗が店のキャラの注文を開いている
+  const viaShop = isSeller && order.seller_id !== viewer.id;
   // 管理者も RLS では見えないので、ここに来るのは当事者だけ。念のため当事者以外は 404
   if (!isBuyer && !isSeller) notFound();
   // 出品者が入金前の注文を開いたとき（振込の「入金待ち」のお知らせから来る）。金額とオプションだけを見せる
@@ -73,7 +81,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   let resume: string | null = null;
   if (isBuyer && order.status === "pending") {
     await refreshGroupForBuyer(order.group_id, viewer.id);
-    order = (await readOrder(id, viewer.id)) ?? order;
+    order = (await readOrder(id, sellers)) ?? order;
     if (order.status === "pending") resume = await resumeUrlForBuyer(order.group_id, viewer.id);
   }
 
@@ -120,6 +128,9 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     const { data } = await createServiceClient().from("site_settings").select("forwarding_address").limit(1).maybeSingle();
     forwarding = data?.forwarding_address?.trim() || null;
   }
+
+  // 店のキャラの注文（購入者が開いたとき）。メッセージの代わりに店舗の表記へのリンクを出す
+  const castShop = isBuyer && order.seller_id ? await sellerShop(order.seller_id) : null;
 
   const st = ORDER_STATUS[order.status];
   const otherName = otherId ? (isBuyer ? displayName(names.get(otherId)) : maskName(names.get(otherId))) : "退会したユーザー";
@@ -307,10 +318,18 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                   <h2 className="section-title">{isBuyer ? "出品者" : "購入者"}</h2>
                   <div className="row between">
                     {isBuyer && otherId ? <Link href={`/sellers/${otherId}`}>{otherName}</Link> : <span>{otherName}</span>}
-                    {otherId && order.status !== "pending" && (
+                    {otherId && order.status !== "pending" && !viaShop && !castShop && (
                       <ContactButton otherUserId={otherId} label="メッセージ" />
                     )}
                   </div>
+                  {castShop && (
+                    <p className="sub" data-testid="shop-contact">
+                      販売者は店舗（{castShop.name}）です。お問い合わせは
+                      <Link href={`/shops/${castShop.id}/legal`}>特定商取引法に基づく表記</Link>
+                      の連絡先へお願いします。
+                    </p>
+                  )}
+                  {viaShop && <p className="sub">店舗のキャラの注文です。キャラとしてのメッセージは、まだ使えません。</p>}
                 </section>
 
                 <section className="card">

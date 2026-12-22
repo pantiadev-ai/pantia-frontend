@@ -1,4 +1,5 @@
-/* 店舗がキャラを選んで操作する画面（店舗プラン・0037）。プロフィールの編集・出品の一覧と状態の操作・つぶやきの投稿と削除。
+/* 店舗がキャラを選んで操作する画面（店舗プラン・0037）。プロフィールの編集・出品の一覧と状態の操作・つぶやきの投稿と削除・
+   キャラの注文（0040。開くと /orders/<id> で発送・取り消しができる）。
    どの操作も action に actAs（このキャラの id）を渡す。承認済みの自分の店のキャラかは、action（actingSeller）・RLS（acting_ids）・
    関数で確かめる。よその店のキャラ・店でない人は、ここで 404 になる（shop_cast_profile が空を返す）。 */
 import type { Metadata } from "next";
@@ -9,10 +10,11 @@ import type { UploadedImage } from "@/components/ImageUploader";
 import MyItemRow, { MY_LISTING_COLUMNS, type MyListing } from "@/components/mypage/MyItemRow";
 import MypageShell from "@/components/mypage/MypageShell";
 import ProfileForm, { type ProfileInitial } from "@/components/mypage/ProfileForm";
-import CastPostComposer from "@/components/shop/CastPostComposer";
+import ShopPostComposer from "@/components/shop/ShopPostComposer";
 import CastPostRow from "@/components/shop/CastPostRow";
 import { requireViewer } from "@/lib/auth";
-import { dateTimeJst } from "@/lib/format";
+import { dateTimeJst, orderNo, yen } from "@/lib/format";
+import { ORDER_STATUS } from "@/lib/labels";
 import { getCastProfile, getMyShop } from "@/lib/shop";
 import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT, SHOP_CAST_POST_HOLD_TEXT } from "@/lib/shop-labels";
 import { avatarImage } from "@/lib/storage";
@@ -36,6 +38,7 @@ function image(path: string | null): UploadedImage | null {
 
 const LIST_LIMIT = 100;
 const POST_LIMIT = 30;
+const ORDER_LIMIT = 20;
 
 export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[id]">) {
   const { id } = await params;
@@ -47,11 +50,20 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
   if (!shop || shop.status !== "approved") redirect("/shop");
 
   const supabase = await createClient();
-  const [listings, published, posts] = await Promise.all([
+  const [listings, published, posts, orders] = await Promise.all([
     supabase.from("listings").select(MY_LISTING_COLUMNS).eq("seller_id", cast.id).neq("status", "deleted").order("created_at", { ascending: false }).limit(LIST_LIMIT),
     supabase.from("listings").select("id, title").eq("seller_id", cast.id).eq("status", "published").order("created_at", { ascending: false }).limit(50),
     supabase.from("posts").select("id, body, status, created_at").eq("author_id", cast.id).order("created_at", { ascending: false }).limit(POST_LIMIT),
+    // キャラの売れた注文（支払い待ちは出さない。RLS は orders_party_read の acting_ids）
+    supabase
+      .from("orders")
+      .select("id, order_no, title, total, status, created_at")
+      .eq("seller_id", cast.id)
+      .neq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(ORDER_LIMIT),
   ]);
+  if (orders.error) console.error("[shop] cast orders", orders.error.code);
   if (listings.error) console.error("[shop] cast listings", listings.error.code);
   if (posts.error) console.error("[shop] cast posts", posts.error.code);
   const items = (listings.data ?? []) as MyListing[];
@@ -123,7 +135,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
         {SHOP_CAST_HOLD ? (
           <div className="pt-closed-box">{SHOP_CAST_POST_HOLD_TEXT}</div>
         ) : kycOk ? (
-          <CastPostComposer key={cast.id} listings={published.data ?? []} actAs={cast.id} />
+          <ShopPostComposer key={cast.id} listings={published.data ?? []} actAs={cast.id} />
         ) : (
           <p className="mp-hint">確認の記録が済むと投稿できます。</p>
         )}
@@ -134,6 +146,41 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
             (posts.data ?? []).map((p) => <CastPostRow key={p.id} id={p.id} body={p.body} status={p.status} when={dateTimeJst(p.created_at)} actAs={cast.id} />)
           )}
         </div>
+      </div>
+
+      <div style={CARD} data-testid="cast-orders">
+        <div className="settings-title" style={{ marginBottom: 12, justifyContent: "space-between" }}>
+          <span>
+            <span className="icon-pill">🧾</span> 注文
+          </span>
+          <Link href="/orders" className="mp-more">
+            店舗の注文をすべて見る →
+          </Link>
+        </div>
+        {(orders.data ?? []).length === 0 ? (
+          <div className="mp-empty">まだ注文はありません。</div>
+        ) : (
+          <div className="mp-table-wrap">
+            <table className="payout-table">
+              <tbody>
+                {(orders.data ?? []).map((o) => (
+                  <tr key={o.id}>
+                    <td>
+                      <Link href={`/orders/${o.id}`}>{o.title}</Link>
+                      <br />
+                      <small className="mp-muted">
+                        {orderNo(o.order_no)}・{dateTimeJst(o.created_at)}
+                      </small>
+                    </td>
+                    <td>{ORDER_STATUS[o.status]?.label ?? o.status}</td>
+                    <td>{yen(o.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mp-hint">注文を開くと、発送の準備・発送・取り消しができます（お届け先は代理配送でない注文の発送までだけ出ます）。</p>
       </div>
 
       <div style={CARD}>

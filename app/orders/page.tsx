@@ -1,4 +1,5 @@
 /* /orders 注文の一覧（見本なし。pg-app の型）。購入者は買った注文、出品者は売れた注文（売上の管理は /mypage/sales）。
+   店舗（店舗プラン・0040）は、店のキャラの売れた注文もここに出す（行にキャラの名前を出す）。
    ?group=<id> は決済の画面から戻ってきたとき。購入者本人なら決済会社に聞き直して結果を出す。 */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -12,6 +13,7 @@ import { dateTimeJst, displayName, maskName, orderNo, yen } from "@/lib/format";
 import { ORDER_STATUS } from "@/lib/labels";
 import { refreshGroupForBuyer, resumeUrlForBuyer, type GroupState } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
+import { getActingIds } from "@/lib/shop";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -55,12 +57,14 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   }
 
   const supabase = await createClient();
+  // 出品者として読む出品者（本人と、店舗なら店のキャラ）。RLS も同じ範囲（orders_party_read の acting_ids）
+  const sellerIds = asSeller ? [...(await getActingIds(viewer.id))] : [];
   let q = supabase
     .from("orders")
     .select("id, order_no, group_id, title, image_path, total, status, buyer_id, seller_id, payment_method, expires_at, needs_refund, refunded_at, created_at", {
       count: "exact",
-    })
-    .eq(asSeller ? "seller_id" : "buyer_id", viewer.id);
+    });
+  q = asSeller ? q.in("seller_id", sellerIds) : q.eq("buyer_id", viewer.id);
   // 出品者には支払い待ち（まだ売れていない）を出さない
   if (asSeller) q = q.neq("status", "pending");
   if (filter === "pending") q = q.eq("status", "pending");
@@ -69,7 +73,9 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const { data: rows, count, error } = await q.order("created_at", { ascending: false }).range((page - 1) * PAGE, page * PAGE - 1);
   if (error) throw new Error(error.message);
   const orders = rows ?? [];
-  const names = await publicNames(orders.map((o) => (asSeller ? o.buyer_id : o.seller_id)).filter((v): v is string => !!v));
+  // 店のキャラの注文には、キャラの名前も出す
+  const castIds = asSeller ? orders.map((o) => o.seller_id).filter((v): v is string => !!v && v !== viewer.id) : [];
+  const names = await publicNames([...orders.map((o) => (asSeller ? o.buyer_id : o.seller_id)), ...castIds].filter((v): v is string => !!v));
   const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE));
   const href = (p: number, f: Filter = filter) => {
     const u = new URLSearchParams();
@@ -132,6 +138,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                     <div className="strong ellipsis">{o.title}</div>
                     <div className="muted">
                       {orderNo(o.order_no)}・{other}・{dateTimeJst(o.created_at)}
+                      {asSeller && o.seller_id && o.seller_id !== viewer.id && <>・キャラ {displayName(names.get(o.seller_id))}</>}
                     </div>
                     {o.status === "pending" && o.expires_at && <div className="sub">お支払いの期限: {dateTimeJst(o.expires_at)}</div>}
                     {o.status === "cancelled" && (o.needs_refund || o.refunded_at) && (

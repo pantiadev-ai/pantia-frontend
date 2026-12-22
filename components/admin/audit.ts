@@ -186,7 +186,7 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "order.proxy_address_view":
       return v("👁", "blue", "代理配送", `${by}${orderLabel}の再発送の宛先を見ました`);
     case "order.seller_cancel":
-      return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（出品者）${why}`);
+      return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（${d.via_shop === true ? "店舗がキャラの注文を" : "出品者"}）${why}`);
     case "order.buyer_cancel_pending":
       return v("❌", "yellow", "注文", `${by}支払い前の注文を${int(d.count) ?? ""}件取り消しました`);
     case "order.seller_charge_moved": {
@@ -211,7 +211,7 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "payment.late_refund_needed":
       return v("⚠️", "red", "決済", `期限が切れた後に支払いが届きました。返金が要ります（${orderLabel}）`);
     case "payout.request":
-      return v("💰", "green", "振込", `${by}${yen(int(d.amount))}の振込を申請しました`);
+      return v("💰", "green", "振込", `${by}${yen(int(d.amount))}の振込を申請しました${d.shop === true ? `（店舗の一括。キャラの売上 ${yen(int(d.swept))} をまとめた）` : ""}`);
     case "payout.pay":
       return v("✅", "green", "振込", `${by}${yen(int(d.amount))}を振込済みにしました`);
     case "payout.reject":

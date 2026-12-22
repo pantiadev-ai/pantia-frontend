@@ -44,8 +44,34 @@ export const LEGAL_FIELDS = [
 ] as const;
 export type LegalKey = (typeof LEGAL_FIELDS)[number]["key"];
 
-/** 止め（第2段まで）: 店舗のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さない（出品は下書きだけ・つぶやけない）。
-    DB の shop_cast_held（0037）と同じ。第2段で外すときは、これを false にする（画面の止めはここ1か所） */
-export const SHOP_CAST_HOLD: boolean = true;
+/** 止め: 店舗のキャラを人前に出さない（出品は下書きだけ・つぶやけない）。DB の shop_cast_held と同じ（画面の止めはここ1か所）。
+    第1段（0037）で入れ、第2段（0040）で注文・売上・入金の作りを足して外した（false）。また止めるときは、DB と一緒に true にする */
+export const SHOP_CAST_HOLD: boolean = false;
 export const SHOP_CAST_HOLD_TEXT = "店舗のキャラの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
 export const SHOP_CAST_POST_HOLD_TEXT = "店舗のキャラのつぶやきは、準備ができしだい始まります。";
+
+/** キャラ別の売上（DB の shop_sales の1行）のうち、店舗の合計に足す物 */
+export type ShopSaleSum = {
+  balance: number;
+  salesMonth: number;
+  netMonth: number;
+  countMonth: number;
+  salesTotal: number;
+  countTotal: number;
+  openOrders: number;
+};
+
+/** 店舗の合計（キャラ別の行を足す）。残高にはマイナス（返金で引かれた分）もそのまま足す */
+export function shopSalesTotal(rows: readonly ShopSaleSum[]): ShopSaleSum {
+  const t: ShopSaleSum = { balance: 0, salesMonth: 0, netMonth: 0, countMonth: 0, salesTotal: 0, countTotal: 0, openOrders: 0 };
+  for (const r of rows) {
+    t.balance += r.balance;
+    t.salesMonth += r.salesMonth;
+    t.netMonth += r.netMonth;
+    t.countMonth += r.countMonth;
+    t.salesTotal += r.salesTotal;
+    t.countTotal += r.countTotal;
+    t.openOrders += r.openOrders;
+  }
+  return t;
+}

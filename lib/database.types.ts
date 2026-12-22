@@ -3060,6 +3060,23 @@ export type Database = {
         }[]
       }
       shop_update_legal: { Args: { p_patch: Json }; Returns: undefined }
+      shop_request_payout: { Args: { p_amount: number }; Returns: string }
+      shop_sales: {
+        Args: never
+        Returns: {
+          avatar_path: string | null
+          balance: number
+          cast_id: string
+          count_month: number
+          count_total: number
+          net_month: number
+          net_total: number
+          nickname: string
+          open_orders: number
+          sales_month: number
+          sales_total: number
+        }[]
+      }
       ship_order: {
         Args: { p_carrier: string; p_order: string; p_tracking: string }
         Returns: undefined

@@ -168,3 +168,56 @@ export function assertActingKyc(v: Viewer, who: Acting): void {
   }
   if (!who.kycOk) throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
 }
+
+/** ログイン中の人が「その人として」扱える出品者の id（本人＋承認済みの自分の店のキャラ。DB の acting_ids。0040）。
+    読めなければ本人だけ（店のキャラの注文は出さない＝見せすぎない側に倒す） */
+export const getActingIds = cache(async (viewerId: string): Promise<ReadonlySet<string>> => {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("acting_ids");
+  if (error) {
+    console.error("[shop] acting_ids", error.code);
+    return new Set([viewerId]);
+  }
+  const ids = new Set<string>([viewerId]);
+  for (const id of (data ?? []) as unknown[]) if (typeof id === "string" && isUuid(id)) ids.add(id);
+  return ids;
+});
+
+export type ShopSale = {
+  castId: string;
+  nickname: string;
+  avatarPath: string | null;
+  /** 台帳の残高（取引が完了した売上の残り。まだ店へまとめていない分） */
+  balance: number;
+  salesMonth: number;
+  netMonth: number;
+  countMonth: number;
+  salesTotal: number;
+  netTotal: number;
+  countTotal: number;
+  /** 対応中（支払い済み・準備中）の注文 */
+  openOrders: number;
+};
+
+/** キャラ別の売上と残高（承認済みの店だけ。ほかは null。DB の shop_sales。0040） */
+export const getShopSales = cache(async (): Promise<ShopSale[] | null> => {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("shop_sales");
+  if (error) {
+    console.error("[shop] shop_sales", error.code);
+    return null;
+  }
+  return (data ?? []).map((r) => ({
+    castId: r.cast_id,
+    nickname: r.nickname ?? "",
+    avatarPath: r.avatar_path ?? null,
+    balance: Number(r.balance ?? 0),
+    salesMonth: Number(r.sales_month ?? 0),
+    netMonth: Number(r.net_month ?? 0),
+    countMonth: Number(r.count_month ?? 0),
+    salesTotal: Number(r.sales_total ?? 0),
+    netTotal: Number(r.net_total ?? 0),
+    countTotal: Number(r.count_total ?? 0),
+    openOrders: Number(r.open_orders ?? 0),
+  }));
+});

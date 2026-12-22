@@ -1,14 +1,14 @@
-/* 店舗プラン（0037）: 申込み → 運営の承認 → キャラの登録 → 代理で出品 → 代理でつぶやく、と、よその店のキャラに触れないこと。
+/* 店舗プラン（0037・0040）: 申込み → 運営の承認 → キャラの登録 → 代理で出品 → 代理でつぶやく、キャラの注文の発送 → キャラ別の売上 → 一括の振込、
+   と、よその店のキャラに触れないこと。
    キャラはログインしない。店舗がキャラを選んで、店舗のログインのまま操作する（書き込みは DB の acting_ids が通す）。
-   細かい権限（上限・確認の記録・監査ログ・特商法）は DB の試験 28 で見る。ここは画面の通り道と、画面からの抜け道が無いことを見る。 */
+   細かい権限（上限・確認の記録・監査ログ・特商法・注文・売上・入金）は DB の試験 28・31 で見る。ここは画面の通り道と、画面からの抜け道が無いことを見る。 */
 import type { BrowserContext } from "@playwright/test";
-import { BASE_URL, admin, cast, freshUser, lit, loginAs, sql, userClient, type Cast } from "./_db";
-import { act, rid } from "./_d";
-import { pngImage } from "./_b";
+import { BASE_URL, admin, cast, freshUser, lit, loginAs, seedListing, sql, userClient, type Cast } from "./_db";
+import { act, ledgerSum, rid } from "./_d";
+import { ADDRESS, moneySettings, orderRow, pngImage, seedBalance, seedBank, seedCompleted, seedPaidOrder } from "./_b";
 import { expect, test } from "./_fixtures";
 
-/** 止め（第2段まで）の理由の文（lib/shop-labels.ts の SHOP_CAST_HOLD_TEXT） */
-const HOLD_TEXT = "店舗のキャラの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
+const yen = (n: number) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
 
 const SHOP_INFO = {
   rep: "試験 代表",
@@ -49,7 +49,7 @@ async function adminPage(browser: import("@playwright/test").Browser): Promise<{
 }
 
 test.describe("店舗プラン", () => {
-  test("申し込み、運営が承認し、店舗がキャラを登録して、キャラとして下書きを出品でき、記録は店舗のユーザーで残る。キャラは第2段まで人前に出ない", async ({ page, context, browser }) => {
+  test("申し込み、運営が承認し、店舗がキャラを登録して、キャラとして出品・つぶやきができ、記録は店舗のユーザーで残る", async ({ page, context, browser }) => {
     const owner = await freshUser("e-shop-own", { role: "buyer" });
     const name = `試験の店 ${rid()}`;
     await loginAs(context, owner);
@@ -104,7 +104,7 @@ test.describe("店舗プラン", () => {
     );
     expect(rec).toEqual({ shop_id: owner.id, checked_by: owner.id, check_method: "in_person_id", kyc_status: "approved", accept_messages: false });
 
-    // 4. キャラとして出品する（写真はキャラのフォルダに入る）。止め（第2段まで）: 公開はできず、下書きの保存だけ
+    // 4. キャラとして出品する（写真はキャラのフォルダに入る）
     await page.getByRole("link", { name: "＋ このキャラで出品する" }).click();
     await expect(page).toHaveURL(new RegExp(`/shop/casts/${castId}/listings/new$`));
     await page.locator('input[type="file"]').setInputFiles({ name: "a.png", mimeType: "image/png", buffer: await pngImage() });
@@ -115,18 +115,22 @@ test.describe("店舗プラン", () => {
     await page.getByLabel("着用日数").selectOption("2");
     await page.getByLabel("商品説明").fill("E2E の試験で店舗がキャラとして出品した商品です。");
     await page.getByLabel("販売価格（円）").fill("3000");
-    await expect(page.getByText(HOLD_TEXT).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "🎀 出品する" })).toBeDisabled();
-    await page.getByRole("button", { name: "💾 下書き保存" }).click();
-    await expect.poll(async () => (await sql<{ status: string }>(`select status from public.listings where title = ${lit(title)}`))[0]?.status).toBe("draft");
+    await page.getByRole("button", { name: "🎀 出品する" }).click();
+    await expect(page.getByRole("dialog", { name: "出品完了！" })).toBeVisible();
+    await expect.poll(async () => (await sql<{ status: string }>(`select status from public.listings where title = ${lit(title)}`))[0]?.status).toBe("published");
     const [listing] = await sql<{ id: string; seller_id: string; image_paths: string[] }>(`select id, seller_id, image_paths from public.listings where title = ${lit(title)}`);
     expect(listing.seller_id).toBe(castId);
     expect(listing.image_paths[0]).toMatch(new RegExp(`^${castId}/`));
 
-    // 5. 止め（第2段まで）: キャラとしてはつぶやけない（投稿の欄の代わりに理由を出す）
+    // 5. キャラとしてつぶやく（投稿の欄は出品者本人と同じ PostComposer。送り先は店舗の SHOP_POST_API）
     await page.goto(`/shop/casts/${castId}`);
-    await expect(page.getByText("店舗のキャラのつぶやきは、準備ができしだい始まります。")).toBeVisible();
-    await expect(page.getByLabel("本文")).toHaveCount(0);
+    const body = `店舗からのつぶやき ${rid()}`;
+    await page.getByLabel("つぶやきの本文").fill(body);
+    await page.getByRole("button", { name: "つぶやく", exact: true }).click();
+    await expect(page.locator(".pt-msg.ok")).toContainText("つぶやきました。");
+    await expect(page.locator(".tweet-log-item", { hasText: body })).toBeVisible();
+    const [post] = await sql<{ author_id: string }>(`select author_id from public.posts where body = ${lit(body)}`);
+    expect(post.author_id).toBe(castId);
 
     // 記録は操作した店舗のユーザーで残る（キャラとしてログインしていない）
     const logs = await sql<{ action: string; actor_id: string }>(
@@ -136,19 +140,91 @@ test.describe("店舗プラン", () => {
     const actions = logs.map((l) => l.action);
     expect(actions).toContain("shop.cast_create");
     expect(actions).toContain("shop.listing_insert");
+    expect(actions).toContain("shop.post_insert");
     expect(logs.filter((l) => l.action.startsWith("shop.")).every((l) => l.actor_id === owner.id)).toBe(true);
 
-    // 6. 止め（第2段まで）: キャラのページと商品のページは人前に出ない。店舗の特商法の表記は出る
+    // 6. キャラのページと商品のページは、ログインしていない人にも出る。店舗の特商法の表記へのリンクが出る
     const anon = await browser.newContext();
     try {
-      expect((await anon.request.get(`${BASE_URL}/sellers/${castId}`)).status()).toBe(404);
-      expect((await anon.request.get(`${BASE_URL}/items/${listing.id}`)).status()).toBe(404);
+      expect((await anon.request.get(`${BASE_URL}/sellers/${castId}`)).status()).toBe(200);
+      expect((await anon.request.get(`${BASE_URL}/items/${listing.id}`)).status()).toBe(200);
+      // 店舗のキャラへはメッセージを送れない（DB が断る。第2段）。押せないボタンに理由を添える
+      const ap = await anon.newPage();
+      await ap.goto(`${BASE_URL}/sellers/${castId}`);
+      await expect(ap.getByRole("button", { name: "✉ メッセージを送る" })).toBeDisabled();
+      await expect(ap.getByText("店舗のキャラへのメッセージは、まだ使えません。", { exact: false })).toBeVisible();
+      await ap.goto(`${BASE_URL}/items/${listing.id}`);
+      await expect(ap.getByRole("button", { name: "✉ メッセージを送る" })).toBeDisabled();
     } finally {
       await anon.close();
     }
-    await page.goto(`/shops/${owner.id}/legal`);
+    await page.goto(`/items/${listing.id}`);
+    await page.getByRole("link", { name: "特定商取引法に基づく表記" }).click();
+    await expect(page).toHaveURL(new RegExp(`/shops/${owner.id}/legal$`));
     await expect(page.getByText(name).first()).toBeVisible();
     await expect(page.getByText("請求があれば遅滞なく開示します")).toBeVisible();
+    await page.goto(`/sellers/${castId}`);
+    await expect(page.getByRole("link", { name: "特定商取引法に基づく表記" }).first()).toHaveAttribute("href", `/shops/${owner.id}/legal`);
+  });
+
+  test("店舗はキャラの注文を発送し、キャラ別の売上を見て、キャラの売上をまとめて店舗の口座へ振込を申請できる", async ({ page, context }) => {
+    page.on("dialog", (d) => void d.accept());
+    const owner = await freshUser("e-shop-ord", { role: "seller" });
+    const buyer = await freshUser("e-shop-buy", { role: "buyer" });
+    await seedShop(owner, `試験の店 ${rid()}`);
+    const castName = `キャラ${rid()}`;
+    const castId = await seedCast(owner, castName);
+    const castUser: Cast = { key: castName, id: castId, email: "", nickname: castName, role: "seller" };
+    const listingId = await seedListing(castUser, { price: 3000 });
+    const { orderId } = await seedPaidOrder(buyer, listingId);
+
+    // 1. 店舗の注文の一覧にキャラの注文が出る（行にキャラの名前）
+    await loginAs(context, owner);
+    await page.goto("/orders");
+    const row = page.locator(`a.list-row[href="/orders/${orderId}"]`);
+    await expect(row).toContainText(`キャラ ${castName}`);
+
+    // 2. 注文を開いて発送の準備・発送をする（お届け先は今の出品者と同じく見える。メッセージのボタンは出さない）
+    await row.click();
+    await expect(page).toHaveURL(new RegExp(`/orders/${orderId}$`));
+    await expect(page.getByText(ADDRESS.address1)).toBeVisible();
+    await expect(page.getByRole("button", { name: "メッセージ" })).toHaveCount(0);
+    await page.getByRole("button", { name: "発送の準備を始める" }).click();
+    await expect(page.getByTestId("ship-step-1")).toContainText("済み");
+    await page.getByLabel("配送会社").selectOption("japanpost");
+    await page.getByLabel("追跡番号").fill("E2E-54321");
+    await page.getByRole("button", { name: "発送を連絡する" }).click();
+    await expect.poll(async () => (await orderRow(orderId)).status).toBe("shipped");
+    const logs = await sql<{ action: string; actor_id: string }>(
+      `select action, actor_id from public.audit_logs where target_id = ${lit(orderId)} and action like 'shop.order%'`,
+    );
+    expect(logs.map((l) => l.action).sort()).toEqual(["shop.order_prepare", "shop.order_ship"]);
+    expect(logs.every((l) => l.actor_id === owner.id)).toBe(true);
+
+    // 3. 取引が完了すると、キャラ別の売上と残高に出る（手数料は店舗の率）
+    await seedCompleted(orderId);
+    const [o] = await sql<{ seller_net: number; fee_rate: string; shop_rate: string }>(
+      `select o.seller_net, o.fee_rate::text, (select s.shop_fee_rate::text from public.site_settings s where s.id) as shop_rate from public.orders o where o.id = ${lit(orderId)}`,
+    );
+    expect(Number(o.fee_rate)).toBe(Number(o.shop_rate));
+    await page.goto("/shop/sales");
+    await expect(page.getByTestId("shop-sales-table").getByRole("row", { name: new RegExp(castName) })).toContainText(yen(o.seller_net));
+
+    // 4. 振込: キャラの残高を含めた額を、店舗の口座へ申請できる（申請するとキャラの残高は店舗へまとまる）
+    const { minPayout, payoutFee } = await moneySettings();
+    await seedBalance(owner, minPayout);
+    await seedBank(owner);
+    await page.goto("/payout");
+    await expect(page.getByTestId("shop-payout-note")).toContainText(yen(o.seller_net));
+    const ask = minPayout + o.seller_net;
+    await page.getByLabel("申請する金額（円）").fill(String(ask));
+    await page.getByRole("button", { name: "🏦 振込申請する" }).click();
+    await page.getByRole("button", { name: "🏦 この内容で申請する" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "振込を申請しました。" })).toContainText(yen(ask - payoutFee));
+    expect(await ledgerSum(castId)).toBe(0);
+    expect(await ledgerSum(owner.id)).toBe(0);
+    const [p] = await sql<{ user_id: string; amount: number }>(`select user_id, amount from public.payouts where user_id = ${lit(owner.id)}`);
+    expect(p).toEqual({ user_id: owner.id, amount: ask });
   });
 
   test.describe("よその店", () => {

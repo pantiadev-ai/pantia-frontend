@@ -9,7 +9,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import ReportButton from "@/components/ReportButton";
-import ShopLegalLink from "@/components/shop/ShopLegalLink";
+import ShopLegalLink, { sellerShop } from "@/components/shop/ShopLegalLink";
 import { BlockButton, FollowButton, LikeButton } from "@/components/ToggleButtons";
 import { getViewer } from "@/lib/auth";
 import {
@@ -34,7 +34,7 @@ import { getSettings } from "@/lib/settings";
 import { SHIP_SUMMARY } from "@/lib/shipping";
 import ItemCard from "@/components/catalogue/ItemCard";
 import MessageButton from "@/components/catalogue/MessageButton";
-import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
+import SellerMessageDisabled, { SHOP_CAST_CANNOT_MESSAGE } from "@/components/catalogue/SellerMessageDisabled";
 import Pager from "@/components/catalogue/Pager";
 import ProfilePhotos from "@/components/catalogue/ProfilePhotos";
 import HeadPhoto from "@/components/catalogue/HeadPhoto";
@@ -144,7 +144,9 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
   const reviewTotal = reviews.total;
   // 出品者どうしの会話は DB が断るので、送れるボタンは購入者とログインしていない人だけ。
   // 出品者のアカウントで見たときは、押せないボタンに理由を添える（消すと「無くなった」と思われた。2026-11-10）
-  const messageAs = own || blocked ? null : viewer?.role === "seller" ? "seller" : "visitor";
+  // 店舗のキャラへは送れない（DB が断る）。押せないボタンに理由を添える
+  const castShop = own || blocked ? null : await sellerShop(seller.id);
+  const messageAs = own || blocked ? null : viewer?.role === "seller" ? "seller" : castShop ? "cast" : "visitor";
   const itemPages = items ? Math.min(MAX_ITEM_PAGE, Math.ceil(items.total / ITEMS_PER_PAGE)) : 0;
   const blockedNotice = (
     <div className="cat-empty cat-blocked">
@@ -372,7 +374,9 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
                   labels={["♡ フォローする", "♥ フォロー中"]}
                   ariaLabel={`${name}をフォロー`}
                 />
-                {messageAs === null ? null : !seller.acceptMessages ? (
+                {messageAs === null ? null : messageAs === "cast" ? (
+                  <SellerMessageDisabled id="msg-seller-note" className="btn-message" noteClassName="msg-note" note={SHOP_CAST_CANNOT_MESSAGE} />
+                ) : !seller.acceptMessages ? (
                   <button type="button" className="btn-message" disabled>
                     ✉ メッセージは受け付けていません
                   </button>

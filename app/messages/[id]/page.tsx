@@ -13,6 +13,8 @@ import { loadMessages, otherReadAt } from "@/components/chat/data";
 import type { ChatListing, ChatPerson, MyListing } from "@/components/chat/types";
 import { initialOf, listEmpty, otherName, toThreadRow } from "@/components/chat/view";
 import ReportButton from "@/components/ReportButton";
+import { SHOP_CAST_CANNOT_MESSAGE } from "@/components/catalogue/SellerMessageDisabled";
+import { sellerShop } from "@/components/shop/ShopLegalLink";
 import { BlockButton } from "@/components/ToggleButtons";
 import { requireViewer } from "@/lib/auth";
 import { dateJst, num, orderNo, presenceView, ratingAvg, yen } from "@/lib/format";
@@ -133,7 +135,10 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
 
   // 送れないときの理由（DB でも断られるが、先に分かる物は欄の代わりに案内を出す）
   let closed: { text: string; href?: string; label?: string } | null = null;
+  // 店舗のキャラとの会話は、発送などの知らせだけ（DB の send_message が断る。第2段）
+  const castShop = !isSeller && profile ? await sellerShop(otherId) : null;
   if (!profile) closed = { text: "この相手は退会したか利用が止められているため、メッセージを送れません。" };
+  else if (castShop) closed = { text: SHOP_CAST_CANNOT_MESSAGE, href: `/shops/${castShop.id}/legal`, label: "特定商取引法に基づく表記を見る" };
   else if (blocked) closed = { text: "この相手をブロックしています。送るには、上の 🚫 でブロックを外してください。" };
   else if (viewer.kycStatus !== "approved")
     closed =

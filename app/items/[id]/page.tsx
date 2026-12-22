@@ -11,7 +11,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import ReportButton from "@/components/ReportButton";
-import ShopLegalLink from "@/components/shop/ShopLegalLink";
+import ShopLegalLink, { sellerShop } from "@/components/shop/ShopLegalLink";
 import { FollowButton } from "@/components/ToggleButtons";
 import { getViewer } from "@/lib/auth";
 import {
@@ -45,7 +45,7 @@ import {
 } from "@/lib/shipping";
 import Gallery from "@/components/catalogue/Gallery";
 import MessageButton from "@/components/catalogue/MessageButton";
-import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
+import SellerMessageDisabled, { SHOP_CAST_CANNOT_MESSAGE } from "@/components/catalogue/SellerMessageDisabled";
 import PurchasePanel, { type PurchaseMode } from "@/components/catalogue/PurchasePanel";
 import { ProxyDesignationProvider, SellerProxySwitch } from "@/components/catalogue/ProxyDesignation";
 import { categoryIcon, initialOf } from "@/components/catalogue/card-helpers";
@@ -149,7 +149,10 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
   const worn = item.wornDays;
   const maxDays = worn === null ? 0 : item.optExtend ? Math.min(MAX_DAYS, Math.max(item.maxWornDays ?? worn, worn)) : worn;
   // 出品者どうしの会話は DB が断るので、購入者とログインしていない人だけに出す（受け付けていない人には出さない）
-  const canMessage = !own && (!viewer || viewer.role === "buyer") && !!seller?.acceptMessages;
+  // 店舗のキャラへは送れない（DB の open_thread・send_message が断る）。押せないボタンに理由を添える
+  const castShop = own ? null : await sellerShop(item.sellerId);
+  const castViewing = !own && !!castShop && viewer?.role !== "seller";
+  const canMessage = !own && !castShop && (!viewer || viewer.role === "buyer") && !!seller?.acceptMessages;
   // 出品者のアカウントで見たときは、押せないボタンに理由を添える（消すと「無くなった」と思われた。2026-11-10）
   const sellerViewing = !own && viewer?.role === "seller" && !!seller?.acceptMessages;
 
@@ -243,6 +246,8 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
                     <MessageButton sellerId={seller.id} loggedIn={!!viewer} className="cat-btn" />
                   ) : sellerViewing ? (
                     <SellerMessageDisabled id="msg-seller-note" className="cat-btn" noteClassName="cat-msg-note" />
+                  ) : castViewing ? (
+                    <SellerMessageDisabled id="msg-seller-note" className="cat-btn" noteClassName="cat-msg-note" note={SHOP_CAST_CANNOT_MESSAGE} />
                   ) : null}
                 </div>
               ) : null}
