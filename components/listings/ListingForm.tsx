@@ -55,6 +55,10 @@ type Props = {
   upload?: ComponentProps<typeof ImageUploader>["upload"];
   /** 作ったあとに移る先。渡すと、作れるのは1回だけ（完了の窓を閉じたとき・下書きのあとにここへ移る） */
   doneHref?: (id: string) => string;
+  /** 店舗がキャラとして出品するとき、キャラの id（保存・写真・移る先を店舗の管理画面に替える） */
+  actAs?: string;
+  /** 公開を止めているときの理由（店舗のキャラは第2段まで公開しない）。渡すと出品の押し口を閉じ、下書きの保存だけにする */
+  publishHold?: string | null;
 };
 
 type BoolKey = {
@@ -92,10 +96,15 @@ export default function ListingForm({
   save: saveOverride,
   upload,
   doneHref,
+  actAs,
+  publishHold = null,
 }: Props) {
   const router = useRouter();
   /** キャラの出品（新しく作るだけ・1回だけ） */
   const oneShot = doneHref !== undefined;
+  /** 編集の画面と、出品の一覧（店舗がキャラとして出品するときは店舗の管理画面） */
+  const editPath = (x: string) => (actAs ? `/shop/casts/${actAs}/listings/${x}/edit` : `/listings/${x}/edit`);
+  const listPath = actAs ? `/shop/casts/${actAs}` : "/mypage/items";
   const { pending, error, message, run, setError } = useAction();
   const [id, setId] = useState<string | null>(listingId);
   const [status, setStatus] = useState<ListingFormStatus | null>(initialStatus);
@@ -181,7 +190,7 @@ export default function ListingForm({
     setDone(null);
     setView("edit");
     if (doneHref && id) router.push(doneHref(id));
-    else if (listingId === null && id) router.replace(`/listings/${id}/edit`, { scroll: false });
+    else if (listingId === null && id) router.replace(editPath(id), { scroll: false });
   }
 
   // キャラの出品は、1回作ったら保存のボタンを止める（移る前にもう一度押されても、重ねて作らない）
@@ -269,6 +278,10 @@ export default function ListingForm({
         return;
       }
     }
+    if (intent === "publish" && publishHold) {
+      setError(publishHold);
+      return;
+    }
     if (intent === "publish" && status !== "published" && !kycOk) {
       setError("出品（公開）するには、本人確認を済ませてください。下書きは保存できます。");
       return;
@@ -304,7 +317,7 @@ export default function ListingForm({
       image_paths: images.map((i) => i.path),
     };
     run(
-      () => (saveOverride && intent !== "keep" ? saveOverride(input, intent) : saveListing(id, input, intent)),
+      () => (saveOverride && intent !== "keep" ? saveOverride(input, intent) : saveListing(id, input, intent, actAs)),
       (data) => {
         if (!data) return;
         const wasNew = id === null;
@@ -315,7 +328,7 @@ export default function ListingForm({
         if (intent === "draft") {
           // 新しい下書きは編集の画面へ移る（「✓」は移った先で ?saved=draft から出す）
           if (doneHref) router.push(doneHref(data.id));
-          else if (wasNew) router.replace(`/listings/${data.id}/edit?saved=draft`, { scroll: false });
+          else if (wasNew) router.replace(`${editPath(data.id)}?saved=draft`, { scroll: false });
           else setDraftSaved(true);
         }
       },
@@ -335,7 +348,7 @@ export default function ListingForm({
   if (f.followers_only) badges.push("フォロワー限定");
 
   const isNew = status === null;
-  const canPublish = kycOk || status === "published";
+  const canPublish = !publishHold && (kycOk || status === "published");
 
   const freeOptions: { key: BoolKey; label: string }[] = [
     { key: "opt_photo", label: "📸 着用写真" },
@@ -411,7 +424,9 @@ export default function ListingForm({
     <>
       <FormMessage error={error} message={draftSaved ? null : message} />
       {!canPublish &&
-        (oneShot ? (
+        (publishHold ? (
+          <div className="lf-kyc-note">{publishHold}</div>
+        ) : oneShot ? (
           <div className="lf-kyc-note">このキャラは今は公開できません（本人確認が済んでいない・停止中など）。下書きは保存できます。</div>
         ) : (
           <div className="lf-kyc-note">
@@ -460,6 +475,7 @@ export default function ListingForm({
               label="写真を追加"
               disabled={pending || locked}
               upload={upload}
+              actAs={actAs}
             />
             <div className="img-note">
               ⚠️ 顔・個人情報が映り込まないようご注意ください。写真のEXIF情報（位置情報）は自動で削除されます。最大5枚まで。
@@ -1031,7 +1047,7 @@ export default function ListingForm({
                 <>
                   公開中の商品です。保存すると、すぐに商品ページへ反映されます。
                   <br />
-                  非公開・削除は <Link href="/mypage/items">出品管理</Link> から行えます。
+                  非公開・削除は <Link href={listPath}>出品管理</Link> から行えます。
                 </>
               ) : status === "private" ? (
                 <>

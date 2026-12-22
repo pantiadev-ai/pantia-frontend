@@ -53,6 +53,8 @@ type Props = {
   disabled?: boolean;
   /** 上げ口を替えるとき（管理画面で、本人の代わりに本人のフォルダへ上げる）。既定は本人の上げ口 */
   upload?: typeof uploadImage;
+  /** 店舗がキャラとして上げるとき、キャラの id（置き場はキャラのフォルダ。サーバーが自分の店のキャラかを確かめる） */
+  actAs?: string;
   /** 上げている最中かを親に知らせる（つぶやきで、写真と動画を同時に上げないため） */
   onBusy?: (busy: boolean) => void;
 };
@@ -67,6 +69,7 @@ export default function ImageUploader({
   label = "画像を追加",
   disabled,
   upload = uploadImage,
+  actAs,
   onBusy,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
@@ -110,6 +113,7 @@ export default function ImageUploader({
         const fd = new FormData();
         fd.set("kind", kind);
         if (threadId) fd.set("threadId", threadId);
+        if (actAs) fd.set("actAs", actAs);
         fd.set("file", blob, "image.jpg");
         const r = await upload(fd);
         if (!alive.current) break;

@@ -1961,6 +1961,133 @@ export type Database = {
         }
         Relationships: []
       }
+      shop_casts: {
+        Row: {
+          cast_id: string
+          check_method: string
+          check_note: string
+          checked_by: string
+          checked_on: string
+          created_at: string
+          shop_id: string
+        }
+        Insert: {
+          cast_id: string
+          check_method: string
+          check_note?: string
+          checked_by: string
+          checked_on: string
+          created_at?: string
+          shop_id: string
+        }
+        Update: {
+          cast_id?: string
+          check_method?: string
+          check_note?: string
+          checked_by?: string
+          checked_on?: string
+          created_at?: string
+          shop_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shop_casts_cast_id_fkey"
+            columns: ["cast_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shop_casts_checked_by_fkey"
+            columns: ["checked_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shop_casts_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "shops"
+            referencedColumns: ["user_id"]
+          },
+        ]
+      }
+      shops: {
+        Row: {
+          address: string
+          applied_at: string
+          cast_limit: number
+          created_at: string
+          created_via: string
+          decided_at: string | null
+          decided_by: string | null
+          email: string
+          legal_delivery: string
+          legal_payment: string
+          legal_phone_public: boolean
+          legal_price: string
+          legal_returns: string
+          legal_shipping: string
+          name: string
+          payee_name: string
+          phone: string
+          rep_name: string
+          review_note: string | null
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          address: string
+          applied_at?: string
+          cast_limit?: number
+          created_at?: string
+          created_via?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          email: string
+          legal_delivery?: string
+          legal_payment?: string
+          legal_phone_public?: boolean
+          legal_price?: string
+          legal_returns?: string
+          legal_shipping?: string
+          name: string
+          payee_name: string
+          phone: string
+          rep_name: string
+          review_note?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          address?: string
+          applied_at?: string
+          cast_limit?: number
+          created_at?: string
+          created_via?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          email?: string
+          legal_delivery?: string
+          legal_payment?: string
+          legal_phone_public?: boolean
+          legal_price?: string
+          legal_returns?: string
+          legal_shipping?: string
+          name?: string
+          payee_name?: string
+          phone?: string
+          rep_name?: string
+          review_note?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       site_settings: {
         Row: {
           admin_mail_to: string
@@ -2802,6 +2929,138 @@ export type Database = {
         Args: { p_on: boolean; p_thread: string }
         Returns: boolean
       }
+      acting_ids: { Args: never; Returns: string[] }
+      acts_for: { Args: { p_seller: string }; Returns: boolean }
+      admin_approve_shop: { Args: { p_admin: string; p_shop: string }; Returns: undefined }
+      admin_create_shop: {
+        Args: { p_admin: string; p_info: Json; p_limit: number; p_user: string }
+        Returns: undefined
+      }
+      admin_reject_shop: {
+        Args: { p_admin: string; p_reason: string; p_shop: string }
+        Returns: undefined
+      }
+      admin_revoke_shop: {
+        Args: { p_admin: string; p_reason: string; p_shop: string }
+        Returns: undefined
+      }
+      admin_set_shop_limit: {
+        Args: { p_admin: string; p_limit: number; p_shop: string }
+        Returns: undefined
+      }
+      admin_shop_event: {
+        Args: { p_admin: string; p_event: string; p_shop: string }
+        Returns: undefined
+      }
+      admin_update_shop: {
+        Args: { p_admin: string; p_info: Json; p_shop: string }
+        Returns: undefined
+      }
+      my_shop: {
+        Args: never
+        Returns: {
+          address: string
+          applied_at: string
+          cast_count: number
+          cast_limit: number
+          created_via: string
+          decided_at: string | null
+          email: string
+          legal_delivery: string
+          legal_payment: string
+          legal_phone_public: boolean
+          legal_price: string
+          legal_returns: string
+          legal_shipping: string
+          name: string
+          payee_name: string
+          phone: string
+          rep_name: string
+          review_note: string | null
+          shop_ok: boolean
+          status: string
+        }[]
+      }
+      seller_shop: {
+        Args: { p_seller: string }
+        Returns: { shop_id: string; shop_name: string }[]
+      }
+      shop_apply: {
+        Args: {
+          p_address: string
+          p_email: string
+          p_name: string
+          p_payee: string
+          p_phone: string
+          p_rep: string
+        }
+        Returns: undefined
+      }
+      shop_cast_profile: {
+        Args: { p_cast: string }
+        Returns: {
+          accept_messages: boolean
+          age: number | null
+          avatar_path: string | null
+          bio: string
+          body_type: string | null
+          cover_path: string | null
+          height_cm: number | null
+          id: string
+          kyc_status: string
+          ng_note: string
+          nickname: string
+          occupation: string | null
+          photo_paths: string[]
+          ship_estimate: string | null
+          status: string
+          supported_options: string[]
+        }[]
+      }
+      shop_casts_list: {
+        Args: never
+        Returns: {
+          avatar_path: string | null
+          check_method: string
+          checked_on: string
+          created_at: string
+          id: string
+          kyc_status: string
+          listing_count: number
+          nickname: string
+          published_count: number
+          status: string
+        }[]
+      }
+      shop_create_cast: {
+        Args: {
+          p_checked_on: string
+          p_method: string
+          p_note: string
+          p_shop: string
+          p_user: string
+        }
+        Returns: undefined
+      }
+      shop_legal: {
+        Args: { p_shop: string }
+        Returns: {
+          address: string
+          email: string
+          legal_delivery: string
+          legal_payment: string
+          legal_price: string
+          legal_returns: string
+          legal_shipping: string
+          name: string
+          phone: string | null
+          phone_public: boolean
+          rep_name: string
+          shop_id: string
+          updated_at: string
+        }[]
+      }
+      shop_update_legal: { Args: { p_patch: Json }; Returns: undefined }
       ship_order: {
         Args: { p_carrier: string; p_order: string; p_tracking: string }
         Returns: undefined

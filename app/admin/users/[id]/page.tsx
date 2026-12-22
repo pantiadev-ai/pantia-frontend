@@ -20,6 +20,7 @@ import { feePercentLabel, feeRateFor } from "@/lib/fee-rate";
 import { dateJst, dateTimeJst, excerpt, isOnline, num, orderNo, ratingAvg, relTime, san, yen } from "@/lib/format";
 import { labelOf, LEDGER_KINDS, REPORT_REASONS } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
+import { shopStatusLabel } from "@/lib/shop-rules";
 import { avatarImage } from "@/lib/storage";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -66,6 +67,11 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     .limit(1)
     .maybeSingle()
     .then((r) => r);
+  // 店舗プラン（0037）。この人の店（店舗のとき）と、持ち主の店（店のキャラのとき）
+  const shopQuery = Promise.all([
+    service.from("shops").select("user_id, name, status").eq("user_id", id).maybeSingle(),
+    service.from("shop_casts").select("shop_id, shop:shops!shop_casts_shop_id_fkey(name, status)").eq("cast_id", id).maybeSingle(),
+  ]);
   const [auth, asSeller, asBuyer, openOrders, listings, ledger, ledgerRecent, reports, sanctions, kycApps, orders, proxy, character, adminRow, threads] = await Promise.all([
     service.auth.admin.getUserById(id),
     service.from("orders").select("id", head).eq("seller_id", id),
@@ -102,6 +108,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     if (r.error) console.error(`[admin] user ${name}`, r.error.message);
   }
   const rates = await ratesQuery;
+  const [ownShop, castOf] = await shopQuery;
   if (rates.error) console.error("[admin] user fee rates", rates.error.message);
   const user = auth.data?.user ?? null;
   const threadRows = list(threads.data).map((t) => ({
@@ -117,6 +124,9 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     ...threadRows.map((t) => t.partnerId),
   ]);
   const self = me.id === id;
+  // 店舗プランを却下・取り消した人に、申込みの前（0034）からの店舗の印が残っているときは、印を外すことだけできる（#48 の点検 P1）
+  const markOffOnly =
+    p.is_shop && !!ownShop.data && (ownShop.data.status === "rejected" || ownShop.data.status === "revoked") && !castOf.data && !castOf.error;
   const name = p.nickname || "（名前なし）";
   const isCharacter = character.data !== null;
   // 印・代理登録・管理者の表を読めなかったときは「キャラにする」を出さない（重ねて押させない・本物の売手に出さない）
@@ -274,6 +284,28 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
         </Card>
       </div>
 
+      {(ownShop.data || castOf.data) && (
+        <Card icon="🏪" tone="blue" title="店舗プラン">
+          {ownShop.data ? (
+            <p style={{ margin: 0 }}>
+              店舗「
+              <Link href={`/admin/shops/${id}`} className="adm-link">
+                {ownShop.data.name}
+              </Link>
+              」のアカウントです（{shopStatusLabel(ownShop.data.status)}）。承認・キャラの上限・メールの変更は店舗の詳細で行います。
+            </p>
+          ) : castOf.data ? (
+            <p style={{ margin: 0 }}>
+              店舗「
+              <Link href={`/admin/shops/${castOf.data.shop_id}`} className="adm-link">
+                {castOf.data.shop?.name ?? "（読めませんでした）"}
+              </Link>
+              」のキャラです。ログインはせず、店舗が代わりに出品・投稿します。年齢と本人の確認は店舗の記録によります。
+            </p>
+          ) : null}
+        </Card>
+      )}
+
       {/* 店舗の印と販売手数料の率（0034）。印を替えられるのは管理者だけ（本人は替えられない。DB の admin_set_shop） */}
       {(p.role === "seller" || p.is_shop) && (
         <Card icon="🏪" tone="yellow" title="販売手数料">
@@ -293,9 +325,23 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
             <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
               退会済みの利用者の店舗の印は替えられません。
             </p>
+          ) : (ownShop.data && !markOffOnly) || castOf.data || ownShop.error || castOf.error ? (
+            // 店舗プランの店とキャラの印は、承認・取り消し・直接の作成だけが替える（DB の admin_set_shop も断る）
+            <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
+              店舗プランの{castOf.data ? "キャラ" : "店舗"}です。店舗の印は、店舗の画面の承認・取り消しで替わります。{" "}
+              <Link href={`/admin/shops/${ownShop.data ? id : (castOf.data?.shop_id ?? "")}`} className="adm-link">
+                店舗の画面へ
+              </Link>
+            </p>
           ) : (
             rates.data && (
               <div className="adm-actions" style={{ marginTop: 12 }}>
+                {markOffOnly && ownShop.data && (
+                  // 申込みの前から付いていた印（0034）は、却下・取り消しでは外れない。外すことだけできる（DB の admin_set_shop。#48 の点検 P1）
+                  <p className="adm-muted" style={{ margin: "0 0 8px", fontSize: 12, flexBasis: "100%" }}>
+                    店舗プランの申込みは{ownShop.data.status === "revoked" ? "承認を取り消し済み" : "お断り済み"}です。申込みの前から付いていた店舗の印は、ここで外せます（付け直しはできません）。
+                  </p>
+                )}
                 <ShopToggle
                   userId={p.id}
                   userName={san(name)}

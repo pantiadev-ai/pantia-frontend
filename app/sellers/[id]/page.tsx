@@ -9,6 +9,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import ReportButton from "@/components/ReportButton";
+import ShopLegalLink from "@/components/shop/ShopLegalLink";
 import { BlockButton, FollowButton, LikeButton } from "@/components/ToggleButtons";
 import { getViewer } from "@/lib/auth";
 import {
@@ -476,6 +477,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
               ) : null}
             </div>
           ) : null}
+          <ShopLegalLink sellerId={seller.id} />
         </aside>
 
         <div className="main-content">

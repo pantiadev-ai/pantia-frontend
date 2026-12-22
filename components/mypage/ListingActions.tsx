@@ -6,25 +6,30 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { setListingStatus } from "@/lib/actions/listings";
 import { useAction, FormMessage } from "@/components/useAction";
+import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 
 type Props = {
   id: string;
   title: string;
   status: string;
   kycOk: boolean;
+  /** 店舗がキャラとして操作するとき、キャラの id（0037。編集の行き先と action に渡す） */
+  actAs?: string;
 };
 
-export default function ListingActions({ id, title, status, kycOk }: Props) {
+export default function ListingActions({ id, title, status, kycOk, actAs }: Props) {
   const router = useRouter();
   const { pending, error, run, setError } = useAction();
   const [confirm, setConfirm] = useState(false);
 
   const editable = status === "draft" || status === "published" || status === "private";
   const canPublish = status === "draft" || status === "private";
+  // 止め（第2段まで）: 店舗のキャラの出品は公開にできない（DB の listings_shop_hold も断る）
+  const held = !!actAs && SHOP_CAST_HOLD;
 
   function change(next: "published" | "private" | "deleted") {
     run(
-      () => setListingStatus(id, next),
+      () => setListingStatus(id, next, actAs),
       () => {
         setConfirm(false);
         router.refresh();
@@ -35,7 +40,7 @@ export default function ListingActions({ id, title, status, kycOk }: Props) {
   return (
     <div className="my-item-actions">
       {editable && (
-        <Link href={`/listings/${id}/edit`} className="ia-btn">
+        <Link href={actAs ? `/shop/casts/${actAs}/listings/${id}/edit` : `/listings/${id}/edit`} className="ia-btn">
           編集
         </Link>
       )}
@@ -49,8 +54,8 @@ export default function ListingActions({ id, title, status, kycOk }: Props) {
           type="button"
           className="ia-btn"
           onClick={() => change("published")}
-          disabled={pending || !kycOk}
-          title={kycOk ? undefined : "本人確認が済むと公開できます"}
+          disabled={pending || !kycOk || held}
+          title={held ? SHOP_CAST_HOLD_TEXT : kycOk ? undefined : "本人確認が済むと公開できます"}
         >
           公開する
         </button>

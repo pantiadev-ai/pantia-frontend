@@ -153,7 +153,8 @@ begin
   perform pg_temp.chk('P09 自分の商品は添付できる', r !~ '^ERR', r);
   p2 := r::uuid;
   perform pg_temp.eq('P10 添付した商品のカテゴリが入る', null, 'postgres', format('select category from public.posts where id = %L', p2), 'panty');
-  perform pg_temp.ng('P11 書いた人の id は画面から決められない', s2, 'authenticated', format('insert into public.posts (author_id, body) values (%L, %L)', s1, 'なりすまし'), 'permission denied');
+  -- 0037 から author_id は画面から指定できる（店舗がキャラとして投稿するため）。よその人の id は RLS（acting_ids）で断る
+  perform pg_temp.ng('P11 書いた人の id は画面から決められない', s2, 'authenticated', format('insert into public.posts (author_id, body) values (%L, %L)', s1, 'なりすまし'), 'row-level security');
   perform pg_temp.ng('P12 いいねの数は画面から変えられない', s1, 'authenticated', format('update public.posts set like_count = 100 where id = %L', p1), 'permission denied');
   perform pg_temp.ng('P13 他人の画像の場所は使えない', s1, 'authenticated',
     format('insert into public.posts (body, image_paths) values (%L, array[%L])', 'x', s2::text || '/' || gen_random_uuid()::text || '.webp'), 'check');

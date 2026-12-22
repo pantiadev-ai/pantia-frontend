@@ -39,7 +39,16 @@ function asShip(v: string | null): ShipEstimate | null {
   return SHIP_ESTIMATES.some((s) => s.value === v) ? (v as ShipEstimate) : null;
 }
 
-export default function ProfileForm({ isSeller, initial }: { isSeller: boolean; initial: ProfileInitial }) {
+export default function ProfileForm({
+  isSeller,
+  initial,
+  actAs,
+}: {
+  isSeller: boolean;
+  initial: ProfileInitial;
+  /** 店舗がキャラのプロフィールを書くとき、キャラの id（メッセージの受け付けは出さない。キャラは常に OFF） */
+  actAs?: string;
+}) {
   const router = useRouter();
   const { pending, error, message, run, setError } = useAction();
 
@@ -87,7 +96,7 @@ export default function ProfileForm({ isSeller, initial }: { isSeller: boolean; 
         }
       : base;
     run(
-      () => updateProfile(input),
+      () => updateProfile(input, actAs),
       () => router.refresh(),
     );
   }
@@ -101,13 +110,13 @@ export default function ProfileForm({ isSeller, initial }: { isSeller: boolean; 
         <div className="mp-form">
           <div className="mp-field">
             <span className="mp-label">アイコン</span>
-            <ImageUploader kind="avatar" max={1} value={avatar} onChange={setAvatar} label="アイコンを選ぶ" disabled={pending} />
+            <ImageUploader kind="avatar" max={1} value={avatar} onChange={setAvatar} label="アイコンを選ぶ" disabled={pending} actAs={actAs} />
             <span className="mp-hint">顔や個人情報が分かる写真は使わないでください。</span>
           </div>
           {isSeller && (
             <div className="mp-field">
               <span className="mp-label">カバー画像</span>
-              <ImageUploader kind="cover" max={1} value={cover} onChange={setCover} label="カバー画像を選ぶ" disabled={pending} />
+              <ImageUploader kind="cover" max={1} value={cover} onChange={setCover} label="カバー画像を選ぶ" disabled={pending} actAs={actAs} />
               <span className="mp-hint">プロフィールの上に横長で出ます。</span>
             </div>
           )}
@@ -121,6 +130,7 @@ export default function ProfileForm({ isSeller, initial }: { isSeller: boolean; 
                 onChange={setPhotos}
                 label="写真を選ぶ"
                 disabled={pending}
+                actAs={actAs}
               />
               <span className="mp-hint">
                 {PHOTO_MAX}枚まで。出品者のページの自己紹介の下に並びます。顔や個人情報が分かる写真は使わないでください。
@@ -278,7 +288,7 @@ export default function ProfileForm({ isSeller, initial }: { isSeller: boolean; 
               />
               <span className="mp-hint">{Array.from(ngNote).length}/200字</span>
             </div>
-            <div className="setting-row">
+            {!actAs && <div className="setting-row">
               <div className="setting-info">
                 <div className="setting-name">💬 メッセージを受け付ける</div>
                 <div className="setting-desc">オフにすると、購入者から新しくメッセージを始められなくなります。</div>
@@ -292,7 +302,7 @@ export default function ProfileForm({ isSeller, initial }: { isSeller: boolean; 
                 />
                 <span className="toggle-slider"></span>
               </label>
-            </div>
+            </div>}
           </div>
         </div>
       )}

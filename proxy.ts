@@ -35,6 +35,8 @@ const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 const PUBLIC_PATTERNS = [
   new RegExp(`^/items/${UUID}$`),
   new RegExp(`^/sellers/${UUID}$`),
+  // 店舗の特定商取引法の表記（0037。承認済みの店だけ中身が出る）
+  new RegExp(`^/shops/${UUID}/legal$`),
   new RegExp(`^/tweets/${UUID}$`),
   // メールのリンクの戻り先（確認・再設定）。中で code を Supabase に照合する
   /^\/auth\/callback$/,

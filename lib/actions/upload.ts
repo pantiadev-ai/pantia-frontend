@@ -1,7 +1,8 @@
 "use server";
 /* 画像を1枚受け取って、作り直してから置く（28 §A8・§O7）。
    ・置いてよいかの確認（ログイン→状態→役割→本人確認→会話の当事者）を、置く前に全部ここでする
-   ・置き場所は呼び手が決められない（出品・アイコン・つぶやき＝自分の id、チャット＝会話の id）
+   ・置き場所は呼び手が決められない（出品・アイコン・つぶやき＝自分の id、チャット＝会話の id）。
+     店舗がキャラとして上げるとき（actAs）は、承認済みの自分の店のキャラの id（lib/shop.ts で DB に確かめる）
    ・置いた画像を「使う」のは別の操作（出品の保存・プロフィールの保存・送信）。DB の paths_ok が
      「自分の場所の画像か」をもう一度確かめる
    本人確認の書類はここを通さない（1回の送信でまとめて受け取る。lib/actions/kyc.ts） */
@@ -9,6 +10,7 @@ import { actionViewer, assertKyc, ActionError, runAction, type ActionResult } fr
 import { ImageError, processImage, type ImageKind } from "@/lib/images";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
+import { actingSeller, assertActingKyc } from "@/lib/shop";
 import { putImage, signedUrls } from "@/lib/storage-server";
 import { publicImageUrl, type PublicBucket } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
@@ -30,11 +32,14 @@ export async function uploadImage(form: FormData): Promise<ActionResult<{ path: 
     const kind = String(form.get("kind") ?? "") as UploadKind;
     if (!(kind in TARGET)) throw new ActionError("画像の種類が違います。");
 
-    let folder = v.id;
+    const actAs = form.get("actAs");
+    if (actAs !== null && kind === "chat") throw new ActionError("画像の種類が違います。");
+    const who = await actingSeller(v, actAs);
+    let folder = who.sellerId;
     if ((kind === "listing" || kind === "photo") && v.role !== "seller") throw new ActionError("出品者のアカウントで使えます。");
     if (kind === "post") {
       if (v.role !== "seller") throw new ActionError("出品者のアカウントで使えます。");
-      assertKyc(v);
+      assertActingKyc(v, who);
     }
     if (kind === "chat") {
       assertKyc(v);

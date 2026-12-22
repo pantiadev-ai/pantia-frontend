@@ -11,6 +11,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import ReportButton from "@/components/ReportButton";
+import ShopLegalLink from "@/components/shop/ShopLegalLink";
 import { FollowButton } from "@/components/ToggleButtons";
 import { getViewer } from "@/lib/auth";
 import {
@@ -378,6 +379,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
               <ReportButton type="listing" targetId={item.id} className="cat-linkbtn" label="🚩 この商品を通報する" loggedIn={!!viewer} />
             </div>
           ) : null}
+          <ShopLegalLink sellerId={item.sellerId} />
         </div>
       </main>
       </ProxyDesignationProvider>

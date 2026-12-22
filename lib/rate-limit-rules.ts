@@ -82,6 +82,12 @@ export const RULES = {
   cartUser: { name: "cart.user", windowSec: 10 * MIN, max: 120 },
   // 商品の閲覧数は、同じ回線・同じ商品で6時間に1回だけ数える（読み込み直しの連打で数を水増しさせない）。
   viewIpListing: { name: "view.ip", windowSec: 6 * HOUR, max: 1 },
+  // 店舗プランの申込み（0037）。打ち間違いの出し直しは通し、運営の審査の列を埋める連打は止める。
+  shopApplyUser: { name: "shop.apply.user", windowSec: 24 * HOUR, max: 5 },
+  // 店舗のキャラの登録。上限は最大20人なので、1日30回あれば足りる（アカウントを作る操作なので絞る）。
+  shopCastUser: { name: "shop.cast.user", windowSec: 24 * HOUR, max: 30 },
+  // 店舗の特商法の表記の保存。
+  shopLegalUser: { name: "shop.legal.user", windowSec: 10 * MIN, max: 30 },
 } as const satisfies Record<string, LimitRule>;
 
 export type LimitCheck = { rule: LimitRule; kind: "ip" | "email" | "user"; id: string };

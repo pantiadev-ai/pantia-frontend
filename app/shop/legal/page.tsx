@@ -1,0 +1,53 @@
+/* 店舗の特定商取引法の表記を整える（店舗プラン・0037）。承認済みの店だけ。
+   販売業者・代表者・所在地・メールは申込みの内容（直すときは運営へ）。ここでは価格・送料・支払い・引き渡し・返品の文と、電話番号を出すかを決める。
+   公開の表記は /shops/<店の id>/legal。キャラのページと商品のページの下からリンクする。 */
+import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import MypageShell from "@/components/mypage/MypageShell";
+import ShopLegalForm from "@/components/shop/ShopLegalForm";
+import { requireViewer } from "@/lib/auth";
+import { getMyShop } from "@/lib/shop";
+
+export const metadata: Metadata = { title: "特定商取引法の表記（店舗）", robots: { index: false, follow: false } };
+
+export default async function ShopLegalSettingsPage() {
+  const viewer = await requireViewer("/shop/legal");
+  const shop = await getMyShop();
+  if (!shop?.ok) redirect("/shop");
+
+  return (
+    <MypageShell active="shop">
+      <div className="mp-section-head">
+        <h1 className="mp-section-title">
+          <span className="icon-pill">📜</span> 特定商取引法の表記
+        </h1>
+        <Link href={`/shops/${viewer.id}/legal`} className="mp-more">
+          公開中の表記を見る →
+        </Link>
+      </div>
+      <div className="settings-section">
+        <div className="settings-title">
+          <span className="icon-pill">🏪</span> 申込みの内容（表記にそのまま出ます）
+        </div>
+        <dl className="mp-hint" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 14px", margin: 0 }}>
+          <dt>販売業者</dt>
+          <dd style={{ margin: 0 }}>{shop.name}</dd>
+          <dt>代表者</dt>
+          <dd style={{ margin: 0 }}>{shop.repName}</dd>
+          <dt>所在地</dt>
+          <dd style={{ margin: 0 }}>{shop.address}</dd>
+          <dt>メール</dt>
+          <dd style={{ margin: 0 }}>{shop.email}</dd>
+        </dl>
+        <p className="mp-hint">この4つを直すときは、運営にお問い合わせください。</p>
+      </div>
+      <div className="settings-section">
+        <div className="settings-title">
+          <span className="icon-pill">✏️</span> 店舗が書く欄
+        </div>
+        <ShopLegalForm initial={shop.legal} />
+      </div>
+    </MypageShell>
+  );
+}

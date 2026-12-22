@@ -469,6 +469,95 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
 union all
+select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画面の利用者は読めず書けない（service_role も書けない）。上限の trigger と代理の記録の trigger がある。acting_ids・acts_for と新しい関数は search_path を固定し、管理の関数・shop_create_cast は画面から呼べない。listings・posts・profiles の本人の RLS は acting_ids を使う。claim_mail_batch はキャラ宛てを店のメールへ。止め（第2段まで）: 店のキャラは公開・つぶやき・カート・お気に入りを trigger で断り、seller_is_public も false・プロフィールの行は店のほか読めない（shop_cast_held）',
+  case when to_regclass('public.shops') is null or to_regclass('public.shop_casts') is null then 'NG'
+       when not (select relrowsecurity from pg_class where oid = 'public.shops'::regclass)
+         or not (select relrowsecurity from pg_class where oid = 'public.shop_casts'::regclass) then 'NG'
+       -- 画面の利用者（anon・authenticated）は表を読めない・書けない。service_role も書けない（書くのは definer の関数だけ）
+       when exists (select 1 from (values ('anon'), ('authenticated')) r(role), (values ('public.shops'), ('public.shop_casts')) t(tbl),
+                      (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE')) pr(priv)
+                    where has_table_privilege(r.role, t.tbl, pr.priv)) then 'NG'
+       when exists (select 1 from (values ('public.shops'), ('public.shop_casts')) t(tbl), (values ('INSERT'), ('UPDATE'), ('DELETE')) pr(priv)
+                    where has_table_privilege('service_role', t.tbl, pr.priv)) then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'shops'
+                          and column_name = 'cast_limit' and column_default = '5') then 'NG'
+       when exists (select 1 from (values ('public.shop_casts', 'shop_casts_limit'), ('public.listings', 'listings_shop_act'),
+                                          ('public.posts', 'posts_shop_act'), ('public.profiles', 'profiles_shop_act'),
+                                          ('public.listings', 'listings_shop_hold'), ('public.posts', 'posts_shop_hold'),
+                                          ('public.cart_items', 'cart_items_shop_hold'), ('public.favorites', 'favorites_shop_hold')) x(tbl, tg)
+                    where not exists (select 1 from pg_trigger where tgrelid = x.tbl::regclass and tgname = x.tg and tgenabled <> 'D')) then 'NG'
+       -- 関数: 有るか・search_path の固定・definer
+       when exists (select 1 from unnest(array[
+                      'public.shop_ok(uuid)', 'public.acting_ids()', 'public.acts_for(uuid)', 'public.seller_is_public(uuid)',
+                      'public.shop_act_log()', 'public.shop_apply(text,text,text,text,text,text)', 'public.my_shop()',
+                      'public.shop_casts_list()', 'public.shop_cast_profile(uuid)', 'public.shop_update_legal(jsonb)',
+                      'public.shop_create_cast(uuid,uuid,date,text,text)', 'public.shop_legal(uuid)', 'public.seller_shop(uuid)',
+                      'public.admin_approve_shop(uuid,uuid)', 'public.admin_reject_shop(uuid,uuid,text)', 'public.admin_revoke_shop(uuid,uuid,text)',
+                      'public.admin_set_shop_limit(uuid,uuid,integer)', 'public.admin_create_shop(uuid,uuid,jsonb,integer)',
+                      'public.admin_update_shop(uuid,uuid,jsonb)', 'public.admin_shop_event(uuid,uuid,text)',
+                      'public.admin_mark_character(uuid,uuid,text)', 'public.claim_mail_batch(integer)', 'public.delete_my_listing(uuid)',
+                      'public.shop_cast_held(uuid)', 'public.shop_cast_hold_guard()']) f(sig)
+                    where to_regprocedure(f.sig) is null
+                       or not (select prosecdef from pg_proc where oid = to_regprocedure(f.sig))
+                       or coalesce(array_to_string((select proconfig from pg_proc where oid = to_regprocedure(f.sig)), ','), '') not like '%search_path=%') then 'NG'
+       -- 中の関数（trigger と整える関数。invoker）も search_path を固定
+       when exists (select 1 from unnest(array['public.shop_casts_limit()', 'public.shop_clean_info(jsonb,boolean)', 'public.shop_clean_reason(text)']) f(sig)
+                    where to_regprocedure(f.sig) is null
+                       or coalesce(array_to_string((select proconfig from pg_proc where oid = to_regprocedure(f.sig)), ','), '') not like '%search_path=%') then 'NG'
+       -- 管理の関数・キャラを結ぶ関数・中の関数は、画面の利用者から呼べない
+       when exists (select 1 from unnest(array[
+                      'public.shop_ok(uuid)', 'public.shop_create_cast(uuid,uuid,date,text,text)',
+                      'public.admin_approve_shop(uuid,uuid)', 'public.admin_reject_shop(uuid,uuid,text)', 'public.admin_revoke_shop(uuid,uuid,text)',
+                      'public.admin_set_shop_limit(uuid,uuid,integer)', 'public.admin_create_shop(uuid,uuid,jsonb,integer)',
+                      'public.admin_update_shop(uuid,uuid,jsonb)', 'public.admin_shop_event(uuid,uuid,text)', 'public.claim_mail_batch(integer)',
+                      'public.shop_clean_info(jsonb,boolean)', 'public.shop_clean_reason(text)', 'public.shop_fresh_seller(uuid)',
+                      'public.shop_cast_hold_guard()']) f(sig)
+                    where to_regprocedure(f.sig) is null
+                       or has_function_privilege('anon', f.sig, 'EXECUTE') or has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
+       when exists (select 1 from unnest(array['public.admin_approve_shop(uuid,uuid)', 'public.admin_reject_shop(uuid,uuid,text)',
+                      'public.admin_revoke_shop(uuid,uuid,text)', 'public.admin_set_shop_limit(uuid,uuid,integer)', 'public.admin_create_shop(uuid,uuid,jsonb,integer)',
+                      'public.admin_update_shop(uuid,uuid,jsonb)', 'public.admin_shop_event(uuid,uuid,text)']) f(sig)
+                    where (select prosrc from pg_proc where oid = to_regprocedure(f.sig)) not like '%assert_admin(p_admin)%') then 'NG'
+       -- 店舗の本人の関数はログインした人だけ。公開の表記は誰でも
+       when exists (select 1 from unnest(array['public.shop_apply(text,text,text,text,text,text)', 'public.my_shop()', 'public.shop_casts_list()',
+                      'public.shop_cast_profile(uuid)', 'public.shop_update_legal(jsonb)']) f(sig)
+                    where has_function_privilege('anon', f.sig, 'EXECUTE') or not has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
+       when not has_function_privilege('anon', 'public.shop_legal(uuid)', 'EXECUTE') or not has_function_privilege('anon', 'public.seller_shop(uuid)', 'EXECUTE') then 'NG'
+       -- 本人の行の RLS は acting_ids（本人か、承認済みの自分の店のキャラ）
+       when exists (select 1 from (values ('listings', 'listings_read'), ('listings', 'listings_insert_own'), ('listings', 'listings_update_own'),
+                                          ('posts', 'posts_read'), ('posts', 'posts_insert_own'), ('posts', 'posts_update_own'), ('posts', 'posts_delete_own'),
+                                          ('profiles', 'profiles_update_own'), ('profiles', 'profiles_read')) x(tbl, pol)
+                    where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
+                                        and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.acting_ids()')) not like '%shop_ok%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_is_public(uuid)')) not like '%shop_ok%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_is_public(uuid)')) not like '%shop_cast_held%'
+         or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = 'profiles' and p.policyname = 'profiles_read' and p.qual like '%shop_cast_held%')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%shop_casts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_apply(text,text,text,text,text,text)')) not like '%admin_users%' then 'NG'
+       -- #48 の点検の直し: 上限は 1〜10・キャラの記録は消せない（restrict）・上限の trigger が店の状態を見直す・
+       --   ログインのメールは運営が直接作った店だけ・承認は購入者の進行中の注文で断る・admin_set_shop は店とキャラに使えない・my_shop が shop_ok を返す
+       when coalesce((select pg_get_constraintdef(c.oid) from pg_constraint c where c.conrelid = 'public.shops'::regclass and c.contype = 'c'
+                        and pg_get_constraintdef(c.oid) like '%cast_limit%'), '') not like '%10%'
+         or not exists (select 1 from pg_constraint c where c.conrelid = 'public.shop_casts'::regclass and c.contype = 'f'
+                          and c.confrelid = 'public.profiles'::regclass and c.confdeltype = 'r' and c.conkey = array[(select attnum from pg_attribute where attrelid = 'public.shop_casts'::regclass and attname = 'cast_id')]::smallint[])
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_casts_limit()')) not like '%shop_not_approved%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_failed%'
+         -- 再点検（Codex）の直し: メールの変更の記録は、替える前（try）・替えたあと（email_done）・失敗の3つ。
+         --   却下・取り消しの店の印は admin_set_shop で外せる。注文の作成は購入者の profile を for key share で読む（承認とぶつけ、入金の確定とはぶつけない）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_change_try%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_shop_event(uuid,uuid,text)')) not like '%email_done%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%''rejected'', ''revoked''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) !~ 'from public\.profiles where id = p_buyer for key share;'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_approve_shop(uuid,uuid)')) not like '%open_orders%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%shop_casts%'
+         or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_shop()') and pg_get_function_result(oid) like '%shop_ok boolean%') then 'NG'
+       else 'OK' end,
+  -- 店の数（記録。行の中身は読まない）
+  '店 ' || coalesce((select count(*)::text from public.shops), '?') || ' 件（承認済み '
+    || coalesce((select count(*)::text from public.shops where status = 'approved'), '?') || '）・キャラ '
+    || coalesce((select count(*)::text from public.shop_casts), '?') || ' 人'
+union all
 select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。印を替えるときは確認した前と後の率を今の率と比べる（違えば fee_rate_changed）。設定の保存が shop_fee_rate を受け、振込先の5つは文字だけで受け、振込先は5つまとめて、開いたときの振込先と受付の状態（transfer_expected）と比べる。受付をオンにするときも求める（違えば settings_conflict・記録に残さない）',
   case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles'
                           and column_name = 'is_shop' and is_nullable = 'NO' and column_default = 'false') then 'NG'
