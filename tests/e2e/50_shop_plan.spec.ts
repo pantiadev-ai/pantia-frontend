@@ -157,13 +157,11 @@ test.describe("店舗プラン", () => {
     try {
       expect((await anon.request.get(`${BASE_URL}/sellers/${castId}`)).status()).toBe(200);
       expect((await anon.request.get(`${BASE_URL}/items/${listing.id}`)).status()).toBe(200);
-      // 店舗のキャラへはメッセージを送れない（DB が断る。第2段）。押せないボタンに理由を添える
+      // キャラへのメッセージは、ふつうの出品者と同じ出し方（作ったばかりのキャラは受付を止めている。店舗がキャラの画面で替える）
       const ap = await anon.newPage();
       await ap.goto(`${BASE_URL}/sellers/${castId}`);
-      await expect(ap.getByRole("button", { name: "✉ メッセージを送る" })).toBeDisabled();
-      await expect(ap.getByText("店舗のキャラへのメッセージは、まだ使えません。", { exact: false })).toBeVisible();
-      await ap.goto(`${BASE_URL}/items/${listing.id}`);
-      await expect(ap.getByRole("button", { name: "✉ メッセージを送る" })).toBeDisabled();
+      await expect(ap.getByRole("button", { name: "✉ メッセージは受け付けていません" })).toBeDisabled();
+      await expect(ap.getByText("店舗のキャラへのメッセージは、まだ使えません。", { exact: false })).toHaveCount(0);
     } finally {
       await anon.close();
     }
@@ -193,11 +191,11 @@ test.describe("店舗プラン", () => {
     const row = page.locator(`a.list-row[href="/orders/${orderId}"]`);
     await expect(row).toContainText(`キャラ ${castName}`);
 
-    // 2. 注文を開いて発送の準備・発送をする（お届け先は今の出品者と同じく見える。メッセージのボタンは出さない）
+    // 2. 注文を開いて発送の準備・発送をする（お届け先は今の出品者と同じく見える。メッセージはキャラとして送る）
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/orders/${orderId}$`));
     await expect(page.getByText(ADDRESS.address1)).toBeVisible();
-    await expect(page.getByRole("button", { name: "メッセージ" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "メッセージ", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "発送の準備を始める" }).click();
     await expect(page.getByTestId("ship-step-1")).toContainText("済み");
     await page.getByLabel("配送会社").selectOption("japanpost");
@@ -234,6 +232,72 @@ test.describe("店舗プラン", () => {
     expect(await ledgerSum(owner.id)).toBe(0);
     const [p] = await sql<{ user_id: string; amount: number }>(`select user_id, amount from public.payouts where user_id = ${lit(owner.id)}`);
     expect(p).toEqual({ user_id: owner.id, amount: ask });
+  });
+
+  test("購入者がキャラへ送ったメッセージを、店舗がキャラとして読み・返事をする。お知らせも店舗に出る。よその店は開けない", async ({ page, context, browser }) => {
+    const owner = await freshUser("e-shop-chat", { role: "seller" });
+    const buyer = await freshUser("e-shop-chatb", { role: "buyer" });
+    await seedShop(owner, `試験の店 ${rid()}`);
+    const castName = `キャラ${rid()}`;
+    const castId = await seedCast(owner, castName);
+    const castUser: Cast = { key: castName, id: castId, email: "", nickname: castName, role: "seller" };
+    const listingId = await seedListing(castUser, { price: 3000 });
+    const { orderId } = await seedPaidOrder(buyer, listingId);
+
+    // 1. 店舗は注文の「メッセージ」から、キャラとして購入者との会話を開く（キャラとして返事をする案内が出る）
+    await loginAs(context, owner);
+    await page.goto(`/orders/${orderId}`);
+    await page.getByRole("button", { name: "メッセージ", exact: true }).click();
+    await expect(page).toHaveURL(/\/messages\/[0-9a-f-]{36}$/);
+    const tid = page.url().split("/").pop()!;
+    await expect(page.getByTestId("chat-acting")).toContainText(`キャラ「${castName}」として返事をします`);
+    await expect(page.locator('span[title="ブロックする"]')).toHaveCount(0);
+
+    // 2. 購入者がキャラへ送る（今までどおり）。店舗の画面に届き、キャラあてのお知らせも店舗に出る
+    const ask = `届くのを楽しみにしています ${rid()}`;
+    const { error: sendError } = await (await userClient(buyer)).rpc("send_message", { p_thread: tid, p_body: ask });
+    expect(sendError).toBeNull();
+    await page.goto("/notifications");
+    const notice = page.locator(".acc-noti", { hasText: "からメッセージ" }).first();
+    await expect(notice).toContainText(`🎀 ${castName}あて`);
+    await page.goto(`/messages/${tid}`);
+    await expect(page.locator(".bubble", { hasText: ask })).toBeVisible();
+
+    // 3. 店舗がキャラとして返事をする（送った人はキャラ・記録は店舗のユーザー）
+    const reply = `ありがとうございます。本日発送します ${rid()}`;
+    await page.getByRole("textbox", { name: "メッセージ" }).fill(reply);
+    await page.getByRole("button", { name: "送信" }).click();
+    await expect(page.locator(".bubble.mine", { hasText: reply })).toBeVisible();
+    const [m] = await sql<{ id: string; sender_id: string }>(`select id, sender_id from public.messages where thread_id = ${lit(tid)} and body = ${lit(reply)}`);
+    expect(m.sender_id).toBe(castId);
+    const logs = await sql<{ actor_id: string }>(`select actor_id from public.audit_logs where action = 'shop.message_send' and target_id = ${lit(m.id)}`);
+    expect(logs).toEqual([{ actor_id: owner.id }]);
+    // 購入者には、キャラからの返事として届く
+    const { data: seen } = await (await userClient(buyer)).from("messages").select("sender_id").eq("id", m.id);
+    expect(seen).toEqual([{ sender_id: castId }]);
+
+    // 4. 会話の一覧に、キャラの印と、キャラで絞る欄が出る。キャラの画面からは、そのキャラの会話へ
+    await page.goto(`/shop/casts/${castId}`);
+    await expect(page.getByLabel("メッセージを受け付ける")).toBeVisible();
+    await page.getByRole("link", { name: "このキャラのメッセージ →" }).click();
+    await expect(page).toHaveURL(new RegExp(`/messages\\?as=${castId}$`));
+    await expect(page.getByLabel("キャラで絞る")).toHaveValue(castId);
+    await expect(page.locator(`a.thread-item[href="/messages/${tid}"] .chat-as-tag`)).toHaveText(`🎀 ${castName}`);
+
+    // 5. よその店は、その会話を開けず、DB でも読めない
+    const other = await freshUser("e-shop-chato", { role: "seller" });
+    await seedShop(other, `試験の店 ${rid()}`);
+    const { data: peek } = await (await userClient(other)).from("threads").select("id").eq("id", tid);
+    expect(peek).toEqual([]);
+    const oc = await browser.newContext();
+    try {
+      await loginAs(oc, other);
+      const op = await oc.newPage();
+      const res = await op.goto(`${BASE_URL}/messages/${tid}`);
+      expect(res?.status()).toBe(404);
+    } finally {
+      await oc.close();
+    }
   });
 
   test("運営は、運営が直接作った店舗のログインのメールだけを替えられ、前のアドレスに知らせて記録を残す", async ({ browser }) => {

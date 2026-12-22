@@ -82,7 +82,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
     shipEstimate: cast.ship_estimate,
     supportedOptions: cast.supported_options ?? [],
     ngNote: cast.ng_note ?? "",
-    acceptMessages: false,
+    acceptMessages: cast.accept_messages,
   };
 
   return (
@@ -102,6 +102,9 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
               公開中のページを見る →
             </Link>
           )}
+          <Link href={`/messages?as=${cast.id}`} className="mp-more">
+            このキャラのメッセージ →
+          </Link>
         </span>
       </div>
       {!kycOk && (
@@ -192,7 +195,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
           <span className="icon-pill">🌸</span> プロフィール
         </div>
         <p className="mp-hint" style={{ marginTop: 0 }}>
-          キャラ宛てのメッセージは受け付けない設定です（店舗はキャラのメッセージを読めないため）。
+          キャラ宛てのメッセージは、店舗が「メッセージ」の画面でキャラとして読み、返事をします。受け付けるかどうかは下の設定で替えられます（注文した購入者からは、受け付けていなくても届きます）。
         </p>
         <ProfileForm isSeller initial={initial} actAs={cast.id} />
       </div>

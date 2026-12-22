@@ -42,6 +42,9 @@ export function toThreadRow(r: {
   muted: boolean | null;
   /** 0015 より前の DB（配備の途中）には無い列 */
   negotiating?: boolean | null;
+  /** 0040 より前の DB（配備の途中）には無い列 */
+  as_id?: string | null;
+  as_name?: string | null;
 }): ThreadRow {
   const role = r.other_role === "seller" || r.other_role === "buyer" ? r.other_role : null;
   return {
@@ -57,7 +60,15 @@ export function toThreadRow(r: {
     unread: Math.max(0, Number(r.unread) || 0),
     muted: !!r.muted,
     negotiating: !!r.negotiating,
+    asId: r.as_id ?? null,
+    asName: r.as_name ? displayName(r.as_name) : null,
   };
+}
+
+/** この会話での自分の側の id。購入者なら本人、そうでなければ会話の出品者（本人か、店舗がキャラとして持つ会話のキャラ）。
+    会話が読めた（RLS の threads_party_read を通った）あとに使う。読めるかどうかは DB の acting_ids が決める */
+export function sideOf(t: { buyer_id: string; seller_id: string }, viewerId: string): string {
+  return t.buyer_id === viewerId ? viewerId : t.seller_id;
 }
 
 /** 開いている会話の今の状態（loadLatest が返す）。相手の既読時刻と交渉中。

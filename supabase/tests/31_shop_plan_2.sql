@@ -11,6 +11,9 @@
 --   ・店は自分のキャラの商品をカート・お気に入りに入れられない（買えない）
 --   ・店はキャラのつぶやきに付いたコメントを消せる
 --   ・店舗プランの申込みが届いたら、運営あてに知らせを1通積む（個人情報は書かない）
+--   ・店のキャラとのメッセージ: 店はキャラとして会話を読み、返事をする（送った人はキャラ・打った人は監査ログ）。キャラあてのお知らせも読める。
+--     よその店・ふつうの出品者・審査中の店・取り消した店は読めず送れない。購入者の側は今までどおり。店は自分のキャラをフォローできない。
+--     キャラあてのメールは使える店のアドレスへだけ
 create function pg_temp.apply(p_phone text default '0312345678') returns text language sql as $f$
   select format('select public.shop_apply(%L, %L, %L, %L, %L, %L)', 'テスト店', '代表 太郎', '東京都千代田区1-1', p_phone, 'shop@example.test', 'テストテン');
 $f$;
@@ -88,6 +91,7 @@ declare
   c1 uuid; c2 uuid; oc1 uuid;
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; lo uuid; ls uuid; ls2 uuid;
   o1 uuid; o2 uuid; o3 uuid; o4 uuid; o5 uuid; os uuid; os2 uuid; pid uuid; p1 text; cm text; v text; bb uuid; th uuid;
+  m1 text; m2 text; m3 text; th2 uuid; em text;
 begin
   -- 率・振込の額を決めておく（試験の終わりに全部取り消される）
   update public.site_settings set fee_rate = 0.15, shop_fee_rate = 0.10, min_payout = 1000, payout_fee = 200, mail_order = true where id;
@@ -272,19 +276,105 @@ begin
   perform pg_temp.eq('S13h 運営が直接作った店では積まない', null, 'postgres',
     format('select count(*)::text from public.admin_mail_queue where kind = %L and link = %L', 'shop', '/admin/shops/' || direct::text), '0');
 
-  -- 店のキャラとのメッセージ（第2段では扱わない。店はキャラあての会話を読めないので、DB で断る。発送の知らせだけは届く）------
+  -- 店のキャラとのメッセージ（社長の決め: 第2段で一緒に作る。店はキャラとして会話を読み、返事をする）-------------------
   bb := (select buyer_id from public.orders where id = o1);
   th := (select id from public.threads where seller_id = c1 and buyer_id = bb);
   perform pg_temp.chk('S15 キャラの注文の発送の知らせは、購入者との会話に届く',
     exists (select 1 from public.messages where thread_id = th and kind = 'shipping'), coalesce(th::text, 'no thread'));
-  update public.message_consents set version = 2 where user_id in (bb, b1);
-  perform pg_temp.ng('S15b 購入者はキャラへ送れない（店はキャラあての会話を読めない）', bb, 'authenticated',
-    format('select public.send_message(%L, %L)', th, 'こんにちは'), 'shop_cast_messages');
-  perform pg_temp.ng('S15c 購入者はキャラとの会話を新しく開けない', b1, 'authenticated', format('select public.open_thread(%L)', c2), 'shop_cast_messages');
-  perform pg_temp.ng('S15d 発送の知らせがある会話も、開き直せない', bb, 'authenticated', format('select public.open_thread(%L)', c1), 'shop_cast_messages');
-  perform pg_temp.ok('S15e 個人の出品者とは今までどおり会話を開ける', b1, 'authenticated', format('select public.open_thread(%L)', solo));
-  th := (select id from public.threads where seller_id = solo and buyer_id = b1);
-  perform pg_temp.ok('S15f 個人の出品者へは今までどおり送れる', b1, 'authenticated', format('select public.send_message(%L, %L)', th, 'こんにちは'));
+  update public.message_consents set version = 2 where user_id in (bb, b1, app1, other, solo);
+  m1 := pg_temp.val(bb, 'authenticated', format('select public.send_message(%L, %L)::text', th, 'こんにちは'));
+  perform pg_temp.chk('S15b 購入者はキャラへ送れる（今までどおり）', m1 not like 'ERR%', m1);
+  perform pg_temp.eq('S15c 店はキャラの会話を読める', app1, 'authenticated', format('select count(*)::text from public.threads where id = %L', th), '1');
+  perform pg_temp.eq('S15d 店はキャラあてのメッセージを読める', app1, 'authenticated',
+    format('select count(*)::text from public.messages where thread_id = %L and kind = %L', th, 'text'), '1');
+  perform pg_temp.eq('S15e キャラあてのお知らせ（ベル）は店から見える', app1, 'authenticated',
+    format('select count(*)::text from public.notifications where user_id = %L and kind = %L and link = %L', c1, 'message', '/messages/' || th::text), '1');
+  perform pg_temp.eq('S15f 店の会話の一覧に、キャラの id と呼び名つきで出る（未読あり）', app1, 'authenticated',
+    format('select as_id::text || %L || (as_name = (select public_name from public.profiles where id = %L))::text || %L || other_id::text || %L || (unread >= 1)::text from public.my_threads() where thread_id = %L',
+      '/', c1, '/', '/', th), c1::text || '/true/' || bb::text || '/true');
+  perform pg_temp.eq('S15g 店の未読のバッジにも入る', app1, 'authenticated', 'select (public.my_unread_messages() >= 1)::text', 'true');
+  m2 := pg_temp.val(app1, 'authenticated', format('select public.send_message(%L, %L)::text', th, 'ありがとうございます'));
+  perform pg_temp.chk('S15h 店はキャラとして返事ができる', m2 not like 'ERR%', m2);
+  if m2 not like 'ERR%' then
+    perform pg_temp.eq('S15i 送った人はキャラ・見える', null, 'postgres',
+      format('select sender_id::text || %L || status from public.messages where id = %L', '/', m2), c1::text || '/visible');
+    perform pg_temp.eq('S15j 監査ログ shop.message_send（打った人は店舗のユーザー・キャラの id。本文は残さない）', null, 'postgres',
+      format('select count(*)::text from public.audit_logs where action = %L and actor_id = %L and target_id = %L and detail ->> %L = %L and not detail ? %L',
+        'shop.message_send', app1, m2, 'cast_id', c1::text, 'body'), '1');
+    perform pg_temp.eq('S15k 購入者はキャラの返事を読める（今までどおり）', bb, 'authenticated', format('select count(*)::text from public.messages where id = %L', m2), '1');
+    perform pg_temp.eq('S15l 購入者へのお知らせは、キャラの呼び名から', null, 'postgres',
+      format('select (title = public.san((select public_name from public.profiles where id = %L)) || %L)::text from public.notifications where user_id = %L and kind = %L and link = %L order by created_at desc limit 1',
+        c1, 'からメッセージ', bb, 'message', '/messages/' || th::text), 'true');
+    perform pg_temp.ng('S15m 店は自分のキャラのメッセージにはハートを付けられない', app1, 'authenticated', format('select public.toggle_message_heart(%L)', m2), 'unavailable');
+  end if;
+  perform pg_temp.eq('S15n 購入者の一覧は今までどおり（自分の側は本人・キャラの名前は無し）', bb, 'authenticated',
+    format('select as_id::text || %L || coalesce(as_name, %L) || %L || other_id::text from public.my_threads() where thread_id = %L', '/', '-', '/', th),
+    bb::text || '/-/' || c1::text);
+  perform pg_temp.ok('S15o 店がキャラの会話を既読にする', app1, 'authenticated', format('select public.mark_thread_read(%L)', th));
+  perform pg_temp.eq('S15p キャラあてのお知らせが既読になり、一覧の未読は0', app1, 'authenticated',
+    format('select (select count(*) from public.notifications where user_id = %L and kind = %L and read_at is null)::text || %L || (select unread from public.my_threads() where thread_id = %L)::text',
+      c1, 'message', '/', th), '0/0');
+  perform pg_temp.eq('S15q 既読はキャラ（出品者）の側に付く', null, 'postgres',
+    format('select (seller_last_read_at is not null)::text from public.threads where id = %L', th), 'true');
+  perform pg_temp.ok('S15r 店は購入者のメッセージにハートを付けられる', app1, 'authenticated', format('select public.toggle_message_heart(%L)', m1));
+  perform pg_temp.ok('S15s 店はキャラの会話のお知らせを止められる', app1, 'authenticated', format('select public.set_thread_muted(%L, true)', th));
+  perform pg_temp.eq('S15t 止めたのはキャラ（出品者）の側', null, 'postgres',
+    format('select seller_muted::text || %L || buyer_muted::text from public.threads where id = %L', '/', th), 'true/false');
+  perform pg_temp.ok('S15u 店はキャラの会話に交渉中の札を付けられる', app1, 'authenticated', format('select public.set_thread_negotiating(%L, true)', th));
+  perform pg_temp.ok('S15v 店は購入者のメッセージを通報できる', app1, 'authenticated',
+    format('select public.file_report(%L, %L, %L, %L)', 'message', m1, 'spam', ''));
+  perform pg_temp.eq('S15w 通報した人は店舗のユーザー', null, 'postgres',
+    format('select reporter_id::text from public.reports where target_type = %L and target_id = %L', 'message', m1), app1::text);
+  perform pg_temp.ng('S15x 店は自分のキャラを通報できない', app1, 'authenticated',
+    format('select public.file_report(%L, %L, %L, %L)', 'user', c1, 'spam', ''), 'unavailable');
+  -- 運営の見守りは今までどおり（スパムの疑いは止める。送った側（店とキャラ）にだけ見え、購入者には届かない）
+  m3 := pg_temp.val(app1, 'authenticated', format('select public.send_message(%L, %L)::text', th, 'くわしくは https://example.com で'));
+  perform pg_temp.chk('S15y 店が送ったスパムの疑いの物も止める', m3 not like 'ERR%' and exists (select 1 from public.messages where id::text = m3 and status = 'held'), m3);
+  perform pg_temp.eq('S15z 止めた物は店から見え、購入者には見えない', null, 'postgres',
+    format('select %L || %L || %L', pg_temp.val(app1, 'authenticated', format('select count(*)::text from public.messages where id::text = %L', m3)), '/',
+      pg_temp.val(bb, 'authenticated', format('select count(*)::text from public.messages where id::text = %L', m3))), '1/0');
+  perform pg_temp.eq('S15za 止めた記録は、送った人＝キャラ・打った人＝店舗', null, 'postgres',
+    format('select count(*)::text from public.audit_logs where action = %L and target_id = %L and detail ->> %L = %L and detail ->> %L = %L',
+      'moderation.held', m3, 'sender', c1::text, 'actor', app1::text), '1');
+  -- よその店・ふつうの出品者は、キャラの会話を読めない・送れない・札を替えられない
+  perform pg_temp.eq('S15zb よその店はキャラの会話を読めない', other, 'authenticated',
+    format('select (select count(*) from public.threads where id = %L)::text || %L || (select count(*) from public.messages where thread_id = %L)::text', th, '/', th), '0/0');
+  perform pg_temp.ng('S15zc よその店はキャラの会話に送れない', other, 'authenticated', format('select public.send_message(%L, %L)', th, 'こんにちは'), 'unavailable');
+  perform pg_temp.ng('S15zd よその店は交渉中の札を替えられない', other, 'authenticated', format('select public.set_thread_negotiating(%L, false)', th), 'forbidden');
+  perform pg_temp.ng('S15ze よその店はハートを付けられない', other, 'authenticated', format('select public.toggle_message_heart(%L)', m1), 'unavailable');
+  perform pg_temp.eq('S15zf よその店はキャラあてのお知らせを読めない', other, 'authenticated',
+    format('select count(*)::text from public.notifications where user_id = %L', c1), '0');
+  perform pg_temp.eq('S15zg ふつうの出品者もキャラの会話を読めない', solo, 'authenticated', format('select count(*)::text from public.threads where id = %L', th), '0');
+  perform pg_temp.ng('S15zh ふつうの出品者も送れない', solo, 'authenticated', format('select public.send_message(%L, %L)', th, 'こんにちは'), 'unavailable');
+  perform pg_temp.eq('S15zi 審査中の店も読めない', pend, 'authenticated', format('select count(*)::text from public.threads where id = %L', th), '0');
+  perform pg_temp.eq('S15zj 店はふつうの出品者の会話を読めない', app1, 'authenticated',
+    format('select count(*)::text from public.threads where seller_id = %L', solo), '0');
+  -- 会話を開く（購入者は今までどおり open_thread。受付はキャラのプロフィールで店が替える）
+  perform pg_temp.ng('S15zk キャラが受付を止めていて取引も無ければ、購入者は新しく開けない', b1, 'authenticated', format('select public.open_thread(%L)', c2), 'messages_closed');
+  perform pg_temp.ok('S15zl 店はキャラのメッセージの受付を替えられる', app1, 'authenticated', format('update public.profiles set accept_messages = true where id = %L', c2));
+  perform pg_temp.ok('S15zm 受付を始めたキャラとは、購入者が会話を開ける', b1, 'authenticated', format('select public.open_thread(%L)', c2));
+  perform pg_temp.eq('S15zn よその店はキャラの受付を替えられない（行が見つからない）', other, 'authenticated',
+    format('with u as (update public.profiles set accept_messages = false where id = %L returning 1) select count(*)::text from u', c2), '0');
+  perform pg_temp.eq('S15zo 店はキャラとして、注文のある購入者との会話を開ける（ある会話を返す）', app1, 'authenticated',
+    format('select public.shop_open_thread(%L, %L)::text', c1, bb), th::text);
+  perform pg_temp.ng('S15zp 注文の無い購入者とは、店から会話を始めない', app1, 'authenticated', format('select public.shop_open_thread(%L, %L)', c1, pg_temp.nb()), 'unavailable');
+  perform pg_temp.ng('S15zq よその店のキャラとしては開けない', app1, 'authenticated', format('select public.shop_open_thread(%L, %L)', oc1, bb), 'not_allowed');
+  perform pg_temp.ng('S15zr ふつうの出品者は使えない', solo, 'authenticated', format('select public.shop_open_thread(%L, %L)', c1, bb), 'not_allowed');
+  -- 個人の出品者とは今までどおり
+  perform pg_temp.ok('S15zs 個人の出品者とは今までどおり会話を開ける', b1, 'authenticated', format('select public.open_thread(%L)', solo));
+  th2 := (select id from public.threads where seller_id = solo and buyer_id = b1);
+  perform pg_temp.ok('S15zt 個人の出品者へは今までどおり送れる', b1, 'authenticated', format('select public.send_message(%L, %L)', th2, 'こんにちは'));
+  perform pg_temp.eq('S15zu 個人の出品者は今までどおり読める（自分の側は本人）', solo, 'authenticated',
+    format('select as_id::text || %L || coalesce(as_name, %L) || %L || unread::text from public.my_threads() where thread_id = %L', '/', '-', '/', th2), solo::text || '/-/1');
+  -- フォロー: 店は自分のキャラをフォローできない（よその店・購入者はできる）
+  perform pg_temp.ng('S15zv 店は自分のキャラをフォローできない', app1, 'authenticated', format('insert into public.follows (seller_id) values (%L)', c1), 'row-level security');
+  perform pg_temp.ok('S15zw よその店はフォローできる', other, 'authenticated', format('insert into public.follows (seller_id) values (%L)', c1));
+  -- キャラあてのお知らせのメールは、店舗のアカウントのアドレスへ
+  em := (select email from auth.users where id = app1);
+  update public.notifications set mailed_at = now() where mailed_at is null;
+  perform public.notify(c1, 'order', '試験の注文', '本文', '/orders');
+  perform pg_temp.eq('S15zx キャラあてのお知らせのメールは、店舗のアドレスへ', null, 'service_role',
+    format('select count(*)::text from public.claim_mail_batch(200) where user_id = %L and email = %L and title = %L', c1, em, '試験の注文'), '1');
 
   -- 取り消した店 ---------------------------------------------------------------------------
   perform pg_temp.ok('S14 運営が店を取り消す', null, 'service_role', pg_temp.adm_sql('admin_revoke_shop', adm::text, app1::text, '規約違反'));
@@ -295,4 +385,20 @@ begin
   perform pg_temp.ng('S14e 一括の入金も使えない', app1, 'authenticated', 'select public.shop_request_payout(1000)', 'not_allowed');
   perform pg_temp.eq('S14f 取り消した店のキャラの率は個人の率', null, 'service_role', format('select (public.seller_fee_rate(%L) = 0.15)::text', c1), 'true');
   perform pg_temp.eq('S14g よその店のキャラは今までどおり店の率', null, 'service_role', format('select (public.seller_fee_rate(%L) = 0.10)::text', oc1), 'true');
+  -- 取り消した店は、キャラの会話・お知らせを読めず、送れない。購入者からも送れない（誰も読めないので）。メールも送らない
+  perform pg_temp.eq('S14h 取り消した店はキャラの会話を読めない', app1, 'authenticated',
+    format('select (select count(*) from public.threads where id = %L)::text || %L || (select count(*) from public.messages where thread_id = %L)::text', th, '/', th), '0/0');
+  perform pg_temp.ng('S14i 取り消した店はキャラとして送れない', app1, 'authenticated', format('select public.send_message(%L, %L)', th, 'こんにちは'), 'unavailable');
+  perform pg_temp.ng('S14j 購入者からも送れない（誰も読めない）', bb, 'authenticated', format('select public.send_message(%L, %L)', th, 'こんにちは'), 'unavailable');
+  perform pg_temp.eq('S14k 取り消した店はキャラあてのお知らせを読めない', app1, 'authenticated',
+    format('select count(*)::text from public.notifications where user_id = %L', c1), '0');
+  perform pg_temp.ng('S14l 取り消した店は会話を開けない', app1, 'authenticated', format('select public.shop_open_thread(%L, %L)', c1, bb), 'not_allowed');
+  update public.notifications set mailed_at = now() where mailed_at is null;
+  perform public.notify(c1, 'order', '試験の注文その2', '本文', '/orders');
+  perform public.notify(oc1, 'order', '試験の注文その3', '本文', '/orders');
+  perform pg_temp.eq('S14m 取り消した店のキャラあてには、店にもキャラのアドレスにもメールを送らない', null, 'service_role',
+    format('select count(*)::text from public.claim_mail_batch(200) where user_id = %L', c1), '0');
+  update public.notifications set mailed_at = null where user_id = oc1 and title = '試験の注文その3';
+  perform pg_temp.eq('S14n よその店のキャラあては今までどおり店のアドレスへ', null, 'service_role',
+    format('select count(*)::text from public.claim_mail_batch(200) where user_id = %L and email = %L', oc1, (select email from auth.users where id = other)), '1');
 end $t$;

@@ -41,6 +41,10 @@ export type ThreadRow = {
   muted: boolean;
   /** 売手が付けた「交渉中」の札（2人に見える） */
   negotiating: boolean;
+  /** この会話での自分の側（店舗がキャラとして持つ会話ならキャラの id。自分の会話なら自分の id。0040 より前の DB では null） */
+  asId: string | null;
+  /** 店舗がキャラとして持つ会話のキャラの呼び名（自分の会話なら null） */
+  asName: string | null;
 };
 
 /** 自分の公開中の出品（「自分の商品を紹介」で選ぶ物） */

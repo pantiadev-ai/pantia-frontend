@@ -54,6 +54,8 @@ export function describeShopAudit<T>(action: string, d: Record<string, unknown>,
       return v("💭", "blue", "店舗", `${by}キャラのつぶやきを直しました`);
     case "shop.post_delete":
       return v("💭", "yellow", "店舗", `${by}キャラのつぶやきを消しました`);
+    case "shop.message_send":
+      return v("💬", "pk", "店舗", `${by}キャラとしてメッセージを送りました${d.status === "held" ? "（確認待ちで止まっています）" : ""}`);
     case "shop.profile_update":
       return v("🌸", "blue", "店舗", `${by}キャラのプロフィールを直しました`);
     case "shop.order_prepare":

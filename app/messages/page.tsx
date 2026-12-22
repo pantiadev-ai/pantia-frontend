@@ -1,5 +1,6 @@
 /* メッセージの一覧（見本 chat.html の左の欄）。広い画面では右に「会話を選んでください」、狭い画面では一覧だけ。
-   会話の画面は /messages/<会話の id>。古いお知らせの住所 /messages?t=<id> はそちらへ送る */
+   会話の画面は /messages/<会話の id>。古いお知らせの住所 /messages?t=<id> はそちらへ送る。
+   店舗の画面から来たとき（/messages?as=<キャラの id>）は、そのキャラあての会話に絞って開く（絞るのは画面の上だけ。読める範囲は RLS） */
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import ChatHeaderBar from "@/components/chat/ChatHeaderBar";
@@ -22,6 +23,8 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const t = Array.isArray(sp.t) ? sp.t[0] : sp.t;
   // ログインの前に送る（ログインの後に、その会話へ戻れるように）
   if (isUuid(t)) redirect(`/messages/${t.toLowerCase()}`);
+  const asParam = Array.isArray(sp.as) ? sp.as[0] : sp.as;
+  const initialAs = isUuid(asParam) ? asParam.toLowerCase() : null;
 
   const [viewer, settings] = await Promise.all([requireViewer("/messages"), getSettings()]);
   const supabase = await createClient();
@@ -34,7 +37,14 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
     <div className="pg-chat">
       <ChatHeaderBar viewer={viewer} />
       <div className="chat-layout no-side is-list">
-        <ThreadList initial={rows} activeId={null} emptyText={empty.text} emptyLink={empty.link} showPresence={settings.showPresence} />
+        <ThreadList
+          initial={rows}
+          activeId={null}
+          emptyText={empty.text}
+          emptyLink={empty.link}
+          showPresence={settings.showPresence}
+          initialAs={initialAs}
+        />
         <main className="chat-main chat-placeholder">
           <div className="chat-placeholder-icon" aria-hidden="true">
             💬

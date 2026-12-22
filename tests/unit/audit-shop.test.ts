@@ -26,6 +26,11 @@ test("替えられなかった記録は、赤で「替えられませんでし�
   assert.equal(r.text, "運営さんが店舗のログインのメールアドレスを替えようとしましたが、替えられませんでした");
 });
 
+test("店舗がキャラとして送ったメッセージの記録（止めた物はそう書く）", () => {
+  assert.equal(say("shop.message_send", { status: "visible" })?.text, "運営さんがキャラとしてメッセージを送りました");
+  assert.equal(say("shop.message_send", { status: "held" })?.text, "運営さんがキャラとしてメッセージを送りました（確認待ちで止まっています）");
+});
+
 test("店舗プランの記録でなければ null", () => {
   assert.equal(say("order.ship"), null);
 });

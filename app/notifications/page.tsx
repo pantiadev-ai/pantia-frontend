@@ -1,10 +1,12 @@
-/* お知らせの一覧（新しい順・20件ずつ）。開いた画面の未読は既読にする。読み込みは利用者の権限（RLS）で行う。 */
+/* お知らせの一覧（新しい順・20件ずつ）。開いた画面の未読は既読にする。読み込みは利用者の権限（RLS）で行う。
+   店舗プラン（0040）: 店舗には店のキャラあてのお知らせも出し、どのキャラあてかの印を付ける */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireViewer } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { dateTimeJst, relTime } from "@/lib/format";
 import MypageShell from "@/components/mypage/MypageShell";
+import { getShopCasts, noticeOwnerIds } from "@/lib/shop";
 import { DeleteNotificationButton, MarkAllReadButton, MarkReadOnView } from "@/components/account/NotificationControls";
 import "@/components/account/account.css";
 
@@ -48,19 +50,22 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
   const page = pageOf(sp.page);
   const from = (page - 1) * PER;
   const supabase = await createClient();
+  const owners = await noticeOwnerIds(viewer);
+  // 店のキャラの呼び名（キャラあての印に使う。店でなければ読まない）
+  const castNames = new Map(owners.length > 1 ? (await getShopCasts()).map((c) => [c.id, c.nickname || "キャラ"] as const) : []);
 
   const [listRes, unreadRes] = await Promise.all([
     supabase
       .from("notifications")
-      .select("id, kind, title, body, link, read_at, created_at")
-      .eq("user_id", viewer.id)
+      .select("id, user_id, kind, title, body, link, read_at, created_at")
+      .in("user_id", owners)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .range(from, from + PER),
     supabase
       .from("notifications")
       .select("id", { count: "exact", head: true })
-      .eq("user_id", viewer.id)
+      .in("user_id", owners)
       .is("read_at", null),
   ]);
   if (listRes.error) console.error("[notifications] list", listRes.error.message);
@@ -104,8 +109,10 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
         <div className="msg-list">
           {list.map((n) => {
             const href = innerLink(n.link);
+            const castName = n.user_id !== viewer.id ? (castNames.get(n.user_id) ?? "キャラ") : null;
             const text = (
               <>
+                {castName && <div className="acc-noti-as">🎀 {castName}あて</div>}
                 <div className="msg-name">{n.title}</div>
                 {n.body && <div className="msg-preview acc-noti-body">{n.body}</div>}
               </>

@@ -1,6 +1,7 @@
 "use client";
 /* 会話の一覧（左の欄）。検索とタブは手元で絞るだけ。
-   会話が動いたら（threads の Realtime）、少し待ってから自分の権限で my_threads を読み直す */
+   会話が動いたら（threads の Realtime）、少し待ってから自分の権限で my_threads を読み直す。
+   店舗プラン（0040）: 店舗がキャラとして持つ会話には、キャラの呼び名の印を付ける。キャラが居れば、キャラで絞る欄を出す */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { presenceView } from "@/lib/format";
@@ -18,13 +19,19 @@ type Props = {
   emptyLink?: { href: string; label: string };
   /** 出品者の緑の点を出すか（運営の設定。改修リスト 行9） */
   showPresence: boolean;
+  /** はじめに絞るキャラ（/messages?as=<キャラの id>。店舗の画面から来たとき） */
+  initialAs?: string | null;
 };
 
-export default function ThreadList({ initial, activeId, emptyText, emptyLink, showPresence }: Props) {
+/** 絞る欄の「自分あて」（店舗そのものの会話） */
+const OWN = "own";
+
+export default function ThreadList({ initial, activeId, emptyText, emptyLink, showPresence, initialAs = null }: Props) {
   const pv = presenceView(showPresence);
   const [rows, setRows] = useState(initial);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "unread">("all");
+  const [as, setAs] = useState<string>(initialAs ?? "");
   // 会話の画面では、開いている会話の「交渉中」は見出しと同じ値（押した直後・相手が変えた直後も合う）
   const nego = useNegotiating();
   const negoOn = nego ? nego.on : null;
@@ -73,9 +80,19 @@ export default function ThreadList({ initial, activeId, emptyText, emptyLink, sh
     () => rows.map((r) => (r.threadId === activeId ? { ...r, unread: 0, negotiating: negoOn ?? r.negotiating } : r)),
     [rows, activeId, negoOn],
   );
-  const unreadThreads = view.filter((r) => r.unread > 0).length;
+  // 店舗がキャラとして持つ会話のキャラ（呼び名の順）。1人も居なければ絞る欄は出さない
+  const casts = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of rows) if (r.asId && r.asName) m.set(r.asId, r.asName);
+    return [...m].sort((a, b) => a[1].localeCompare(b[1], "ja"));
+  }, [rows]);
+  const asOk = as === "" || as === OWN || casts.some(([id]) => id === as);
+  const byAs = (r: ThreadRow) => !asOk || as === "" || (as === OWN ? !r.asName : r.asId === as);
+  const unreadThreads = view.filter((r) => r.unread > 0 && byAs(r)).length;
   const q = query.trim().toLowerCase();
-  const shown = view.filter((r) => (tab === "all" || r.unread > 0) && (!q || r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)));
+  const shown = view.filter(
+    (r) => byAs(r) && (tab === "all" || r.unread > 0) && (!q || r.name.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)),
+  );
 
   return (
     <aside className="thread-list" aria-label="会話の一覧">
@@ -89,6 +106,19 @@ export default function ThreadList({ initial, activeId, emptyText, emptyLink, sh
           <input type="search" placeholder="会話を検索..." aria-label="会話を検索" value={query} maxLength={50} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
+      {casts.length > 0 && (
+        <div className="tl-as">
+          <select aria-label="キャラで絞る" value={asOk ? as : ""} onChange={(e) => setAs(e.target.value)}>
+            <option value="">すべての会話</option>
+            <option value={OWN}>店舗あての会話</option>
+            {casts.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}あて
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="thread-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "all"} className={`tt${tab === "all" ? " active" : ""}`} onClick={() => setTab("all")}>
           すべて
@@ -133,6 +163,11 @@ export default function ThreadList({ initial, activeId, emptyText, emptyLink, sh
                 <div className="ti-info">
                   <div className="ti-name">
                     <span className="chat-ellipsis">{r.name}</span>
+                    {r.asName && (
+                      <span className="chat-as-tag" title={`キャラ「${r.asName}」あての会話`}>
+                        🎀 {r.asName}
+                      </span>
+                    )}
                     {online && <span className="online-tag">オンライン</span>}
                     {r.muted && (
                       <span className="chat-muted-mark" title="お知らせを止めています" aria-label="お知らせを止めています">

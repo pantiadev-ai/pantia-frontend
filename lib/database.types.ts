@@ -2793,6 +2793,8 @@ export type Database = {
       my_threads: {
         Args: never
         Returns: {
+          as_id: string
+          as_name: string | null
           last_message_at: string
           muted: boolean
           negotiating: boolean
@@ -3061,6 +3063,7 @@ export type Database = {
         }[]
       }
       shop_update_legal: { Args: { p_patch: Json }; Returns: undefined }
+      shop_open_thread: { Args: { p_cast: string; p_buyer: string }; Returns: string }
       shop_request_payout: { Args: { p_amount: number }; Returns: string }
       shop_sales: {
         Args: never

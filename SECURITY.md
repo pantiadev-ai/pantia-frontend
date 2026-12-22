@@ -82,7 +82,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 - 入金: キャラは自分では request_payout を使えない（not_allowed）。店は shop_request_payout(額) で、キャラの残高を店の台帳へまとめ（台帳の種類 shop_sweep。キャラに −、店に ＋。同じ申請の id を付ける）、店の振込先へ1件の申請にする。店とキャラごとに鍵（pantia.payout:<id>）を取り、口座・申請中・最低額・残高を確かめる。差し戻しは今の作りのまま店の残高へ戻る。運営の入金の画面は、店舗の一括の申請に「店舗（店名）・申込みの名義」を出す（振込先の名義を目で照らす）
 - 買い物: 店は自分の店のキャラの商品をカート・お気に入りに入れられない（cart_own_insert・favorites_own_insert）。店のアカウントは購入者でないので買えない
 - つぶやき: 店は自分の店のキャラのつぶやきに付いたコメントを消せる（post_comments_delete）。代理の投稿は F の PostComposer に店の版の action（lib/actions/shop-posts.ts。actingSeller と KYC の記録を確かめ、回数の上限はキャラごと・動画は店ごと）を渡す
-- メッセージ: 店のキャラとのチャットは第2段では扱わない（threads・messages の RLS と関数は auth.uid() の当事者だけなので、店はキャラあての会話を読めない）。trigger messages_shop_cast が購入者からの送信（text・image・item）を、open_thread がキャラとの会話を開くのを断る（pantia:shop_cast_messages）。発送などの知らせ（system・shipping）は今までどおり届く。画面は送るボタンを押せなくして、店舗の特商法の表記へ案内する
+- メッセージ（社長の決め: 第2段で一緒に作る）: 店はキャラとして会話を読み、返事をする。threads・messages・notifications の RLS の出品者の側を acting_ids に、send_message・mark_thread_read・set_thread_muted・toggle_message_heart・set_thread_negotiating・file_report を acts_for にした（購入者の側は auth.uid() のまま）。送った人（sender_id）はキャラで、打った店舗のユーザーは監査ログ shop.message_send（本文は残さない）。本人確認はキャラ（店舗の確認の記録）、同意は打った人で見る。店から会話を開くのは shop_open_thread（注文か会話がある購入者だけ。open_thread の出品者の側と同じ決まり）。my_threads はこの会話での自分の側（as_id）とキャラの呼び名（as_name）を返す。よその店・ふつうの出品者・審査中の店・取り消した店は読めず送れない。取り消した店のキャラには購入者からも送れない（誰も読めないため）。キャラあてのお知らせは店が読み、メールは使える店（shop_ok）のアドレスへだけ送る（取り消した店・キャラのダミーのアドレスには送らない）。運営の見守り（通報・保留・禁止の言葉・運営が見られる範囲）は今までどおり。店がキャラとしてブロックするのは扱わない（通報とミュートで扱う）。店は自分のキャラをフォローできない（follows_insert）
 - 申込みの知らせ: trigger shops_admin_mail が、申込み・申し込み直し（status が pending になったとき）に運営あてのメールを1通積む（0039 の enqueue_admin_mail）。本文は日時と案内だけで、店名・代表者・住所・電話・メール・名義は書かない
 - 本番の確かめ: post-deploy/05_postcheck.sql の 48
 

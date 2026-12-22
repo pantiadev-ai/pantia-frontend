@@ -14,8 +14,10 @@
 --   6. 店は自分のキャラの商品をカート・お気に入りに入れられない（cart_own_insert・favorites_own_insert）
 --   7. 店はキャラのつぶやきに付いたコメントを消せる（post_comments_delete）
 --   8. 店舗プランの申込みが届いたら、運営あてに知らせを1通積む（0039 の enqueue_admin_mail。個人情報は書かない）
---   9. 店のキャラとのメッセージ（チャット）は第2段では扱わない。会話と関数は auth.uid() のままで、店はキャラあての会話を読めないので、
---      購入者がキャラへ送る・キャラとの会話を開くのを DB で断る（pantia:shop_cast_messages）。発送などの知らせ（system・shipping）は今までどおり届く
+--   9. 店のキャラとのメッセージ（チャット）: 店はキャラとして会話を読み、返事をする（threads・messages・notifications の RLS と、
+--      send_message・mark_thread_read・set_thread_muted・toggle_message_heart・set_thread_negotiating・my_threads・file_report を acting_ids に。
+--      購入者の側は auth.uid() のまま）。店から会話を開く shop_open_thread。店は自分のキャラをフォローできない（follows_insert）。
+--      キャラあてのメールは、使える店（shop_ok）のアドレスへだけ送る（claim_mail_batch）
 --
 -- 変えない物: 月額の料金（サイトの外で請求）。
 
@@ -545,80 +547,432 @@ create trigger shops_admin_mail
   for each row execute function public.shops_admin_mail();
 
 -- -----------------------------------------------------------------------------
--- 9. 店のキャラとのメッセージは、第2段では扱わない
---    threads・messages の RLS と関数（0005・0012・0023）は auth.uid() の当事者だけを見るので、店はキャラあての会話を読めず返事もできない。
---    届かない会話を作らないように、購入者からキャラへの送信（text・image・item）を trigger で断り、open_thread も断る。
---    発送などの知らせ（post_system_message の system・shipping）は今までどおり届く。店舗への連絡は、店舗の特定商取引法の表記から
+-- 9. 店のキャラとのメッセージ（チャット）。店はキャラとして会話を読み、返事をする（社長の決め: 第2段で一緒に作る）
+--    ・会話の出品者の側の印（threads.seller_id = auth.uid()）を acting_ids に替える。購入者の側は auth.uid() のまま（店とキャラは購入者にならない）
+--    ・送った人（messages.sender_id）はキャラ。打った店舗のユーザーは監査ログ shop.message_send に残す（本文は残さない）
+--    ・キャラあてのお知らせ（ベル）は店が読める（notifications の RLS も acting_ids）。既読もキャラの側に付く
+--    ・取り消した店・退会した店のキャラとは、誰も読めないので、購入者からも送れない（unavailable）
+--    ・運営の見守り（通報・保留・禁止の言葉・運営が見られる範囲＝通報か保留のある物だけ）は今までどおり
+--    ・店がキャラとしてブロックするのは扱わない（ブロックは本人の印のまま。店は通報とミュートで扱う）
 -- -----------------------------------------------------------------------------
-create or replace function public.messages_shop_cast()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  if new.kind in ('text', 'image', 'item') and exists (
-    select 1 from public.threads t
-    join public.shop_casts c on c.cast_id in (t.seller_id, t.buyer_id)
-    where t.id = new.thread_id
-  ) then
-    raise exception 'pantia:shop_cast_messages';
-  end if;
-  return new;
-end;
-$$;
-revoke all on function public.messages_shop_cast() from public, anon, authenticated, service_role;
-
+-- 前の版（第2段の案A）の止めが入っていたら外す
 drop trigger if exists messages_shop_cast on public.messages;
-create trigger messages_shop_cast
-  before insert on public.messages
-  for each row execute function public.messages_shop_cast();
+drop function if exists public.messages_shop_cast();
 
--- 0005 の open_thread。購入者が店のキャラとの会話を開くのを断る1行だけ足した（ほかは同じ）
-create or replace function public.open_thread(p_other uuid)
+-- 会話と、会話のメッセージを読める人（0005 の方針の、出品者の側の印を acting_ids に）
+drop policy threads_party_read on public.threads;
+create policy threads_party_read on public.threads for select to authenticated
+  using (seller_id in (select public.acting_ids()) or buyer_id = (select auth.uid()));
+
+drop policy messages_party_read on public.messages;
+create policy messages_party_read on public.messages for select to authenticated
+  using (
+    exists (select 1 from public.threads t
+            where t.id = thread_id and (t.seller_id in (select public.acting_ids()) or t.buyer_id = (select auth.uid())))
+    and (status = 'visible' or (status = 'held' and sender_id in (select public.acting_ids())))
+  );
+
+-- 送る（0023 の send_message。この会話での自分の側 v_me を「購入者なら本人、出品者なら本人か店のキャラ」にした。
+-- 本人確認は v_me（キャラは店舗の確認の記録で approved）、同意は打った人（auth.uid()）を見る。ほかは 0023 と同じ）
+create or replace function public.send_message(p_thread uuid, p_body text, p_image_paths text[] default '{}', p_listing uuid default null)
 returns uuid
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  v_uid  uuid := (select auth.uid());
-  v_me   public.profiles;
-  v_them public.profiles;
-  v_id   uuid;
-  v_deal boolean;
+  v_uid     uuid := (select auth.uid());
+  v_t       public.threads;
+  v_me      uuid;
+  v_body    text := btrim(replace(coalesce(p_body, ''), E'\r', ''));
+  v_paths   text[] := coalesce(p_image_paths, '{}');
+  v_kind    text;
+  v_status  text;
+  v_other   uuid;
+  v_id      uuid;
+  v_preview text;
+  v_link    text;
+  v_word    text;
 begin
-  select * into v_me from public.profiles where id = v_uid;
-  if not found or v_me.status <> 'active' or v_me.kyc_status <> 'approved' then
-    raise exception 'pantia:kyc_required' using errcode = '42501';
-  end if;
-  select * into v_them from public.profiles where id = p_other;
-  if not found or v_them.status <> 'active' or v_them.role = v_me.role or public.blocked_between(v_uid, p_other) then
+  select * into v_t from public.threads where id = p_thread and (buyer_id = v_uid or public.acts_for(seller_id));
+  if not found then
     raise exception 'pantia:unavailable';
   end if;
-  if exists (select 1 from public.shop_casts c where c.cast_id in (p_other, v_uid)) then
-    raise exception 'pantia:shop_cast_messages';
+  v_me := case when v_t.buyer_id = v_uid then v_uid else v_t.seller_id end;
+  if not public.is_verified(v_me) then
+    raise exception 'pantia:kyc_required' using errcode = '42501';
   end if;
-  if v_me.role = 'buyer' then
-    select id into v_id from public.threads where seller_id = p_other and buyer_id = v_uid;
-    if v_id is not null then
-      return v_id;
-    end if;
-    v_deal := exists (select 1 from public.orders o where o.seller_id = p_other and o.buyer_id = v_uid and o.status <> 'pending');
-    if not public.seller_is_public(p_other) or (not v_them.accept_messages and not v_deal) then
-      raise exception 'pantia:messages_closed';
-    end if;
-    return public.ensure_thread(p_other, v_uid);
+  if not exists (select 1 from public.message_consents c where c.user_id = v_uid and c.version >= 2) then
+    raise exception 'pantia:message_consent_required' using errcode = '42501';
   end if;
-  select id into v_id from public.threads where seller_id = v_uid and buyer_id = p_other;
+  v_other := case when v_t.seller_id = v_me then v_t.buyer_id else v_t.seller_id end;
+  if public.blocked_between(v_t.seller_id, v_t.buyer_id)
+     or not exists (select 1 from public.profiles p where p.id = v_other and p.status = 'active') then
+    raise exception 'pantia:unavailable';
+  end if;
+  -- 店のキャラで、店が使えない（取り消し・退会）なら、誰もこの会話を読めないので送らない
+  if exists (select 1 from public.shop_casts c where c.cast_id = v_t.seller_id and not public.shop_ok(c.shop_id)) then
+    raise exception 'pantia:unavailable';
+  end if;
+  -- 出品者が受付を止めていて、取引も無いなら、購入者からは送れない
+  if v_me = v_t.buyer_id
+     and not exists (select 1 from public.profiles p where p.id = v_t.seller_id and p.accept_messages)
+     and not exists (select 1 from public.orders o where o.seller_id = v_t.seller_id and o.buyer_id = v_uid and o.status <> 'pending') then
+    raise exception 'pantia:messages_closed';
+  end if;
+  if char_length(v_body) > 1000 or translate(v_body, E'\n', '') ~ '[[:cntrl:]]' or cardinality(v_paths) > 4
+     or not public.paths_ok(v_paths, p_thread, 4)
+     or (cardinality(v_paths) > 0 and p_listing is not null)
+     or (v_body = '' and cardinality(v_paths) = 0 and p_listing is null) then
+    raise exception 'pantia:bad_message' using errcode = '22023';
+  end if;
+  -- 商品の紹介は、この会話の出品者（店ならキャラ）が自分の商品だけ
+  if p_listing is not null and (v_me <> v_t.seller_id or not exists (
+    select 1 from public.listings l where l.id = p_listing and l.seller_id = v_t.seller_id and l.status in ('published', 'sold')
+  )) then
+    raise exception 'pantia:bad_message' using errcode = '22023';
+  end if;
+  v_word := public.banned_word_in(v_body);
+  if v_word is not null then
+    raise exception 'pantia:banned_word' using errcode = '22023', hint = v_word;
+  end if;
+  v_kind := case when cardinality(v_paths) > 0 then 'image' when p_listing is not null then 'item' else 'text' end;
+  v_status := case when public.spam_hold(v_body) then 'held' else 'visible' end;
+
+  insert into public.messages (thread_id, sender_id, kind, body, image_paths, listing_id, status)
+  values (p_thread, v_me, v_kind, v_body, v_paths, p_listing, v_status)
+  returning id into v_id;
+
+  if v_me = v_t.seller_id then
+    update public.threads set seller_last_read_at = now() where id = p_thread;
+  else
+    update public.threads set buyer_last_read_at = now() where id = p_thread;
+  end if;
+  -- 店がキャラとして送ったことは、打った店舗のユーザーで残す（本文は残さない）
+  if v_me <> v_uid then
+    perform public.audit(v_uid, 'shop.message_send', 'message', v_id::text,
+      jsonb_build_object('cast_id', v_me, 'thread', p_thread, 'status', v_status));
+  end if;
+  if v_status = 'held' then
+    perform public.audit(null, 'moderation.held', 'message', v_id::text,
+      jsonb_build_object('sender', v_me) || case when v_me <> v_uid then jsonb_build_object('actor', v_uid) else '{}'::jsonb end);
+    return v_id;
+  end if;
+
+  v_preview := case v_kind when 'image' then '📷 画像' when 'item' then '🛍 商品' else '' end
+               || case when v_body <> '' then case when v_kind = 'text' then '' else ' ' end || left(v_body, 60) else '' end;
+  update public.threads set last_message_at = now(), last_message_preview = left(v_preview, 80) where id = p_thread;
+
+  -- 相手へのお知らせ（未読のお知らせが既にあれば増やさない）。キャラあては店が読む
+  v_link := '/messages/' || p_thread::text;
+  if exists (
+       select 1 from public.profiles p where p.id = v_other and p.notify_message
+     )
+     and not (case when v_other = v_t.seller_id then v_t.seller_muted else v_t.buyer_muted end)
+     and not exists (
+       select 1 from public.notifications n where n.user_id = v_other and n.kind = 'message' and n.link = v_link and n.read_at is null
+     ) then
+    perform public.notify(v_other, 'message',
+      public.san((select p.public_name from public.profiles p where p.id = v_me)) || 'からメッセージ',
+      left(v_preview, 100), v_link);
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public.send_message(uuid, text, text[], uuid) from public, anon;
+grant execute on function public.send_message(uuid, text, text[], uuid) to authenticated;
+
+-- 既読にする（0005。自分の側＝購入者なら本人、出品者なら本人か店のキャラ。お知らせもその側の物）
+create or replace function public.mark_thread_read(p_thread uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_t   public.threads;
+  v_me  uuid;
+begin
+  select * into v_t from public.threads where id = p_thread and (buyer_id = v_uid or public.acts_for(seller_id));
+  if not found then
+    return;
+  end if;
+  if v_t.buyer_id = v_uid then
+    v_me := v_uid;
+    update public.threads set buyer_last_read_at = now() where id = p_thread;
+  else
+    v_me := v_t.seller_id;
+    update public.threads set seller_last_read_at = now() where id = p_thread;
+  end if;
+  update public.notifications set read_at = now()
+  where user_id = v_me and kind = 'message' and link = '/messages/' || p_thread::text and read_at is null;
+end;
+$$;
+revoke all on function public.mark_thread_read(uuid) from public, anon;
+grant execute on function public.mark_thread_read(uuid) to authenticated;
+
+-- この会話の通知を止める／戻す（0005。自分の側の印）
+create or replace function public.set_thread_muted(p_thread uuid, p_muted boolean)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+begin
+  update public.threads
+  set buyer_muted  = case when buyer_id = v_uid then coalesce(p_muted, false) else buyer_muted end,
+      seller_muted = case when buyer_id <> v_uid then coalesce(p_muted, false) else seller_muted end
+  where id = p_thread and (buyer_id = v_uid or public.acts_for(seller_id));
+end;
+$$;
+revoke all on function public.set_thread_muted(uuid, boolean) from public, anon;
+grant execute on function public.set_thread_muted(uuid, boolean) to authenticated;
+
+-- 相手のメッセージに ♥ を付ける／外す（0005。自分の側の物には付けない）
+create or replace function public.toggle_message_heart(p_message uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_new boolean;
+begin
+  update public.messages m set hearted = not m.hearted
+  from public.threads t
+  where m.id = p_message and t.id = m.thread_id and (t.buyer_id = v_uid or public.acts_for(t.seller_id))
+    and m.sender_id is distinct from (case when t.buyer_id = v_uid then v_uid else t.seller_id end)
+    and m.status = 'visible' and m.kind in ('text', 'image', 'item', 'shipping')
+  returning m.hearted into v_new;
+  if not found then
+    raise exception 'pantia:unavailable';
+  end if;
+  return v_new;
+end;
+$$;
+revoke all on function public.toggle_message_heart(uuid) from public, anon;
+grant execute on function public.toggle_message_heart(uuid) to authenticated;
+
+-- 交渉中の札（0015。売手＝本人か店のキャラ）
+create or replace function public.set_thread_negotiating(p_thread uuid, p_on boolean)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_new boolean;
+begin
+  if p_on is null then
+    raise exception 'pantia:bad_request' using errcode = '22023';
+  end if;
+  update public.threads set negotiating = p_on
+  where id = p_thread and public.acts_for(seller_id)
+  returning negotiating into v_new;
+  if not found then
+    raise exception 'pantia:forbidden' using errcode = '42501';
+  end if;
+  return v_new;
+end;
+$$;
+revoke all on function public.set_thread_negotiating(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.set_thread_negotiating(uuid, boolean) to authenticated;
+
+-- 会話の一覧（0015。戻りの形が変わるので作り直す）。as_id はこの会話での自分の側、as_name は店がキャラとして持つ会話のキャラの呼び名
+-- （自分の会話なら null）。未読・ミュート・相手の既読は自分の側で見る。RLS のまま読む（invoker）
+drop function public.my_threads();
+create function public.my_threads()
+returns table (
+  thread_id uuid, other_id uuid, other_name text, other_avatar text, other_role text, other_last_seen timestamptz,
+  other_verified boolean, last_message_at timestamptz, preview text, unread integer, muted boolean, other_read_at timestamptz,
+  negotiating boolean, as_id uuid, as_name text
+)
+language sql
+stable
+set search_path = ''
+as $$
+  select t.id,
+         o.id,
+         coalesce(o.public_name, '退会したユーザー'),
+         o.avatar_path,
+         o.role,
+         o.last_seen_at,
+         coalesce(o.kyc_status = 'approved', false),
+         t.last_message_at,
+         t.last_message_preview,
+         (select count(*)::integer from public.messages m
+          where m.thread_id = t.id and m.status = 'visible' and m.sender_id is distinct from s.me
+            and m.created_at > coalesce(case when s.as_buyer then t.buyer_last_read_at else t.seller_last_read_at end, '-infinity'::timestamptz)),
+         case when s.as_buyer then t.buyer_muted else t.seller_muted end,
+         case when s.as_buyer then t.seller_last_read_at else t.buyer_last_read_at end,
+         t.negotiating,
+         s.me,
+         case when s.me <> (select auth.uid()) then coalesce(a.public_name, 'キャラ') end
+  from public.threads t
+  cross join lateral (
+    select t.buyer_id = (select auth.uid()) as as_buyer,
+           case when t.buyer_id = (select auth.uid()) then t.buyer_id else t.seller_id end as me
+  ) s
+  left join public.profiles o on o.id = case when s.as_buyer then t.seller_id else t.buyer_id end
+  left join public.profiles a on a.id = s.me and s.me <> (select auth.uid())
+  where t.seller_id in (select public.acting_ids()) or t.buyer_id = (select auth.uid())
+  order by t.last_message_at desc
+  limit 200;
+$$;
+revoke all on function public.my_threads() from public, anon;
+grant execute on function public.my_threads() to authenticated;
+
+-- 店がキャラとして、注文のある購入者との会話を開く（open_thread の出品者の側と同じ決まり。会話が無ければ作る）
+create or replace function public.shop_open_thread(p_cast uuid, p_buyer uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_id  uuid;
+begin
+  if p_cast is null or p_buyer is null or p_cast = v_uid or not public.acts_for(p_cast) then
+    raise exception 'pantia:not_allowed' using errcode = '42501';
+  end if;
+  if not public.is_verified(p_cast) then
+    raise exception 'pantia:kyc_required' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.profiles p where p.id = p_buyer and p.status = 'active' and p.role = 'buyer')
+     or public.blocked_between(p_cast, p_buyer) then
+    raise exception 'pantia:unavailable';
+  end if;
+  select id into v_id from public.threads where seller_id = p_cast and buyer_id = p_buyer;
   if v_id is not null then
     return v_id;
   end if;
-  if not exists (select 1 from public.orders o where o.seller_id = v_uid and o.buyer_id = p_other and o.status <> 'pending') then
+  if not exists (select 1 from public.orders o where o.seller_id = p_cast and o.buyer_id = p_buyer and o.status <> 'pending') then
     raise exception 'pantia:unavailable';
   end if;
-  return public.ensure_thread(v_uid, p_other);
+  return public.ensure_thread(p_cast, p_buyer);
 end;
 $$;
-revoke all on function public.open_thread(uuid) from public, anon;
-grant execute on function public.open_thread(uuid) to authenticated;
+revoke all on function public.shop_open_thread(uuid, uuid) from public, anon;
+grant execute on function public.shop_open_thread(uuid, uuid) to authenticated;
+
+-- 通報（0006 の file_report。メッセージは、店のキャラの会話の物も店から通報できる。自分（店ならキャラも）の物は通報しない。ほかは 0006 と同じ）
+create or replace function public.file_report(p_type text, p_target uuid, p_reason text, p_detail text)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid   uuid := (select auth.uid());
+  v_owner uuid;
+  v_no    bigint;
+begin
+  if not exists (select 1 from public.profiles p where p.id = v_uid and p.status = 'active') then
+    raise exception 'pantia:not_allowed' using errcode = '42501';
+  end if;
+  if p_reason not in ('spam', 'inappropriate', 'impersonation', 'fraud', 'underage', 'harassment', 'image', 'other')
+     or char_length(coalesce(p_detail, '')) > 500
+     or (p_reason = 'other' and btrim(coalesce(p_detail, '')) = '') then
+    raise exception 'pantia:bad_report' using errcode = '22023';
+  end if;
+  v_owner := case p_type
+    when 'user' then (select p.id from public.profiles p where p.id = p_target and p.status <> 'withdrawn')
+    when 'listing' then (select l.seller_id from public.listings l where l.id = p_target and l.status in ('published', 'sold', 'private'))
+    when 'post' then (select po.author_id from public.posts po where po.id = p_target and po.status = 'visible')
+    when 'comment' then (select c.author_id from public.post_comments c where c.id = p_target and c.status = 'visible')
+    when 'message' then (
+      select m.sender_id from public.messages m join public.threads t on t.id = m.thread_id
+      where m.id = p_target and m.status = 'visible' and (t.buyer_id = v_uid or public.acts_for(t.seller_id)))
+    else null end;
+  if v_owner is null or public.acts_for(v_owner) then
+    raise exception 'pantia:unavailable';
+  end if;
+  begin
+    insert into public.reports (reporter_id, target_type, target_id, target_owner, reason, detail)
+    values (v_uid, p_type, p_target, v_owner, p_reason, btrim(replace(coalesce(p_detail, ''), E'\r', '')))
+    returning report_no into v_no;
+  exception when unique_violation then
+    raise exception 'pantia:already_reported';
+  end;
+  perform public.audit(v_uid, 'report.file', p_type, p_target::text, jsonb_build_object('report_no', v_no, 'reason', p_reason));
+  return v_no;
+end;
+$$;
+revoke all on function public.file_report(text, uuid, text, text) from public, anon;
+grant execute on function public.file_report(text, uuid, text, text) to authenticated;
+
+-- お知らせ（0002 の方針の本人の印を acting_ids に）。キャラあてのお知らせ（注文・メッセージ）は店が読み、既読にし、消せる
+drop policy notifications_own_read on public.notifications;
+create policy notifications_own_read on public.notifications for select to authenticated
+  using (user_id in (select public.acting_ids()));
+drop policy notifications_own_update on public.notifications;
+create policy notifications_own_update on public.notifications for update to authenticated
+  using (user_id in (select public.acting_ids())) with check (user_id in (select public.acting_ids()));
+drop policy notifications_own_delete on public.notifications;
+create policy notifications_own_delete on public.notifications for delete to authenticated
+  using (user_id in (select public.acting_ids()));
+
+-- フォロー（0003 の方針）。店は自分のキャラをフォローできない（自分の印を acting_ids に）
+drop policy follows_insert on public.follows;
+create policy follows_insert on public.follows for insert to authenticated
+  with check (
+    follower_id = (select auth.uid())
+    and seller_id not in (select public.acting_ids())
+    and public.seller_is_public(seller_id)
+    and not public.is_blocked_with(seller_id)
+    and exists (select 1 from public.profiles me where me.id = (select auth.uid()) and me.status = 'active')
+  );
+
+-- お知らせのメール（0037 の 10。キャラあては、使える店（shop_ok）の店舗のアカウントのメールへだけ送る。
+-- 取り消した店・退会した店には送らず、キャラのダミーのアドレスにも送らない。ほかは 0037 と同じ）
+create or replace function public.claim_mail_batch(p_limit integer default 50)
+returns table (notification_id uuid, user_id uuid, email text, kind text, title text, body text, link text)
+language sql
+security definer
+set search_path = ''
+as $$
+  with s as (
+    select coalesce((select st.mail_order from public.site_settings st where st.id), true) as mail_order,
+           coalesce((select st.mail_kyc from public.site_settings st where st.id), true) as mail_kyc,
+           coalesce((select st.mail_payout from public.site_settings st where st.id), true) as mail_payout
+  ), picked as (
+    select n.id
+    from public.notifications n
+    where n.mailed_at is null
+      and n.kind in ('order', 'kyc', 'payout')
+      and n.created_at > now() - interval '3 days'
+    order by n.created_at
+    limit least(greatest(coalesce(p_limit, 50), 1), 200)
+    for update skip locked
+  ), marked as (
+    update public.notifications n
+    set mailed_at = now()
+    from picked
+    where n.id = picked.id
+    returning n.id, n.user_id, n.kind, n.title, n.body, n.link
+  )
+  select m.id, m.user_id, coalesce(su.email, u.email)::text, m.kind, m.title, m.body, m.link
+  from marked m
+  join public.profiles p on p.id = m.user_id
+  join auth.users u on u.id = m.user_id
+  left join public.shop_casts c on c.cast_id = m.user_id
+  left join auth.users su on su.id = c.shop_id and public.shop_ok(c.shop_id)
+  cross join s
+  where p.status <> 'withdrawn'
+    and (c.cast_id is null or su.id is not null)
+    and coalesce(su.email, u.email) is not null
+    and coalesce(su.email, u.email) <> ''
+    and case m.kind
+          when 'order' then s.mail_order and p.notify_order
+          when 'kyc' then s.mail_kyc
+          when 'payout' then s.mail_payout
+          else false
+        end;
+$$;
+revoke all on function public.claim_mail_batch(integer) from public, anon, authenticated;
+grant execute on function public.claim_mail_batch(integer) to service_role;

@@ -99,6 +99,45 @@
   line-height: 16px;
   white-space: nowrap;
 }
+/* 店舗プラン（0040）: 店舗がキャラとして持つ会話の印（一覧）と、キャラとして返事をする案内（会話）・キャラで絞る欄 */
+.pg-chat .chat-as-tag {
+  display: inline-block;
+  flex-shrink: 0;
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(232, 67, 147, 0.1);
+  color: #9d174d;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.pg-chat .chat-acting {
+  margin: 0;
+  flex-shrink: 0;
+  padding: 7px 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #9d174d;
+  background: rgba(253, 242, 248, 0.95);
+  border-bottom: 1px solid var(--glass-border);
+}
+.pg-chat .tl-as {
+  padding: 0 16px 10px;
+}
+.pg-chat .tl-as select {
+  width: 100%;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.8);
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--text-main);
+}
 .pg-chat .ch-status .chat-nego-badge {
   margin-right: 6px;
   vertical-align: 1px;

@@ -1,12 +1,13 @@
 "use server";
-/* お知らせ（/notifications）の既読・削除。利用者の権限で動かし、RLS（本人の行だけ）に任せる。
-   update できる列は read_at だけ（GRANT）。念のため user_id でも絞る。 */
+/* お知らせ（/notifications）の既読・削除。利用者の権限で動かし、RLS（本人の行だけ。店舗は店のキャラあての行も。0040）に任せる。
+   update できる列は read_at だけ（GRANT）。念のため user_id でも絞る（本人と店のキャラ。lib/shop.ts の noticeOwnerIds）。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
+import { noticeOwnerIds } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 
 const Ids = z.array(z.string().refine(isUuid)).min(1).max(50);
@@ -27,7 +28,7 @@ export async function markRead(ids: unknown): Promise<ActionResult> {
     const { error } = await supabase
       .from("notifications")
       .update({ read_at: new Date().toISOString() })
-      .eq("user_id", v.id)
+      .in("user_id", await noticeOwnerIds(v))
       .in("id", parsed.data)
       .is("read_at", null);
     throwDb(error);
@@ -43,7 +44,7 @@ export async function markAllRead(): Promise<ActionResult> {
     const { error } = await supabase
       .from("notifications")
       .update({ read_at: new Date().toISOString() })
-      .eq("user_id", v.id)
+      .in("user_id", await noticeOwnerIds(v))
       .is("read_at", null);
     throwDb(error);
     revalidatePath("/notifications");
@@ -57,7 +58,7 @@ export async function removeNotification(id: unknown): Promise<ActionResult> {
     if (!isUuid(id)) throw new ActionError("お知らせが見つかりません。");
     await limitOrThrow(v.id);
     const supabase = await createClient();
-    const { error } = await supabase.from("notifications").delete().eq("user_id", v.id).eq("id", id);
+    const { error } = await supabase.from("notifications").delete().in("user_id", await noticeOwnerIds(v)).eq("id", id);
     throwDb(error);
     revalidatePath("/notifications");
     return { ok: true };

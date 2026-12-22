@@ -13,6 +13,7 @@ import { isUuid } from "@/lib/search";
 import { actingSeller, assertActingKyc } from "@/lib/shop";
 import { putImage, signedUrls } from "@/lib/storage-server";
 import { publicImageUrl, type PublicBucket } from "@/lib/storage";
+import { sideOf } from "@/components/chat/view";
 import { createClient } from "@/lib/supabase/server";
 
 export type UploadKind = "listing" | "avatar" | "cover" | "photo" | "post" | "chat";
@@ -42,13 +43,14 @@ export async function uploadImage(form: FormData): Promise<ActionResult<{ path: 
       assertActingKyc(v, who);
     }
     if (kind === "chat") {
-      assertKyc(v);
       const threadId = form.get("threadId");
       if (!isUuid(threadId)) throw new ActionError("会話が見つかりません。");
-      // RLS で当事者の会話しか読めない。読めなければ置かせない
+      // RLS で当事者の会話しか読めない（店はキャラの会話も読める）。読めなければ置かせない
       const supabase = await createClient();
-      const { data } = await supabase.from("threads").select("id").eq("id", threadId).maybeSingle();
+      const { data } = await supabase.from("threads").select("id, buyer_id, seller_id").eq("id", threadId).maybeSingle();
       if (!data) throw new ActionError("会話が見つかりません。");
+      // 本人確認は会話での自分の側で見る（送る時と同じ。店がキャラとして送るなら、キャラの確認は DB の send_message が見る）
+      if (sideOf(data, v.id) === v.id) assertKyc(v);
       folder = threadId;
     }
 

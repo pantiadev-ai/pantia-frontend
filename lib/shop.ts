@@ -186,6 +186,12 @@ export const getActingIds = cache(async (viewerId: string): Promise<ReadonlySet<
   return ids;
 });
 
+/** お知らせの持ち主として扱う id（本人と、店舗なら店のキャラ。DB の notifications の RLS と同じ範囲）。
+    店舗は出品者なので、購入者は問い合わせずに本人だけ */
+export async function noticeOwnerIds(v: Pick<Viewer, "id" | "role">): Promise<string[]> {
+  return v.role === "seller" ? [...(await getActingIds(v.id))] : [v.id];
+}
+
 export type ShopSale = {
   castId: string;
   nickname: string;

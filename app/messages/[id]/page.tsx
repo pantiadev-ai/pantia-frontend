@@ -1,6 +1,8 @@
 /* 1つの会話（見本 chat.html）。左に会話の一覧、真ん中に会話、右に相手と注文・会話に出た物。
    当事者でなければ（RLS で threads が読めなければ）404。読み込みはすべて利用者の権限（RLS）。
-   右の欄は開いた時点の内容（新しいメッセージで作り直さない） */
+   右の欄は開いた時点の内容（新しいメッセージで作り直さない）。
+   店舗プラン（0040）: 店舗は店のキャラの会話を開き、キャラとして返事をする（自分の側＝キャラ。DB の acting_ids）。
+   店舗にはブロックを出さない（ブロックは本人の印のまま。店は通報とミュートで扱う） */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -11,10 +13,8 @@ import NegotiatingToggle, { NegotiatingBadge, NegotiatingProvider } from "@/comp
 import ThreadList from "@/components/chat/ThreadList";
 import { loadMessages, otherReadAt } from "@/components/chat/data";
 import type { ChatListing, ChatPerson, MyListing } from "@/components/chat/types";
-import { initialOf, listEmpty, otherName, toThreadRow } from "@/components/chat/view";
+import { initialOf, listEmpty, otherName, sideOf, toThreadRow } from "@/components/chat/view";
 import ReportButton from "@/components/ReportButton";
-import { SHOP_CAST_CANNOT_MESSAGE } from "@/components/catalogue/SellerMessageDisabled";
-import { sellerShop } from "@/components/shop/ShopLegalLink";
 import { BlockButton } from "@/components/ToggleButtons";
 import { requireViewer } from "@/lib/auth";
 import { dateJst, num, orderNo, presenceView, ratingAvg, yen } from "@/lib/format";
@@ -23,6 +23,7 @@ import { ORDER_STATUS } from "@/lib/labels";
 import { consentState } from "@/lib/message-consent";
 import { isUuid } from "@/lib/search";
 import { avatarImage, listingImage } from "@/lib/storage";
+import { getActingIds, getCastProfile } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 import "@/styles/chat.css";
 import "@/components/chat/chat-extra.css";
@@ -72,10 +73,15 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
     .eq("id", tid)
     .maybeSingle();
   if (error) throw new Error(`会話を読めませんでした: ${error.code ?? ""}`);
-  // RLS で当事者だけが読めるが、念のため画面でも確かめる
-  if (!t || (t.seller_id !== viewer.id && t.buyer_id !== viewer.id)) notFound();
-
-  const isSeller = t.seller_id === viewer.id;
+  if (!t) notFound();
+  // RLS で当事者（店舗は店のキャラの会話も）だけが読めるが、念のため画面でも確かめる
+  const acting = t.buyer_id === viewer.id || t.seller_id === viewer.id ? null : await getActingIds(viewer.id);
+  if (acting && !acting.has(t.seller_id)) notFound();
+  const side = sideOf(t, viewer.id);
+  const isSeller = side === t.seller_id;
+  // 店舗が店のキャラとして開いている（自分の側はキャラ）
+  const cast = acting ? await getCastProfile(t.seller_id) : null;
+  if (acting && !cast) notFound();
   const otherId = isSeller ? t.buyer_id : t.seller_id;
   const otherRole = isSeller ? "buyer" : "seller";
 
@@ -85,7 +91,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
       .select("id, public_name, avatar_path, age, occupation, accept_messages, last_seen_at, kyc_status, follower_count, sales_count, rating_sum, rating_count")
       .eq("id", otherId)
       .maybeSingle(),
-    supabase.from("blocks").select("blocked_id").eq("blocker_id", viewer.id).eq("blocked_id", otherId).maybeSingle(),
+    cast ? null : supabase.from("blocks").select("blocked_id").eq("blocker_id", viewer.id).eq("blocked_id", otherId).maybeSingle(),
     loadMessages(supabase, tid),
     supabase
       .from("orders")
@@ -102,7 +108,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
       ? supabase
           .from("listings")
           .select("id, title, price, image_paths")
-          .eq("seller_id", viewer.id)
+          .eq("seller_id", side)
           .eq("status", "published")
           .order("published_at", { ascending: false })
           .limit(50)
@@ -114,14 +120,16 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
 
   // 退会・停止した相手は RLS で読めない
   const profile = profileRes.data;
-  const blocked = !!blockRes.data;
+  const blocked = !!blockRes?.data;
   const orders = (ordersRes.data ?? []) as OrderRow[];
   const name = otherName(profile?.public_name ?? null, otherRole);
   const avatarUrl = avatarImage(profile?.avatar_path);
   const online = otherRole === "seller" && !!profile && pv.isOnline(profile.last_seen_at);
   const statusText = !profile ? "退会・利用停止中" : otherRole === "seller" ? pv.presence(profile.last_seen_at) || "出品者" : "購入者";
 
-  const me: ChatPerson = { id: viewer.id, name: viewer.nickname, avatarUrl: avatarImage(viewer.avatarPath) };
+  const me: ChatPerson = cast
+    ? { id: cast.id, name: cast.nickname, avatarUrl: avatarImage(cast.avatar_path) }
+    : { id: viewer.id, name: viewer.nickname, avatarUrl: avatarImage(viewer.avatarPath) };
   const other: ChatPerson = { id: otherId, name, avatarUrl };
   const myListings: MyListing[] = (listingsRes?.data ?? []).map((l) => ({
     id: l.id,
@@ -135,12 +143,12 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
 
   // 送れないときの理由（DB でも断られるが、先に分かる物は欄の代わりに案内を出す）
   let closed: { text: string; href?: string; label?: string } | null = null;
-  // 店舗のキャラとの会話は、発送などの知らせだけ（DB の send_message が断る。第2段）
-  const castShop = !isSeller && profile ? await sellerShop(otherId) : null;
   if (!profile) closed = { text: "この相手は退会したか利用が止められているため、メッセージを送れません。" };
-  else if (castShop) closed = { text: SHOP_CAST_CANNOT_MESSAGE, href: `/shops/${castShop.id}/legal`, label: "特定商取引法に基づく表記を見る" };
   else if (blocked) closed = { text: "この相手をブロックしています。送るには、上の 🚫 でブロックを外してください。" };
-  else if (viewer.kycStatus !== "approved")
+  else if (cast) {
+    // 店舗がキャラとして送る。本人確認はキャラ（店舗の確認の記録）で見る（DB の send_message）
+    if (cast.kyc_status !== "approved") closed = { text: "このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
+  } else if (viewer.kycStatus !== "approved")
     closed =
       viewer.kycStatus === "pending"
         ? { text: "本人確認（18歳以上の確認）の審査中です。確認が済むとメッセージを送れます。" }
@@ -205,19 +213,27 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
                 <span title="この相手を通報する">
                   <ReportButton type="user" targetId={otherId} label="🚩" className="ch-btn" loggedIn />
                 </span>
-                <span title={blocked ? "ブロックを外す" : "ブロックする"}>
-                  <BlockButton
-                    id={otherId}
-                    initial={blocked}
-                    loggedIn
-                    labels={["🚫", "🚫"]}
-                    className="ch-btn"
-                    ariaLabel="この相手をブロック"
-                    confirmOn="この相手をブロックしますか？メッセージの送受信ができなくなります。"
-                  />
-                </span>
+                {!cast && (
+                  <span title={blocked ? "ブロックを外す" : "ブロックする"}>
+                    <BlockButton
+                      id={otherId}
+                      initial={blocked}
+                      loggedIn
+                      labels={["🚫", "🚫"]}
+                      className="ch-btn"
+                      ariaLabel="この相手をブロック"
+                      confirmOn="この相手をブロックしますか？メッセージの送受信ができなくなります。"
+                    />
+                  </span>
+                )}
               </div>
             </div>
+
+            {cast && (
+              <p className="chat-acting" data-testid="chat-acting">
+                🎀 キャラ「{me.name}」として返事をします（店舗の代理）。困った相手は 🚩 で運営に知らせてください。
+              </p>
+            )}
 
             {orders.length > 0 && (
               <details className="chat-fold">
@@ -232,7 +248,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
               other={other}
               isSeller={isSeller}
               initial={page}
-              initialOtherReadAt={otherReadAt(t, viewer.id)}
+              initialOtherReadAt={otherReadAt(t, side)}
               myListings={myListings}
               closed={closed}
               consented={consentState(consentRes.data) === "current"}

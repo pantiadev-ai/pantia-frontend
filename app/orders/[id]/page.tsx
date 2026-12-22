@@ -8,13 +8,12 @@
    代理配送料も送料と同じく箱に1回（0032）。料金の付いていない注文には「同じ箱の注文で払い済み」と出す。
    出品者の取り消しで料金が同じ箱の注文へ移るときは、確認の文に移る額と実際の返金の額を出す（lib/shipping.ts の boxFeeMove）。
    店舗プラン（0040）: 店舗は店のキャラの注文を出品者として開き、発送・取り消しができる（DB の acts_for。お届け先も今の出品者と同じ範囲）。
-   店のキャラとのメッセージ（チャット）は、まだ扱わない。店舗にもキャラの注文の購入者にも「メッセージ」を出さず、購入者には店舗の表記へのリンクを出す。 */
+   「メッセージ」は、店舗ならキャラとして購入者との会話を開く（DB の shop_open_thread）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import "@/styles/app.css";
 import { BuyerReceive, ContactButton, ReviewForm, SellerActions } from "@/components/commerce/OrderActions";
-import { sellerShop } from "@/components/shop/ShopLegalLink";
 import PendingGroupActions from "@/components/commerce/PendingGroupActions";
 import ProxyReshipStatus from "@/components/commerce/ProxyReshipStatus";
 import { publicNames } from "@/components/mypage/data";
@@ -128,9 +127,6 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     const { data } = await createServiceClient().from("site_settings").select("forwarding_address").limit(1).maybeSingle();
     forwarding = data?.forwarding_address?.trim() || null;
   }
-
-  // 店のキャラの注文（購入者が開いたとき）。メッセージの代わりに店舗の表記へのリンクを出す
-  const castShop = isBuyer && order.seller_id ? await sellerShop(order.seller_id) : null;
 
   const st = ORDER_STATUS[order.status];
   const otherName = otherId ? (isBuyer ? displayName(names.get(otherId)) : maskName(names.get(otherId))) : "退会したユーザー";
@@ -318,18 +314,11 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                   <h2 className="section-title">{isBuyer ? "出品者" : "購入者"}</h2>
                   <div className="row between">
                     {isBuyer && otherId ? <Link href={`/sellers/${otherId}`}>{otherName}</Link> : <span>{otherName}</span>}
-                    {otherId && order.status !== "pending" && !viaShop && !castShop && (
-                      <ContactButton otherUserId={otherId} label="メッセージ" />
+                    {otherId && order.status !== "pending" && (
+                      <ContactButton otherUserId={otherId} label="メッセージ" asCast={viaShop && order.seller_id ? order.seller_id : undefined} />
                     )}
                   </div>
-                  {castShop && (
-                    <p className="sub" data-testid="shop-contact">
-                      販売者は店舗（{castShop.name}）です。お問い合わせは
-                      <Link href={`/shops/${castShop.id}/legal`}>特定商取引法に基づく表記</Link>
-                      の連絡先へお願いします。
-                    </p>
-                  )}
-                  {viaShop && <p className="sub">店舗のキャラの注文です。キャラとしてのメッセージは、まだ使えません。</p>}
+                  {viaShop && <p className="sub">店舗のキャラの注文です。「メッセージ」はキャラとして購入者に送ります。</p>}
                 </section>
 
                 <section className="card">
