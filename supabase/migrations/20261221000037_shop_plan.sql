@@ -27,7 +27,7 @@
 --   ・取り消した店のキャラは公開しない（seller_is_public）
 --   ・止め（第2段まで）: 店のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さない（3b の shop_cast_held の1か所）
 --   ・キャラ宛てのお知らせのメールは、店舗のアカウントのメールへ送る（claim_mail_batch。キャラのメールはダミー）
---   ・注文の作成（create_checkout）は購入者の profile を for share で読み、店舗の承認（ロールを出品者にする）とぶつける（11）
+--   ・注文の作成（create_checkout）は購入者の profile を for key share で読み、店舗の承認（ロールを出品者にする）とぶつける（11）
 --   ・運営のキャラ（0017・0020・0024 の character_accounts）とは別の仕組み。店のキャラは運営のキャラにしない・運営のキャラは店のキャラにしない
 --   ・手数料（seller_fee_rate）・注文の操作・入金は第2段で作る（注文とお金の関数を作り直している 0035・0036 のあと）
 -- =============================================================================
@@ -1105,10 +1105,13 @@ revoke all on function public.claim_mail_batch(integer) from public, anon, authe
 grant execute on function public.claim_mail_batch(integer) to service_role;
 
 -- -----------------------------------------------------------------------------
--- 11. 注文の作成（0035 の create_checkout。購入者の profile を for share で読む1行だけ替えた。ほかは 0035 と同じ）
+-- 11. 注文の作成（0035 の create_checkout。購入者の profile を for key share で読む1行だけ替えた。ほかは 0035 と同じ）
 --     購入者を店舗に承認するとき（admin_approve_shop）は、profile を for update で押さえてから進行中の注文を数え、ロールを出品者にする。
 --     注文の作成が profile を鍵なしで読むと、承認が注文を数えたあと・ロールを替える前に注文が入り、出品者に替わった人の支払い待ちが残る。
---     for share で読めば、承認が先なら替わったあとのロールを読んで断り、注文が先なら承認がその注文を数えて断る（#48 の点検 P2）
+--     for key share で読めば、承認が先なら替わったあとのロールを読んで断り、注文が先なら承認がその注文を数えて断る（#48 の点検 P2）。
+--     for share にしないのは、入金の確定（mark_group_paid）が「listings の update → 購入者の profile の purchase_count の update」の順で鍵を取るため。
+--     for share は purchase_count の update（for no key update）とぶつかり、同じ購入者が同じ商品（単品でない物）を注文している間に
+--     前の注文の入金が確定すると、互いを待って止まる。for key share は承認の for update とはぶつかり、purchase_count の update とはぶつからない（#48 の再点検 P2）
 -- -----------------------------------------------------------------------------
 create or replace function public.create_checkout(p_buyer uuid, p_items jsonb, p_method text, p_address jsonb)
 returns jsonb
@@ -1168,8 +1171,9 @@ begin
   if v_set.maintenance then
     raise exception 'pantia:maintenance';
   end if;
-  -- 承認（admin_approve_shop の for update）とぶつける鍵。承認が先なら、替わったあとのロール（出品者）を読んで断る
-  select * into v_me from public.profiles where id = p_buyer for share;
+  -- 承認（admin_approve_shop の for update）とぶつける鍵。承認が先なら、替わったあとのロール（出品者）を読んで断る。
+  -- 入金の確定の purchase_count の update とはぶつからない強さ（for key share）にする（上の 11 の説明）
+  select * into v_me from public.profiles where id = p_buyer for key share;
   if not found or v_me.status <> 'active' or v_me.role <> 'buyer' or v_me.kyc_status <> 'approved' then
     raise exception 'pantia:not_allowed' using errcode = '42501';
   end if;

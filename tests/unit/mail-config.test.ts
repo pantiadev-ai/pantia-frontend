@@ -1,7 +1,7 @@
 /* メールの設定の確かめ（lib/mail-config.ts）。設定がおかしいあいだは、お知らせをメール用に拾わない（lib/mail-dispatch.ts） */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mailConfig, mailWarning, noticeBcc } from "../../lib/mail-config.ts";
+import { mailConfig, mailNotSentWorthLogging, mailWarning, noticeBcc } from "../../lib/mail-config.ts";
 import { serverEnv } from "../../lib/env.ts";
 
 const LIVE = { MAIL_MODE: "live", RESEND_API_KEY: "test-key", MAIL_FROM: "info@example.test" };
@@ -123,4 +123,11 @@ test("BCC: MAIL_BCC がアドレス1件の形でなければ、管理画面に�
   assert.deepEqual(mailConfig({ ...LIVE, MAIL_BCC: "info" }), { state: "live" });
   assert.equal(mailWarning({ ...LIVE, MAIL_BCC: "info@pan-tia.com" }, true), null);
   assert.equal(mailWarning({ ...LIVE, MAIL_BCC: "" }, true), null);
+});
+
+test("送れなかったことをログに残すのは live のときだけ（mock は控えに残すだけで、いつも sent=false になる。#48 の再点検 P3）", () => {
+  assert.equal(mailNotSentWorthLogging(false, "mock"), false);
+  assert.equal(mailNotSentWorthLogging(false, "live"), true);
+  assert.equal(mailNotSentWorthLogging(true, "live"), false);
+  assert.equal(mailNotSentWorthLogging(true, "mock"), false);
 });
