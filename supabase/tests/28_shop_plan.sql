@@ -48,7 +48,7 @@ do $t$
 declare
   adm uuid; app1 uuid; app2 uuid; other uuid; solo uuid; buyer uuid; direct uuid; old_user uuid; chara uuid;
   c1 uuid; c2 uuid; c3 uuid; c6 uuid; oc1 uuid; u uuid;
-  l1 uuid; lo uuid; p1 text; i int; v text; r1 uuid; rb uuid; ru uuid; rl uuid;
+  l1 uuid; lo uuid; p1 text; i int; v text; r1 uuid; rb uuid; ru uuid; rl uuid; rs uuid; rs2 uuid;
 begin
   update public.site_settings set mail_order = true where id;
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -309,6 +309,13 @@ begin
   update auth.users set last_sign_in_at = now() where id = direct;
   perform pg_temp.ng('P18h ログインしたあとはリンクを作らない', null, 'service_role', pg_temp.adm_sql('admin_shop_event', adm::text, direct::text, 'link'), 'bad_state');
   perform pg_temp.ok('P18i メールの変更の記録', null, 'service_role', pg_temp.adm_sql('admin_shop_event', adm::text, direct::text, 'email'));
+  perform pg_temp.eq('P18i2 替える前の記録は shop.email_change_try（替えたとは書かない）', null, 'postgres',
+    format('select string_agg(action, %L order by id) from public.audit_logs where action like %L and target_id = %L', ',', 'shop.email%', direct::text), 'shop.email_change_try');
+  perform pg_temp.ok('P18i3 替えたあとの記録', null, 'service_role', pg_temp.adm_sql('admin_shop_event', adm::text, direct::text, 'email_done'));
+  perform pg_temp.eq('P18i4 替えたあとは shop.email_change', null, 'postgres',
+    format('select string_agg(action, %L order by id) from public.audit_logs where action like %L and target_id = %L', ',', 'shop.email%', direct::text), 'shop.email_change_try,shop.email_change');
+  perform pg_temp.ng('P18i5 申し込んだ店には替えたあとの記録も残さない', null, 'service_role',
+    pg_temp.adm_sql('admin_shop_event', adm::text, app1::text, 'email_done'), 'bad_state');
   perform pg_temp.ng('P18j 知らない種類は断る', null, 'service_role', pg_temp.adm_sql('admin_shop_event', adm::text, direct::text, 'password'), 'bad_request');
   perform pg_temp.ok('P18k 店の情報を直せる', null, 'service_role',
     format('select public.admin_update_shop(%L, %L, %L::jsonb)', adm, direct, '{"name":"新しい店名"}'));
@@ -368,6 +375,35 @@ begin
   perform pg_temp.ng('R06 直接作るときも上限は10まで', null, 'service_role',
     format('select public.admin_create_shop(%L, %L, %L::jsonb, 11)', adm, pg_temp.mkuser('じょうげん', 'seller', 'unsubmitted'),
       '{"name":"運営テスト店","rep_name":"代表","address":"東京都","phone":"0312345678","email":"a@b.cd","payee_name":"テスト"}'), 'bad_request');
+  -- R08 0034 で印だけ付けた出品者が申し込み、却下されたら、admin_set_shop で印を外せる（#48 の点検 P1）。付け直しと、審査中・承認済みの店は今までどおり断る
+  rs := pg_temp.mkuser('しるしのみせ', 'seller');
+  perform pg_temp.run(null, 'service_role', format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, rs));
+  perform pg_temp.run(rs, 'authenticated', pg_temp.apply());
+  perform pg_temp.ng('R08 審査中の店の印は admin_set_shop で外せない', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, false, 0.10, 0.15)', adm, rs), 'bad_state');
+  perform pg_temp.ok('R08b 却下する', null, 'service_role', pg_temp.adm_sql('admin_reject_shop', adm::text, rs::text, '書類が足りません'));
+  perform pg_temp.eq('R08c 申込みの前からの印は、却下しても変えない', null, 'postgres', format('select is_shop::text from public.profiles where id = %L', rs), 'true');
+  perform pg_temp.ok('R08d 却下した人の印は admin_set_shop で外せる', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, false, 0.10, 0.15)', adm, rs));
+  perform pg_temp.eq('R08e 外れて、記録 user.shop_off（個人の率）', null, 'postgres',
+    format('select (select is_shop::text from public.profiles where id = %L) || %L || count(*)::text from public.audit_logs where action = %L and target_id = %L and actor_id = %L',
+      rs, '/', 'user.shop_off', rs::text, adm), 'false/1');
+  perform pg_temp.ng('R08f 却下した人に admin_set_shop で印を付け直せない', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, rs), 'bad_state');
+  rs2 := pg_temp.mkuser('しるしのみせに', 'seller');
+  perform pg_temp.run(null, 'service_role', format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, rs2));
+  perform pg_temp.run(rs2, 'authenticated', pg_temp.apply());
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_approve_shop', adm::text, rs2::text));
+  perform pg_temp.ng('R08g 承認済みの店の印は外せない（取り消しの道へ）', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, false, 0.10, 0.15)', adm, rs2), 'bad_state');
+  perform pg_temp.run(null, 'service_role', pg_temp.adm_sql('admin_revoke_shop', adm::text, rs2::text, '規約違反'));
+  perform pg_temp.ng('R08h 取り消した店（印は外れている）に付け直せない', null, 'service_role',
+    format('select public.admin_set_shop(%L, %L, true, 0.15, 0.10)', adm, rs2), 'bad_state');
+  -- R09 注文の作成は、購入者の profile を for share で読む（承認の for update とぶつけ、承認と注文が並んでも、出品者に替わった人の支払い待ちを残さない。#48 の点検 P2）
+  perform pg_temp.eq('R09 create_checkout は購入者の profile を for share で読む', null, 'postgres',
+    $q$select (pg_get_functiondef('public.create_checkout(uuid,jsonb,text,jsonb)'::regprocedure) ~ 'from public\.profiles where id = p_buyer for share;')::text$q$, 'true');
+  perform pg_temp.eq('R09b 承認は profile を for update で読んでから注文を数える', null, 'postgres',
+    $q$select (pg_get_functiondef('public.admin_approve_shop(uuid,uuid)'::regprocedure) ~ 'from public\.profiles where id = p_shop for update;')::text$q$, 'true');
   -- R07 キャラの auth のユーザーを消しても、年齢・本人確認の記録は消えない（消すこと自体を断る）。最後に置く
   perform pg_temp.ng('R07 キャラのアカウントは消せない（確認の記録を残す）', null, 'postgres',
     format('delete from auth.users where id = %L', c3), 'foreign key');

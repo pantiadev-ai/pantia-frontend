@@ -1,0 +1,31 @@
+/* 店舗プランの操作の記録の文（components/admin/audit-shop.ts）。ログインのメールの変更は、替える前・替えたあと・替えられなかった、の3つを分けて読む（#48 の点検 P2） */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { describeShopAudit } from "../../components/admin/audit-shop.ts";
+
+const make = (icon: string, tone: string, tag: string, text: string) => ({ icon, tone, tag, text });
+const say = (action: string, d: Record<string, unknown> = {}) => describeShopAudit(action, d, "運営さんが", make);
+
+test("替える前の記録は「替えようとした」で、替えたとは書かない", () => {
+  const r = say("shop.email_change_try");
+  assert.ok(r);
+  assert.equal(r.text, "運営さんが店舗のログインのメールアドレスを替えようとしました");
+  assert.doesNotMatch(r.text, /替えました/);
+});
+
+test("替えたあとの記録は「替えました」", () => {
+  const r = say("shop.email_change");
+  assert.ok(r);
+  assert.equal(r.text, "運営さんが店舗のログインのメールアドレスを替えました");
+});
+
+test("替えられなかった記録は、赤で「替えられませんでした」", () => {
+  const r = say("shop.email_change_failed");
+  assert.ok(r);
+  assert.equal(r.tone, "red");
+  assert.equal(r.text, "運営さんが店舗のログインのメールアドレスを替えようとしましたが、替えられませんでした");
+});
+
+test("店舗プランの記録でなければ null", () => {
+  assert.equal(say("order.ship"), null);
+});

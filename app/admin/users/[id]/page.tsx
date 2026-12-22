@@ -124,6 +124,9 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     ...threadRows.map((t) => t.partnerId),
   ]);
   const self = me.id === id;
+  // 店舗プランを却下・取り消した人に、申込みの前（0034）からの店舗の印が残っているときは、印を外すことだけできる（#48 の点検 P1）
+  const markOffOnly =
+    p.is_shop && !!ownShop.data && (ownShop.data.status === "rejected" || ownShop.data.status === "revoked") && !castOf.data && !castOf.error;
   const name = p.nickname || "（名前なし）";
   const isCharacter = character.data !== null;
   // 印・代理登録・管理者の表を読めなかったときは「キャラにする」を出さない（重ねて押させない・本物の売手に出さない）
@@ -322,7 +325,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
             <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
               退会済みの利用者の店舗の印は替えられません。
             </p>
-          ) : ownShop.data || castOf.data || ownShop.error || castOf.error ? (
+          ) : (ownShop.data && !markOffOnly) || castOf.data || ownShop.error || castOf.error ? (
             // 店舗プランの店とキャラの印は、承認・取り消し・直接の作成だけが替える（DB の admin_set_shop も断る）
             <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
               店舗プランの{castOf.data ? "キャラ" : "店舗"}です。店舗の印は、店舗の画面の承認・取り消しで替わります。{" "}
@@ -333,6 +336,12 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
           ) : (
             rates.data && (
               <div className="adm-actions" style={{ marginTop: 12 }}>
+                {markOffOnly && ownShop.data && (
+                  // 申込みの前から付いていた印（0034）は、却下・取り消しでは外れない。外すことだけできる（DB の admin_set_shop。#48 の点検 P1）
+                  <p className="adm-muted" style={{ margin: "0 0 8px", fontSize: 12, flexBasis: "100%" }}>
+                    店舗プランの申込みは{ownShop.data.status === "revoked" ? "承認を取り消し済み" : "お断り済み"}です。申込みの前から付いていた店舗の印は、ここで外せます（付け直しはできません）。
+                  </p>
+                )}
                 <ShopToggle
                   userId={p.id}
                   userName={san(name)}

@@ -251,7 +251,9 @@ function noticeOldEmail(to: string, userId: string): void {
   try {
     after(async () => {
       try {
-        await sendMail(mail);
+        // 送れなかったときも sendMail は投げずに { sent: false } を返す（控えの mail_outbox に理由が残る）
+        const r = await sendMail(mail);
+        if (!r.sent) console.error("[shop] 前のアドレスへの知らせを送れませんでした（控えに理由があります）");
       } catch (e) {
         console.error("[shop] 前のアドレスへの知らせを送れませんでした", e instanceof Error ? e.message : e);
       }
@@ -264,7 +266,9 @@ function noticeOldEmail(to: string, userId: string): void {
 /** 店舗のログインのメールアドレスを替える（運営のアドレスで仮に作った店を、先方のアドレスに替える）。確認のメールは送らない。
    替えられるのは運営が直接作った店（created_via = 'admin'）だけ。申し込んだだけの利用者のアドレスを替えると、
    パスワードの再設定で運営がその人のアカウントに入れてしまう（#48 の点検 P1）。
-   順番: DB の admin_shop_event（email）で確かめて記録を残す → 替える → 替えられなければ email_failed を残す → 前のアドレスへ知らせる */
+   順番: DB の admin_shop_event（email → shop.email_change_try）で確かめて記録を残す → 替える →
+   替えられたら email_done（shop.email_change）、替えられなければ email_failed（shop.email_change_failed）を残す → 前のアドレスへ知らせる。
+   替える前に「替えました」を残すと、替えに失敗しても替えた記録が残るので、3つに分けた（#48 の点検 P2） */
 export async function adminChangeShopEmail(shopId: unknown, email: unknown): Promise<ActionResult> {
   return runAction(async () => {
     const me = await begin();
@@ -297,8 +301,17 @@ export async function adminChangeShopEmail(shopId: unknown, email: unknown): Pro
       console.error("[shop] メールアドレスを替えられませんでした", error.code ?? error.status);
       throw new ActionError("メールアドレスを替えられませんでした。時間をおいて、もう一度お試しください。");
     }
+    // 替え自体は済んでいる。替えたあとの記録が残せなくても、画面は成功のまま返す（替える前の記録 try は残っている）
+    const { error: doneError } = await service.rpc("admin_shop_event", { p_admin: me.id, p_shop: id, p_event: "email_done" });
+    if (doneError) console.error("[shop] メールの変更を記録できませんでした（替えは済んでいます）", dbCode(doneError) ?? doneError.code);
+    // 前のアドレスへの知らせは応答のあとに送る（送れたかは、まだ分からない）
     if (before) noticeOldEmail(before, id);
     refresh(id);
-    return { ok: true, message: "ログインのメールアドレスを替えました。次のログインから新しいアドレスを使います。前のアドレスにも知らせました。" };
+    return {
+      ok: true,
+      message: before
+        ? "ログインのメールアドレスを替えました。次のログインから新しいアドレスを使います。前のアドレスにも知らせを送ります。"
+        : "ログインのメールアドレスを替えました。次のログインから新しいアドレスを使います。",
+    };
   });
 }
