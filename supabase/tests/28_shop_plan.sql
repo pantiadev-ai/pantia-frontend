@@ -280,7 +280,9 @@ begin
   perform pg_temp.ok('P17c 管理者は取り消せる', null, 'service_role', pg_temp.adm_sql('admin_revoke_shop', adm::text, app1::text, '規約違反'));
   perform pg_temp.eq('P17d 取り消すと is_shop が外れる', null, 'postgres', format('select is_shop::text from public.profiles where id = %L', app1), 'false');
   perform pg_temp.eq('P17e 取り消した店は acts_for が false', app1, 'authenticated', format('select public.acts_for(%L)::text', c1), 'false');
-  perform pg_temp.ng('P17f 取り消した店はキャラとして出品できない', app1, 'authenticated', pg_temp.ins_listing(c1), 'row-level security');
+  perform pg_temp.ng('P17f 取り消した店はキャラとして出品できない（下書きも）', app1, 'authenticated', pg_temp.ins_listing(c1, 'draft'), 'row-level security');
+  -- 公開の出品は、取り消した店のキャラの行が読めない（0040 の profiles_read）ので、RLS の前に公開の確かめ（listings_guard）が断る
+  perform pg_temp.ng('P17f2 公開の出品も断る', app1, 'authenticated', pg_temp.ins_listing(c1), 'ERR');
   perform pg_temp.eq('P17g 取り消した店のキャラの商品は公開されない', null, 'anon', format('select count(*)::text from public.listings where id = %L', l1), '0');
   perform pg_temp.eq('P17h キャラのページも出ない（seller_is_public）', null, 'anon', format('select public.seller_is_public(%L)::text', c1), 'false');
   perform pg_temp.eq('P17i 特商法の表記も出さない', null, 'anon', format('select count(*)::text from public.shop_legal(%L)', app1), '0');
