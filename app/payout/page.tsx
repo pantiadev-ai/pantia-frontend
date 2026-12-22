@@ -8,6 +8,7 @@ import { dateJst, last4, num, yen } from "@/lib/format";
 import { PAYOUT_STATUS } from "@/lib/labels";
 import { pendingSales, pendingSalesNote } from "@/lib/pending-sales";
 import { getSettings } from "@/lib/settings";
+import { withSellerMoney } from "@/lib/seller-money";
 import { createClient } from "@/lib/supabase/server";
 import MypageShell from "@/components/mypage/MypageShell";
 import BankAccountForm, { type BankView } from "@/components/mypage/BankAccountForm";
@@ -48,12 +49,14 @@ export default async function PayoutPage() {
       .order("requested_at", { ascending: false })
       .limit(HISTORY_LIMIT),
     // 受け取り待ち：発送済みで、まだ取引が完了していない（売上は完了したときに申請できる額に入る）
-    supabase.from("orders").select("seller_net, shipped_at, delivery").eq("seller_id", viewer.id).eq("status", "shipped"),
+    supabase.from("orders").select("id, shipped_at, delivery, anonymous").eq("seller_id", viewer.id).eq("status", "shipped"),
   ]);
   if (bankRes.error) console.error("[payout] bank", bankRes.error.message);
   if (payoutsRes.error) console.error("[payout] history", payoutsRes.error.message);
   if (shippedRes.error) console.error("[payout] shipped orders", shippedRes.error.message);
-  const pending = shippedRes.error ? null : pendingSales(shippedRes.data ?? [], settings.autoCompleteDays, new Date());
+  // 入金額は表から読まず、出品者の分だけ足す（lib/seller-money.ts。0035 の 13）。読めなければ行ごと出さない
+  const shipped = shippedRes.error ? null : await withSellerMoney(supabase, shippedRes.data ?? []);
+  const pending = shipped ? pendingSales(shipped, settings.autoCompleteDays, new Date()) : null;
 
   const b = bankRes.data;
   const bank: BankView | null = b
@@ -114,7 +117,7 @@ export default async function PayoutPage() {
             <strong>
               受け取り待ち（発送済み）{yen(pending.amount)}（{num(pending.count)}件）
             </strong>
-            ：{pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"))}
+            ：{pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"), (shippedRes.data ?? []).some((o) => o.anonymous))}
           </div>
         )}
         <PayoutRequestForm

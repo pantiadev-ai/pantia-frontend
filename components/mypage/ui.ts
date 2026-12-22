@@ -17,14 +17,15 @@ export function orderStatusClass(status: string | null | undefined): string {
 
 /**
  * 出品者が対応できる付け物（profiles.supported_options）。
- * DB の CHECK（photo・days・same_day・anonymous・letter・request・bundle）に合わせてここで持つ。
+ * DB の CHECK（photo・days・same_day・anonymous・letter・request・bundle）の中から、ここで持つ。
+ * 代理配送（anonymous）は運営の仕組みでどの商品でも選べるので、選択肢に出さない（配送仕様書 2026-12-21。
+ * 前に選んだ値は、保存し直すと落ちる。出すときは lib/listing-options.ts の shownProfileOptions で落とす）。
  * lib/labels.ts の SUPPORTED_OPTIONS と同じ値（こちらは絵文字つき）。値を足すときは両方と DB の CHECK を直す。
  */
 export const PROFILE_OPTIONS = [
   { value: "photo", label: "📸 着用写真" },
   { value: "days", label: "📅 着用日数の相談" },
   { value: "same_day", label: "⚡ 即日発送" },
-  { value: "anonymous", label: "📦 匿名配送" },
   { value: "letter", label: "💌 手紙" },
   { value: "request", label: "🎀 リクエスト対応" },
   { value: "bundle", label: "🛍 まとめ買い" },

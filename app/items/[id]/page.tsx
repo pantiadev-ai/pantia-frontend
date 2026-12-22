@@ -1,6 +1,8 @@
 /* /items/[id] 商品ページ（見本: item_detail.html）。
    出品は利用者の権限（RLS）で読む。読めない（非公開・ブロック・フォロワー限定など）なら 404。
-   値段は DB（quote_listing）の答えだけを出す。買う・カートに入れるは PurchasePanel から server action で。 */
+   値段は DB（quote_listing）の答えだけを出す。買う・カートに入れるは PurchasePanel から server action で。
+   配送仕様書 2026-12-21: 「配送方法と追加料金」を出す（ゆうパック着払い・レターパックライト・代理配送）。名前は「代理配送」。
+   クール便はやめた（文と札を外した）。代理配送はどの商品でも選べる（前の「匿名配送可」の札は外した）。 */
 import "@/styles/item-detail.css";
 import "@/components/catalogue/catalogue.css";
 import type { Metadata } from "next";
@@ -30,10 +32,22 @@ import { avatarImage, listingImage } from "@/lib/storage";
 import { COLORS, MATERIALS, SHIP_ESTIMATES, SIZES, categoryLabel, labelOf } from "@/lib/labels";
 import { dateJst, displayName, excerpt, num, presenceView, ratingAvg, yen } from "@/lib/format";
 import { includedOptionKeys } from "@/lib/listing-options";
+import {
+  ANONYMOUS_FEE_PER_BOX,
+  COD_NOTE,
+  OFFERED_SHIP_METHODS,
+  PROXY_BURDEN_RULE,
+  PROXY_FEE_NAME,
+  PROXY_NAME,
+  boxShipFee,
+  proxyFeeYen,
+  type ShipMethod,
+} from "@/lib/shipping";
 import Gallery from "@/components/catalogue/Gallery";
 import MessageButton from "@/components/catalogue/MessageButton";
 import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
 import PurchasePanel, { type PurchaseMode } from "@/components/catalogue/PurchasePanel";
+import { ProxyDesignationProvider, SellerProxySwitch } from "@/components/catalogue/ProxyDesignation";
 import { categoryIcon, initialOf } from "@/components/catalogue/card-helpers";
 import { payMethods } from "@/components/static/facts";
 import { payNamesText } from "@/lib/pay-text";
@@ -43,6 +57,11 @@ import { itemsHref, parseItemsQuery } from "@/components/catalogue/items-query";
 const RELATED = 8;
 /** 延長できる日数の上限（DB の worn_days の上限と同じ） */
 const MAX_DAYS = 30;
+/** 「配送方法と追加料金」の短い名前（スマホで行に収まるように。無い物は lib/shipping.ts の名前） */
+const SHIP_SHORT: Partial<Record<ShipMethod, string>> = {
+  yupack_cod: "ゆうパック着払い",
+  letterpack_light: "レターパックライト",
+};
 
 export async function generateMetadata({ params }: PageProps<"/items/[id]">): Promise<Metadata> {
   const { id } = await params;
@@ -150,13 +169,15 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
     reserved && <span key="rs" className="badge badge-yellow">⏳ 取引中</span>,
     item.sameDay && <span key="sd" className="badge badge-green">⚡ 即日発送</span>,
     item.optPhoto && <span key="ph" className="badge badge-pk">📸 写真付き</span>,
-    item.anonymousOk && <span key="an" className="badge badge-lilac">📦 匿名配送可</span>,
+    // 出品者の負担の代理配送の印は、購入欄の最新の見積もりにそろえる（開いたあとに出品者が外したら消す）
+    item.anonymousOnly && (
+      <SellerProxySwitch key="an" initial seller={<span className="badge badge-lilac">📦 {PROXY_NAME}（出品者の負担）</span>} />
+    ),
     item.optLetter && <span key="lt" className="badge badge-yellow">💌 手紙同封</span>,
     item.optVideo && <span key="vd" className="badge badge-pk">🎬 動画対応</span>,
     item.optZiplock && <span key="zl" className="badge badge-green">🧴 ジップロック梱包</span>,
     item.optCard && <span key="cd" className="badge badge-yellow">✉️ メッセージカード</span>,
     item.preMessageOk && <span key="pm" className="badge badge-lilac">💬 事前相談OK</span>,
-    item.coolShipping && <span key="cs" className="badge badge-green">❄️ 冷凍便</span>,
     item.followersOnly && <span key="fo" className="badge badge-yellow">🔒 フォロワー限定</span>,
   ].filter(Boolean);
 
@@ -178,6 +199,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
         <span>{item.title}</span>
       </div>
 
+      <ProxyDesignationProvider initial={item.anonymousOnly}>
       <main className="main fade-in">
         {/* 左: 画像・出品者・商品情報 */}
         <div className="cat-detail-left">
@@ -269,10 +291,6 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
               </div>
             ) : null}
             <div className="detail-row">
-              <span className="dl">発送方法</span>
-              <span className="dv">{[item.anonymousOk ? "匿名配送可" : "通常配送", item.coolShipping ? "冷凍便" : ""].filter(Boolean).join(" / ")}</span>
-            </div>
-            <div className="detail-row">
               <span className="dl">発送目安</span>
               <span className="dv green">{shipText}</span>
             </div>
@@ -284,6 +302,33 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
               <span className="dl">出品日</span>
               <span className="dv">{dateJst(item.publishedAt ?? item.createdAt)}</span>
             </div>
+          </div>
+
+          <div className="detail-card" data-testid="ship-fees">
+            <div className="detail-card-title">
+              <span className="icon-pill">🚚</span> 配送方法と追加料金
+            </div>
+            {OFFERED_SHIP_METHODS.map((m) => (
+              <div className="detail-row" key={m.value}>
+                <span className="dl">{SHIP_SHORT[m.value] ?? m.label}</span>
+                <span className="dv">{m.cod ? `${yen(0)}（${COD_NOTE}）` : yen(boxShipFee(m.value, false))}</span>
+              </div>
+            ))}
+            <div className="detail-row">
+              <span className="dl">{PROXY_NAME}</span>
+              <span className="dv">
+                {/* 購入欄の最新の見積もりにそろえる（開いたあとに出品者が「代理配送で送る」を外したら、購入者の負担の額を出す） */}
+                <SellerProxySwitch
+                  initial={item.anonymousOnly}
+                  seller={`この商品は${PROXY_NAME}で届きます（費用は出品者の負担）`}
+                  other={`＋${PROXY_FEE_NAME} ${proxyFeeYen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
+                />
+              </span>
+            </div>
+            <p className="cat-ship-note">
+              ※ {PROXY_BURDEN_RULE}。
+              <SellerProxySwitch initial={item.anonymousOnly} seller="" other={`${PROXY_FEE_NAME}は、${ANONYMOUS_FEE_PER_BOX}。`} />
+            </p>
           </div>
 
           <div className="detail-card">
@@ -315,7 +360,8 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
             extendFee={settings.extendFeePerDay}
             videoFee={settings.videoFee}
             anonymousFee={settings.anonymousFee}
-            supports={{ photo: item.optPhoto, letter: item.optLetter, anonymous: item.anonymousOk, video: item.optVideo }}
+            anonymousOnly={item.anonymousOnly}
+            supports={{ photo: item.optPhoto, letter: item.optLetter, video: item.optVideo }}
             included={includedOptionKeys(item)}
             paidOptions={item.paidOptions}
             initialQuote={quote}
@@ -336,6 +382,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
           <ShopLegalLink sellerId={item.sellerId} />
         </div>
       </main>
+      </ProxyDesignationProvider>
 
       {/* 出品者のレビュー */}
       <div className="cat-section fade-in">

@@ -1,50 +1,59 @@
 /* /orders/<id> 注文の詳細（見本なし。pg-app の型）。見られるのは購入者と出品者だけ（RLS）。
-   お届け先: 購入者は自分の分。出品者は匿名配送でなければ発送まで（RLS）、匿名配送なら運営の転送先（service_role で読む）。
+   お届け先: 購入者は自分の分。出品者は代理配送でなければ発送まで（RLS）、代理配送なら運営の送り先（service_role で読む）。
    入金前（pending）の注文も出品者に見せる（先方の声 ㊳ 2026-12-04。振込の「入金待ち」のお知らせのリンク先）。
    出すのは商品・選ばれたオプション・金額の内訳・売上になる額と「発送しないで」の帯だけ。
    購入者の名前・お届け先・メッセージ・発送の操作は、入金のあとだけ。
    郵便局留め（0030）: 出品者には自宅住所ではなく「局の住所・〇〇郵便局留・購入者の氏名」を出す（受取先がそのまま order_addresses に入っている）。
-   配送方法と送料は入金前から両方に見せる。送料の行き先は注文に写した shipping_fee_to で書き分ける。
-   匿名配送の料金も送料と同じく箱に1回（0032）。料金の付いていない注文には「同じ箱の注文で払い済み」と出す。
+   配送方法と送料は入金前から両方に見せる。金額の内訳は components/commerce/OrderMoney（購入者と出品者で分ける。配送仕様書 2026-12-21）。
+   代理配送料も送料と同じく箱に1回（0032）。料金の付いていない注文には「同じ箱の注文で払い済み」と出す。
    出品者の取り消しで料金が同じ箱の注文へ移るときは、確認の文に移る額と実際の返金の額を出す（lib/shipping.ts の boxFeeMove）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import "@/styles/app.css";
 import { BuyerReceive, ContactButton, ReviewForm, SellerActions } from "@/components/commerce/OrderActions";
 import PendingGroupActions from "@/components/commerce/PendingGroupActions";
+import ProxyReshipStatus from "@/components/commerce/ProxyReshipStatus";
 import { publicNames } from "@/components/mypage/data";
 import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
+import OrderMoney from "@/components/commerce/OrderMoney";
 import { requireViewer } from "@/lib/auth";
-import { cancelReasonLabel, optionLabels, ORDER_COLUMNS, orderExtras } from "@/lib/commerce";
+import { cancelReasonLabel, optionLabels, ORDER_COLUMNS } from "@/lib/commerce";
 import { dateTimeJst, displayName, maskName, orderNo, stars, yen } from "@/lib/format";
-import { CARRIERS, labelOf, ORDER_STATUS, PAYMENT_METHODS } from "@/lib/labels";
+import { CARRIERS, labelOf, ORDER_STATUS } from "@/lib/labels";
 import { refreshGroupForBuyer, resumeUrlForBuyer } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
-import { operatorShipping, type ShippingFeeTo } from "@/lib/price-estimate";
 import { getSettings } from "@/lib/settings";
 import {
   autoCompleteDaysFor,
-  boxFeeMove,
-  boxFeeMoveText,
   boxOrderOf,
+  sellerCancelPlan,
   POST_OFFICE_NOTES,
   postOfficeLabel,
-  SELLER_POST_OFFICE_NOTE,
+  PROXY_FEE_NAME,
+  PROXY_NAME,
+  sellerPostOfficeNote,
+  sellerProxyNote,
   shipMethodOf,
 } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { sellerMoneyFor, withSellerMoney } from "@/lib/seller-money";
 
 export const metadata: Metadata = { title: "注文の詳細", robots: { index: false } };
 
-async function readOrder(id: string) {
-  const { data, error } = await (await createClient()).from("orders").select(ORDER_COLUMNS).eq("id", id).maybeSingle();
+async function readOrder(id: string, viewerId: string) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("orders").select(ORDER_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
-  return data;
+  if (!data) return null;
+  // 出品者の手数料の率・手数料・入金額は表から読まない（0035 の 13）。呼ぶのは見ている人が出品者のときだけ。購入者は 0 で埋め、
+  // この関数が落ちても購入者の画面（支払いの再開・受け取り）は開ける（4回目の再点検 P2）
+  const row = await sellerMoneyFor(supabase, data, viewerId);
+  if (!row) throw new Error("seller money");
+  return row;
 }
 
 export default async function OrderDetailPage({ params }: PageProps<"/orders/[id]">) {
@@ -52,7 +61,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   if (!isUuid(id)) notFound();
   const viewer = await requireViewer(`/orders/${id}`);
 
-  let order = await readOrder(id);
+  let order = await readOrder(id, viewer.id);
   if (!order) notFound();
   const isBuyer = order.buyer_id === viewer.id;
   const isSeller = order.seller_id === viewer.id;
@@ -64,7 +73,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   let resume: string | null = null;
   if (isBuyer && order.status === "pending") {
     await refreshGroupForBuyer(order.group_id, viewer.id);
-    order = (await readOrder(id)) ?? order;
+    order = (await readOrder(id, viewer.id)) ?? order;
     if (order.status === "pending") resume = await resumeUrlForBuyer(order.group_id, viewer.id);
   }
 
@@ -82,28 +91,30 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
           .eq("order_id", id)
           .maybeSingle(),
     supabase.from("reviews").select("rating, body, created_at").eq("order_id", id).maybeSingle(),
-    // 同じ箱で届く注文（同じ購入・同じ出品者・同じ匿名配送か。0030）。RLS で当事者の分だけ
+    // 同じ箱で届く注文（同じ購入・同じ出品者・同じ代理配送か。0030）。RLS で当事者の分だけ
     supabase
       .from("orders")
-      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee")
+      .select("id, order_no, title, status, anonymous, anonymous_fee, shipping_fee, shipping_fee_operator, shipping_fee_to")
       .eq("shipment_id", order.shipment_id)
       .neq("id", id)
       .order("order_no"),
   ]);
   if (boxRes.error) console.error("[orders] box", boxRes.error.message);
+  // 取り消しの確認に出す入金額・出品者の負担は出品者だけが読む（購入者には要らない）。読めなければ null
+  const boxMoney = isSeller && !boxRes.error ? await withSellerMoney(supabase, boxRes.data ?? []) : null;
   const box = boxRes.data ?? [];
-  // 同じ箱のほかの注文が匿名配送の料金を払っている（この注文は ¥0。0032）
+  // 同じ箱のほかの注文が代理配送料を払っている（この注文は ¥0。0032）
   const anonPaidInBox = order.anonymous && order.anonymous_fee === 0 && box.some((b) => b.anonymous_fee > 0);
-  // 出品者が取り消すと、箱の料金（送料・匿名配送の料金）が同じ箱の注文へ移るか（DB の box_fee_target・box_fee_give と同じ決まり）
-  const cancelMove = boxFeeMove(boxOrderOf(order), box.map(boxOrderOf));
-  const cancelNote = cancelMove ? boxFeeMoveText(cancelMove, order.total - cancelMove.shipping - cancelMove.anonymous) : null;
+  // 出品者が取り消すと、箱の料金（送料・代理配送料・出品者の負担）が同じ箱の注文へ移るか（DB の box_fee_target・box_fee_give と
+  // 同じ決まり）。同じ箱の注文の入金額を読めなかったときは、入金額 0 として誤った額を出さず、取り消しを止める
+  const cancelPlan = sellerCancelPlan(boxOrderOf(order), boxMoney ? boxMoney.map(boxOrderOf) : null, order.total);
   // まとめて進められる、同じ箱のほかの注文（準備は支払い済みだけ、発送は支払い済み・準備中）
   const boxOthers = box.filter((b) => (order.status === "paid" ? b.status === "paid" : b.status === "paid" || b.status === "preparing")).length;
   if (addressRes.error) console.error("[orders] address", addressRes.error.message);
   const address = addressRes.data;
   const review = reviewRes.data;
 
-  // 匿名配送の出品者には、運営の転送先だけを見せる（購入者の住所は見せない）
+  // 代理配送の出品者には、運営の送り先だけを見せる（購入者の氏名・住所は見せない）
   let forwarding: string | null = null;
   if (isSeller && order.anonymous && (order.status === "paid" || order.status === "preparing")) {
     const { data } = await createServiceClient().from("site_settings").select("forwarding_address").limit(1).maybeSingle();
@@ -114,9 +125,9 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   const otherName = otherId ? (isBuyer ? displayName(names.get(otherId)) : maskName(names.get(otherId))) : "退会したユーザー";
   const img = listingImage(order.image_path);
   const opts = optionLabels(order.options);
-  const extras = orderExtras(order.options);
   const ship = shipMethodOf(order.ship_method);
-  const shipTo = order.shipping_fee_to as ShippingFeeTo;
+  // 代理配送の注文の、出品者への一言（配送方法と負担から。運営の送り先へどう送るか）
+  const proxyNote = sellerProxyNote(order.ship_method, order.anonymous, order.anonymous_by === "seller" ? "seller" : "buyer");
   const postOffice = address?.delivery === "post_office";
   // 郵便局留めは発送から14日（局の保管の間に完了させない。0031）
   const autoDays = autoCompleteDaysFor(order.delivery, settings.autoCompleteDays);
@@ -191,88 +202,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                   {opts.length > 0 && <div className="muted">{opts.join("・")}</div>}
                 </div>
               </div>
-              <dl className="kv">
-                <dt>商品</dt>
-                <dd>{yen(order.base_price)}</dd>
-                {order.worn_surcharge > 0 && (
-                  <>
-                    <dt>着用の延長</dt>
-                    <dd>{yen(order.worn_surcharge)}</dd>
-                  </>
-                )}
-                {order.video_fee > 0 && (
-                  <>
-                    <dt>動画</dt>
-                    <dd>{yen(order.video_fee)}</dd>
-                  </>
-                )}
-                {order.anonymous_fee > 0 && (
-                  <>
-                    <dt>匿名配送</dt>
-                    <dd>{yen(order.anonymous_fee)}</dd>
-                  </>
-                )}
-                {anonPaidInBox && (
-                  <>
-                    <dt>匿名配送</dt>
-                    <dd>{yen(0)}（同じ箱の注文で払い済み）</dd>
-                  </>
-                )}
-                {extras.map((x) => (
-                  <Fragment key={x.id}>
-                    <dt>{x.name}</dt>
-                    <dd>{yen(x.price)}</dd>
-                  </Fragment>
-                ))}
-                {ship && (
-                  <>
-                    <dt>送料（{ship.label}）</dt>
-                    <dd>
-                      {ship.cod
-                        ? "着払い（受け取りのときに払う）"
-                        : order.shipping_fee === 0 && box.length > 0
-                          ? `${yen(0)}（同じ箱の注文で払い済み）`
-                          : yen(order.shipping_fee)}
-                    </dd>
-                  </>
-                )}
-                <dt>合計（税込）</dt>
-                <dd className="strong">{yen(order.total)}</dd>
-                {/* 匿名配送の料金は運営が受け取り、転送に使う（手数料と売上の計算に入らない）。合計から引いて売上になる額に合うように出す */}
-                {isSeller && order.anonymous_fee > 0 && (
-                  <>
-                    <dt>匿名配送の料金（運営が受け取ります）</dt>
-                    <dd>−{yen(order.anonymous_fee)}</dd>
-                  </>
-                )}
-                {/* 送料の行き先が運営のときだけ（行き先は出品者に決定 2026-12-20 社長。売上になる額にそのまま入るので、今は出ない） */}
-                {isSeller && operatorShipping(order.shipping_fee, shipTo) > 0 && (
-                  <>
-                    <dt>送料（運営が受け取ります）</dt>
-                    <dd>−{yen(operatorShipping(order.shipping_fee, shipTo))}</dd>
-                  </>
-                )}
-                {isSeller && (
-                  <>
-                    <dt>販売手数料</dt>
-                    <dd>−{yen(order.fee)}</dd>
-                    <dt>売上になる額</dt>
-                    <dd className="strong">{yen(order.seller_net)}</dd>
-                  </>
-                )}
-                {isBuyer && (
-                  <>
-                    <dt>お支払い方法</dt>
-                    <dd>{labelOf(PAYMENT_METHODS, order.payment_method)}</dd>
-                  </>
-                )}
-              </dl>
-              {isSeller && order.shipping_fee > 0 && shipTo !== "operator" && (
-                <p className="hint">
-                  送料 {yen(order.shipping_fee)} は売上になる額に入っています
-                  {shipTo === "seller_fee" ? "（販売手数料の計算にも入ります）" : "（販売手数料はかかりません）"}。
-                </p>
-              )}
+              <OrderMoney order={order} as={isSeller ? "seller" : "buyer"} boxed={box.length > 0} proxyPaidInBox={anonPaidInBox} />
             </section>
 
             <section className="card">
@@ -326,14 +256,17 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 status={order.status}
                 defaultCarrier={ship?.carrier}
                 boxOthers={boxOthers}
-                cancelNote={cancelNote}
+                cancelNote={cancelPlan.note}
+                cancelBlocked={cancelPlan.blocked}
+                cancelShown={cancelPlan.shown}
               />
             )}
             {box.length > 0 && (
               <section className="card" data-testid="box-orders">
                 <h2 className="section-title">同じ箱で届く注文</h2>
                 <p className="hint">
-                  同じ出品者の商品は、1つの箱でまとめて届きます。送料{order.anonymous ? "と匿名配送の料金" : ""}
+                  同じ出品者の商品は、1つの箱でまとめて届きます。送料
+                  {order.anonymous ? (order.anonymous_by === "seller" ? `と${PROXY_NAME}の費用` : `と${PROXY_FEE_NAME}`) : ""}
                   は箱に1回で、箱のうち料金の付いた注文1件に入っています（取り消しがあると、取引中の残りの注文へ移ります）。
                 </p>
                 <ul>
@@ -348,7 +281,9 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 </ul>
               </section>
             )}
-            {isBuyer && order.status === "shipped" && <BuyerReceive orderId={order.id} autoCompleteNote={autoNote} />}
+            {/* 代理配送は運営からの再発送の欄と受け取り（再発送のあと）を部品に任せる（0036）。出品者には出さない */}
+            {isBuyer && order.anonymous && <ProxyReshipStatus order={order} autoCompleteDays={settings.autoCompleteDays} />}
+            {isBuyer && !order.anonymous && order.status === "shipped" && <BuyerReceive orderId={order.id} autoCompleteNote={autoNote} />}
             {isBuyer && order.status === "completed" && !review && <ReviewForm orderId={order.id} />}
             {review && (
               <section className="card">
@@ -383,24 +318,27 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                   {ship && (
                     <p className="sub" data-testid="ship-method">
                       配送方法：{ship.label}
-                      {isSeller && ship.cod && "。送料着払いで発送してください（購入者が受け取りのときに払います）。"}
-                      {isSeller && !ship.cod && order.shipping_fee > 0 && `。送料 ${yen(order.shipping_fee)} は購入者が払い済みです。`}
-                      {isSeller && !ship.cod && order.shipping_fee === 0 && box.length > 0 && "。送料は同じ箱の注文で払い済みです。"}
+                      {/* 代理配送の送り方（運営の送り先へ）は下の一言（sellerProxyNote）で出す */}
+                      {isSeller && !order.anonymous && ship.cod && "。送料着払いで発送してください（購入者が受け取りのときに払います）。"}
+                      {isSeller && !order.anonymous && !ship.cod && order.shipping_fee > 0 && `。送料 ${yen(order.shipping_fee)} は購入者が払い済みです。`}
+                      {isSeller && !order.anonymous && !ship.cod && order.shipping_fee === 0 && box.length > 0 && "。送料は同じ箱の注文で払い済みです。"}
                     </p>
                   )}
                   {forwarding ? (
                     <>
-                      <p className="notice">匿名配送の注文です。下の運営の転送先へ発送してください。購入者の住所はお知らせしません。</p>
+                      <p className="notice" data-testid="proxy-note">
+                        {PROXY_NAME}の注文です。{proxyNote ?? "運営の送り先へ発送してください。"}送り先は下のとおりです（購入者の氏名・住所はお知らせしません）。
+                      </p>
                       <p style={{ whiteSpace: "pre-wrap" }}>{forwarding}</p>
                     </>
                   ) : isSeller && order.anonymous && (order.status === "paid" || order.status === "preparing") ? (
-                    <p className="notice warn">匿名配送の転送先を準備中です。運営からのお知らせをお待ちください。</p>
+                    <p className="notice warn">{PROXY_NAME}の送り先を準備中です。運営からのお知らせをお待ちください。</p>
                   ) : address ? (
                     <>
-                      {isBuyer && order.anonymous && <p className="hint">匿名配送です。出品者にこの住所は伝わりません。</p>}
+                      {isBuyer && order.anonymous && <p className="hint">{PROXY_NAME}です。出品者にこの住所は伝わりません。</p>}
                       {postOffice && isSeller && (
                         <p className="notice" role="note">
-                          郵便局留めの注文です。{SELLER_POST_OFFICE_NOTE}
+                          郵便局留めの注文です。{sellerPostOfficeNote(order.ship_method)}
                           宛先は、下の郵便局の住所・「{postOfficeLabel(address.post_office)}」・購入者の氏名です（購入者の自宅の住所はお知らせしません）。
                         </p>
                       )}

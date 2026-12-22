@@ -179,18 +179,21 @@ export type Database = {
           added_at: string
           listing_id: string
           options: Json
+          shown_proxy: string | null
           user_id: string
         }
         Insert: {
           added_at?: string
           listing_id: string
           options?: Json
+          shown_proxy?: string | null
           user_id?: string
         }
         Update: {
           added_at?: string
           listing_id?: string
           options?: Json
+          shown_proxy?: string | null
           user_id?: string
         }
         Relationships: [
@@ -577,6 +580,7 @@ export type Database = {
       listings: {
         Row: {
           anonymous_ok: boolean
+          anonymous_only: boolean
           category: string | null
           color: string | null
           cool_shipping: boolean
@@ -614,6 +618,7 @@ export type Database = {
         }
         Insert: {
           anonymous_ok?: boolean
+          anonymous_only?: boolean
           category?: string | null
           color?: string | null
           cool_shipping?: boolean
@@ -651,6 +656,7 @@ export type Database = {
         }
         Update: {
           anonymous_ok?: boolean
+          anonymous_only?: boolean
           category?: string | null
           color?: string | null
           cool_shipping?: boolean
@@ -1042,6 +1048,9 @@ export type Database = {
           shipped_at: string | null
           shipping_fee: number
           shipping_fee_to: string
+          shipping_fee_operator: number
+          anonymous_by: string | null
+          seller_charge: number
           single_stock: boolean
           status: string
           subtotal: number
@@ -1090,6 +1099,9 @@ export type Database = {
           shipped_at?: string | null
           shipping_fee?: number
           shipping_fee_to?: string
+          shipping_fee_operator?: number
+          anonymous_by?: string | null
+          seller_charge?: number
           single_stock: boolean
           status?: string
           subtotal: number
@@ -1138,6 +1150,9 @@ export type Database = {
           shipped_at?: string | null
           shipping_fee?: number
           shipping_fee_to?: string
+          shipping_fee_operator?: number
+          anonymous_by?: string | null
+          seller_charge?: number
           single_stock?: boolean
           status?: string
           subtotal?: number
@@ -1353,6 +1368,8 @@ export type Database = {
           status: string
           tags: string[]
           updated_at: string
+          video_path: string | null
+          video_poster_path: string | null
         }
         Insert: {
           author_id?: string
@@ -1369,6 +1386,8 @@ export type Database = {
           status?: string
           tags?: string[]
           updated_at?: string
+          video_path?: string | null
+          video_poster_path?: string | null
         }
         Update: {
           author_id?: string
@@ -1385,6 +1404,8 @@ export type Database = {
           status?: string
           tags?: string[]
           updated_at?: string
+          video_path?: string | null
+          video_poster_path?: string | null
         }
         Relationships: [
           {
@@ -1550,6 +1571,83 @@ export type Database = {
             foreignKeyName: "proxy_registrations_user_id_fkey"
             columns: ["user_id"]
             isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      proxy_reships: {
+        Row: {
+          arrived_at: string | null
+          arrived_by: string | null
+          buyer_id: string
+          carrier: string | null
+          check_note: string
+          created_at: string
+          legacy: boolean
+          order_id: string
+          reshipped_at: string | null
+          reshipped_by: string | null
+          shipment_id: string
+          tracking_no: string | null
+          updated_at: string
+        }
+        Insert: {
+          arrived_at?: string | null
+          arrived_by?: string | null
+          buyer_id: string
+          carrier?: string | null
+          check_note?: string
+          created_at?: string
+          legacy?: boolean
+          order_id: string
+          reshipped_at?: string | null
+          reshipped_by?: string | null
+          shipment_id: string
+          tracking_no?: string | null
+          updated_at?: string
+        }
+        Update: {
+          arrived_at?: string | null
+          arrived_by?: string | null
+          buyer_id?: string
+          carrier?: string | null
+          check_note?: string
+          created_at?: string
+          legacy?: boolean
+          order_id?: string
+          reshipped_at?: string | null
+          reshipped_by?: string | null
+          shipment_id?: string
+          tracking_no?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "proxy_reships_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_buyer_id_fkey"
+            columns: ["buyer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_arrived_by_fkey"
+            columns: ["arrived_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "proxy_reships_reshipped_by_fkey"
+            columns: ["reshipped_by"]
+            isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
@@ -1992,6 +2090,7 @@ export type Database = {
       }
       site_settings: {
         Row: {
+          admin_mail_to: string
           anonymous_fee: number
           auto_complete_days: number
           banned_words: string[]
@@ -2021,6 +2120,7 @@ export type Database = {
           video_fee: number
         }
         Insert: {
+          admin_mail_to?: string
           anonymous_fee?: number
           auto_complete_days?: number
           banned_words?: string[]
@@ -2050,6 +2150,7 @@ export type Database = {
           video_fee?: number
         }
         Update: {
+          admin_mail_to?: string
           anonymous_fee?: number
           auto_complete_days?: number
           banned_words?: string[]
@@ -2213,6 +2314,10 @@ export type Database = {
         Args: { p_admin: string; p_order: string; p_reason: string }
         Returns: Json
       }
+      admin_cancel_order_shown: {
+        Args: { p_admin: string; p_order: string; p_reason: string; p_shown: Json }
+        Returns: Json
+      }
       admin_character_bank: {
         Args: { p_admin: string; p_user: string }
         Returns: Json
@@ -2233,8 +2338,24 @@ export type Database = {
         Args: { p_admin: string; p_publish: boolean; p_row: Json; p_seller: string }
         Returns: string
       }
+      admin_create_character_post: {
+        Args: {
+          p_admin: string
+          p_author: string
+          p_body: string
+          p_image_paths: string[]
+          p_listing: string | null
+          p_poster_path: string | null
+          p_video_path: string | null
+        }
+        Returns: string
+      }
       admin_dashboard: {
         Args: { p_admin: string; p_months?: number }
+        Returns: Json
+      }
+      admin_delete_character_post: {
+        Args: { p_admin: string; p_post: string; p_reason: string }
         Returns: Json
       }
       admin_kyc_allow_resubmit: {
@@ -2311,13 +2432,34 @@ export type Database = {
         Args: { p_admin: string; p_kind: string; p_position: number; p_target: string }
         Returns: undefined
       }
+      admin_proxy_address: {
+        Args: { p_admin: string; p_order: string }
+        Returns: Json
+      }
+      admin_proxy_arrived: {
+        Args: { p_admin: string; p_note: string; p_order: string }
+        Returns: Json
+      }
       admin_proxy_link_issued: {
         Args: { p_admin: string; p_user: string }
         Returns: number
       }
+      admin_proxy_orders: {
+        Args: { p_admin: string; p_page: number; p_state: string }
+        Returns: Json
+      }
       admin_proxy_register: {
         Args: { p_admin: string; p_note: string; p_user: string }
         Returns: undefined
+      }
+      admin_proxy_reship: {
+        Args: {
+          p_admin: string
+          p_carrier: string
+          p_order: string
+          p_tracking: string
+        }
+        Returns: Json
       }
       admin_report_update: {
         Args: {
@@ -2339,6 +2481,10 @@ export type Database = {
           p_reason: string
           p_req: string
         }
+        Returns: undefined
+      }
+      admin_set_admin_mail_to: {
+        Args: { p_admin: string; p_to: string }
         Returns: undefined
       }
       admin_set_listing_published_at: {
@@ -2364,7 +2510,13 @@ export type Database = {
         Returns: undefined
       }
       admin_set_shop: {
-        Args: { p_admin: string; p_is_shop: boolean; p_user: string }
+        Args: {
+          p_admin: string
+          p_from: number
+          p_is_shop: boolean
+          p_to: number
+          p_user: string
+        }
         Returns: undefined
       }
       admin_set_user_status: {
@@ -2467,6 +2619,17 @@ export type Database = {
       character_mark_password_set: { Args: { p_user: string }; Returns: boolean }
       admin_user_balance: { Args: { p_admin: string; p_user: string }; Returns: number }
       delete_my_listing: { Args: { p_listing: string }; Returns: undefined }
+      claim_admin_mail_batch: {
+        Args: { p_limit?: number }
+        Returns: {
+          body: string
+          id: number
+          kind: string
+          link: string | null
+          subject: string
+          to_address: string
+        }[]
+      }
       claim_mail_batch: {
         Args: { p_limit?: number }
         Returns: {
@@ -2489,6 +2652,16 @@ export type Database = {
           p_method: string
         }
         Returns: Json
+      }
+      enqueue_admin_mail: {
+        Args: {
+          p_body: string
+          p_dedupe_key?: string
+          p_kind: string
+          p_link?: string
+          p_subject: string
+        }
+        Returns: boolean
       }
       ensure_thread: {
         Args: { p_buyer: string; p_seller: string }
@@ -2656,10 +2829,19 @@ export type Database = {
         Args: { p_pinned: boolean; p_post: string }
         Returns: undefined
       }
+      post_media_orphans: {
+        Args: { p_limit: number }
+        Returns: Json
+      }
+      post_media_retire: {
+        Args: { p_author: string; p_images: string[]; p_videos: string[] }
+        Returns: Json
+      }
       post_review: {
         Args: { p_body: string; p_order: string; p_rating: number }
         Returns: string
       }
+      post_video_stored: { Args: { p_path: string }; Returns: boolean }
       post_system_message: {
         Args: {
           p_body: string
@@ -2700,6 +2882,10 @@ export type Database = {
         Args: { p_order: string; p_reason: string }
         Returns: undefined
       }
+      seller_cancel_order_shown: {
+        Args: { p_order: string; p_reason: string; p_shown: Json }
+        Returns: undefined
+      }
       seller_fee_rate: { Args: { p_seller: string }; Returns: number }
       seller_is_public: { Args: { p_uid: string }; Returns: boolean }
       seller_listing_option_flags: {
@@ -2713,6 +2899,16 @@ export type Database = {
           opt_video: boolean
           opt_ziplock: boolean
           same_day: boolean
+        }[]
+      }
+      seller_order_money: {
+        Args: { p_ids: string[] }
+        Returns: {
+          fee: number
+          fee_rate: number
+          id: string
+          seller_charge: number
+          seller_net: number
         }[]
       }
       seller_stats: { Args: { p_period?: string }; Returns: Json }

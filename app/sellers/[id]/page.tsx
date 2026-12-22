@@ -26,16 +26,19 @@ import {
 } from "@/lib/catalogue";
 import { optionLabel, sellerOptionKeys } from "@/lib/listing-options";
 import { isUuid } from "@/lib/search";
-import { avatarImage, postImage } from "@/lib/storage";
+import { avatarImage, postImage, postVideo } from "@/lib/storage";
+import PostVideo from "@/components/posts/PostVideo";
 import { BODY_TYPES, SHIP_ESTIMATES, labelOf } from "@/lib/labels";
 import { dateJst, displayName, excerpt, num, presenceView, ratingAvg, relTime } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
+import { SHIP_SUMMARY } from "@/lib/shipping";
 import ItemCard from "@/components/catalogue/ItemCard";
 import MessageButton from "@/components/catalogue/MessageButton";
 import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
 import Pager from "@/components/catalogue/Pager";
 import ProfilePhotos from "@/components/catalogue/ProfilePhotos";
 import HeadPhoto from "@/components/catalogue/HeadPhoto";
+import AvatarPhoto from "@/components/catalogue/AvatarPhoto";
 import SellerTabs, { type SellerTab } from "@/components/catalogue/SellerTabs";
 import { categoryIcon, initialOf, metaLine } from "@/components/catalogue/card-helpers";
 
@@ -126,6 +129,12 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
     avatar ? { src: avatar, alt: `${name}のアイコン` } : null,
   ].filter((p): p is { src: string; alt: string } => !!p);
   const photos = seller.photoPaths.map((p) => avatarImage(p)).filter((u): u is string => !!u);
+  // アイコンの丸を押したときの窓の並び: カバー・アイコン・プロフィール写真。アイコンの位置から開く
+  // （社長「キャラごとのページの画像表示に関して、アイコンの画像をタッチしたら大きく表示されるようにしてほしい」2026-12-21）
+  const viewerPhotos = [...headPhotos, ...photos.map((src, i) => ({ src, alt: `${name}の写真 ${i + 1}` }))];
+  // アイコンの位置は並びを作る順で決める（カバーの次、無ければ先頭）。画像の URL で探すと、
+  // カバーとアイコンが同じ画像の人でカバーの位置から開いていた（#42 の点検 P3）
+  const avatarAt = avatar ? (cover ? 1 : 0) : -1;
   const online = pv.isOnline(seller.lastSeenAt);
   // 一度もログインしていない人（代理登録など）は空になる。空の札は出さず、表では「—」にする
   const lastSeen = pv.presence(seller.lastSeenAt);
@@ -225,6 +234,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
         <div className="tweet-list">
           {posts.posts.map((p) => {
             const imgs = p.imagePaths.map((x) => postImage(x)).filter((u): u is string => !!u);
+            const video = postVideo(p.videoPath);
             return (
               <div className="tweet-item" key={p.id}>
                 <div className="tweet-item-header">
@@ -246,6 +256,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
                     ))}
                   </div>
                 ) : null}
+                {video ? <PostVideo url={video} posterUrl={postImage(p.posterPath)} /> : null}
                 <div className="tweet-item-footer">
                   <LikeButton
                     id={p.id}
@@ -328,7 +339,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
         <aside className="sidebar">
           <div className="profile-card">
             <div className="avatar-wrap">
-              <div className="profile-avatar">{avatar ? <img src={avatar} alt="" /> : initialOf(seller.publicName)}</div>
+              <AvatarPhoto photos={viewerPhotos} at={avatarAt} name={name} fallback={initialOf(seller.publicName)} />
               {online ? <div className="online-badge" title="オンライン" /> : null}
             </div>
             <h1 className="profile-name">{name}</h1>
@@ -423,7 +434,7 @@ export default async function SellerProfilePage({ params, searchParams }: PagePr
             </div>
             <div className="info-row">
               <span className="info-label">配送方法</span>
-              <span className="info-val">{seller.supportedOptions.includes("anonymous") ? "匿名配送対応" : "通常配送"}</span>
+              <span className="info-val">{SHIP_SUMMARY}</span>
             </div>
           </div>
 

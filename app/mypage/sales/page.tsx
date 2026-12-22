@@ -1,12 +1,16 @@
-/* 売上（見本 panel-sales）。数字・振込できる残高・受けた注文・取引と振込の履歴。出品者だけ */
+/* 売上（見本 panel-sales）。数字・振込できる残高・受けた注文・取引と振込の履歴。出品者だけ。
+   受けた注文の右の額は購入者が払った額（先方の声 ㊳）。その下に1件ごとの内訳（商品代金・販売手数料・足す送料・代理配送の負担・
+   入金額。lib/order-money.ts の salesBreakdown。配送仕様書 2026-12-21）を1行で出す。取り消した注文には出さない */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireViewer } from "@/lib/auth";
 import { dateJst, maskName, num, yen } from "@/lib/format";
 import { LEDGER_KINDS } from "@/lib/labels";
+import { salesBreakdown } from "@/lib/order-money";
 import { pendingSales, pendingSalesNote } from "@/lib/pending-sales";
 import { getSettings } from "@/lib/settings";
+import { sellerMoneyMap, SELLER_MONEY_UNREAD, withSellerMoney } from "@/lib/seller-money";
 import { createClient } from "@/lib/supabase/server";
 import MypageShell from "@/components/mypage/MypageShell";
 import OrderRow from "@/components/mypage/OrderRow";
@@ -37,7 +41,9 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
   // 支払い待ち（pending）は、まだ注文として確定していないので出さない
   let ordersQuery = supabase
     .from("orders")
-    .select("id, title, image_path, total, status, created_at, buyer_id")
+    .select(
+      "id, title, image_path, total, status, created_at, buyer_id, base_price, subtotal, anonymous, anonymous_fee, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, ship_method",
+    )
     .eq("seller_id", viewer.id);
   if (tab === "open") ordersQuery = ordersQuery.in("status", ["paid", "preparing"]);
   else if (tab === "all") ordersQuery = ordersQuery.neq("status", "pending");
@@ -50,14 +56,25 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
     ordersQuery.order("created_at", { ascending: false }).limit(ORDER_LIMIT),
     supabase.rpc("my_ledger", { p_limit: LEDGER_LIMIT }),
     // 受け取り待ち：発送済みで、まだ取引が完了していない（売上は完了したときに申請できる額に入る）
-    supabase.from("orders").select("seller_net, shipped_at, delivery").eq("seller_id", viewer.id).eq("status", "shipped"),
+    supabase.from("orders").select("id, shipped_at, delivery, anonymous").eq("seller_id", viewer.id).eq("status", "shipped"),
   ]);
   if (ordersRes.error) console.error("[mypage] sales orders", ordersRes.error.message);
   if (ledgerRes.error) console.error("[mypage] ledger", ledgerRes.error.message);
   if (shippedRes.error) console.error("[mypage] shipped orders", shippedRes.error.message);
-  // 読めなかったときは ¥0 と出さず、行ごと出さない
-  const pending = shippedRes.error ? null : pendingSales(shippedRes.data ?? [], settings.autoCompleteDays, new Date());
+  // 手数料の率・手数料・入金額は表から読まず、出品者の分だけ足す（lib/seller-money.ts。0035 の 13）
+  const [shipped, money] = await Promise.all([
+    shippedRes.error ? null : withSellerMoney(supabase, shippedRes.data ?? []),
+    sellerMoneyMap(supabase, ordersRes.data ?? []),
+  ]);
+  // 受け取り待ちは、読めなかったときは ¥0 と出さず、行ごと出さない
+  const pending = shipped ? pendingSales(shipped, settings.autoCompleteDays, new Date()) : null;
+  // 受けた注文は、額を読めなくても一覧を残す（消すと「まだ注文はありません」と出て発送が漏れる）。内訳の代わりに一言を出す
   const orders = ordersRes.data ?? [];
+  const detailOf = (o: (typeof orders)[number]) => {
+    if (o.status === "cancelled") return undefined;
+    const m = money?.get(o.id);
+    return m ? salesBreakdown({ ...o, ...m }) : SELLER_MONEY_UNREAD;
+  };
   const ledger = ledgerRes.data ?? [];
   const buyers = await publicNames(orders.map((o) => o.buyer_id));
 
@@ -96,7 +113,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
               受け取り待ち（発送済み）{yen(pending.amount)}
               {pending.count > 0 && `（${num(pending.count)}件）`}
             </div>
-            <div style={{ fontSize: 11, fontWeight: 500 }}>※ {pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"))}</div>
+            <div style={{ fontSize: 11, fontWeight: 500 }}>※ {pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"), (shippedRes.data ?? []).some((o) => o.anonymous))}</div>
           </div>
         )}
         <Link href="/payout" className="btn-payout">
@@ -127,6 +144,11 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
             </Link>
           ))}
         </nav>
+        {!money && orders.length > 0 && (
+          <p className="mp-hint" role="alert" data-testid="sales-money-unread">
+            {SELLER_MONEY_UNREAD}。注文の一覧はそのまま出しています。
+          </p>
+        )}
         {orders.length === 0 ? (
           <div className="mp-empty">{tab === "all" ? "まだ注文はありません。" : "この状態の注文はありません。"}</div>
         ) : (
@@ -141,6 +163,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
                 status={o.status}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}
+                detail={detailOf(o)}
               />
             ))}
           </div>

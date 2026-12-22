@@ -26,7 +26,9 @@ with
     -- 0023 運営が会話を見る
     ('thread_view_grants'),
     -- 0027 週間ランキングの固定
-    ('ranking_pins')
+    ('ranking_pins'),
+    -- 0039 運営あての知らせのメール
+    ('admin_mail_queue')
   ),
   new_functions(name) as (values
     ('admin_cancel_order'), ('admin_dashboard'), ('admin_kyc_allow_resubmit'), ('admin_kyc_decide'), ('admin_kyc_start_review'), ('admin_ledger_adjust'),
@@ -66,7 +68,9 @@ with
     -- 0023 運営が会話を見る
     ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread'),
     -- 0027 週間ランキングの固定
-    ('admin_pin_ranking'), ('admin_unpin_ranking')
+    ('admin_pin_ranking'), ('admin_unpin_ranking'),
+    -- 0039 運営あての知らせのメール
+    ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail')
   ),
   new_buckets(id) as (values
     ('avatars'), ('chat-images'), ('kyc-documents'), ('listing-images'), ('post-images')
@@ -352,11 +356,11 @@ select 37, '郵便局留めと配送方法（0030）。送料の値・送料の�
          or public.ship_method_fee('letterpack_light') <> 430 or public.ship_method_fee('yamato_cod') <> 0
          or public.ship_method_fee('yamato_cool_cod') <> 0 then 'NG'
        when not public.ship_method_cod('yupack_cod') or not public.ship_method_cod('yamato_cool_cod') or public.ship_method_cod('letterpack_plus') then 'NG'
-       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ。局留めはレターパックだけ・匿名配送は着払いなし・クール便の箱はクールだけ）
-       when not public.ship_method_allowed('letterpack_plus', true, true, false) or public.ship_method_allowed('yupack_cod', true, false, false)
-         or public.ship_method_allowed('yupack_cod', false, true, false) or not public.ship_method_allowed('yupack_cod', false, false, false)
-         or public.ship_method_allowed('letterpack_plus', false, false, true) or not public.ship_method_allowed('yamato_cool_cod', false, false, true)
-         or public.ship_method_allowed('yamato_cool_cod', false, false, false) or public.ship_method_allowed('sagawa', false, false, false) then 'NG'
+       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ。局留めはレターパックだけ）。
+       -- 0035 からはレターパックプラス・ヤマトの2つを選べず、代理配送の着払いを選べ、クール便の決まりは無い（43 で見る）
+       when not public.ship_method_allowed('letterpack_light', true, true, false) or public.ship_method_allowed('yupack_cod', true, false, false)
+         or not public.ship_method_allowed('yupack_cod', false, false, false)
+         or public.ship_method_allowed('letterpack_plus', false, false, true) or public.ship_method_allowed('sagawa', false, false, false) then 'NG'
        -- 画面（lib/price-estimate.ts の SHIPPING_FEE_TO）と同じ行き先か
        when public.shipping_fee_to() <> 'seller' then 'NG'
        when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.ship_method_fee(text)'), to_regprocedure('public.ship_method_allowed(text,boolean,boolean,boolean)'),
@@ -446,13 +450,14 @@ select 40, '匿名配送の料金は箱に1回（0032）。create_checkout は�
        when not exists (select 1 from pg_trigger where tgrelid = 'public.orders'::regclass and tgname = 'orders_shipping_on_cancel' and tgenabled <> 'D') then 'NG'
        else 'OK' end, ''
 union all
-select 41, '取り消しの返金の文は実際の返金額（0033）。seller_cancel_order・admin_cancel_order は「全額返金」と書かず、箱の料金を移したあとの額と「移りました」を refund_notice で書く。search_path を固定し、権限は前のまま',
+select 41, '取り消しの返金の文は実際の返金額（0033）。seller_cancel_order・admin_cancel_order は「全額返金」と書かず、箱の料金を移したあとの額と「移りました」を refund_notice で書く（0035 からは中身は seller_cancel_order_run・admin_cancel_order_shown）。search_path を固定し、権限は前のまま（前の seller_cancel_order を画面の利用者から閉じるのは post-deploy の 20。43 で見る）',
   case when to_regprocedure('public.refund_notice(public.orders,public.orders)') is null
          or to_regprocedure('public.seller_cancel_order(uuid,text)') is null or to_regprocedure('public.admin_cancel_order(uuid,uuid,text)') is null then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) not like '%を返金します%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) not like '%同じ箱で届くほかの注文に移りました%' then 'NG'
        -- 2つの取り消しは「全額返金」と書かず、文を refund_notice で作る。取り消したあとの行（trigger が料金を移したあと）を returning で読む
-       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_cancel_order(uuid,text)'), to_regprocedure('public.admin_cancel_order(uuid,uuid,text)'))
+       when exists (select 1 from pg_proc p where p.oid in (coalesce(to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'), to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'), to_regprocedure('public.seller_cancel_order(uuid,text)')),
+                                                            coalesce(to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'), to_regprocedure('public.admin_cancel_order(uuid,uuid,text)')))
                     and (p.prosrc like '%全額返金%' or p.prosrc not like '%refund_notice(%' or p.prosrc not like '%returning * into%'
                          or not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
        when coalesce(array_to_string((select proconfig from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')), ','), '')
@@ -460,7 +465,6 @@ select 41, '取り消しの返金の文は実際の返金額（0033）。seller_
        when has_function_privilege('anon', 'public.refund_notice(public.orders,public.orders)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.refund_notice(public.orders,public.orders)', 'EXECUTE')
          or has_function_privilege('anon', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
-         or not has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
          or has_function_privilege('anon', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_cancel_order(uuid,uuid,text)', 'EXECUTE') then 'NG'
        else 'OK' end, ''
@@ -531,7 +535,7 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
     || coalesce((select count(*)::text from public.shops where status = 'approved'), '?') || '）・キャラ '
     || coalesce((select count(*)::text from public.shop_casts), '?') || ' 人'
 union all
-select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。設定の保存が shop_fee_rate を受ける',
+select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が書けない（列の権限なし＋trigger）・読めない。店舗の率 shop_fee_rate は誰でも読める。率の関数 seller_fee_rate と印を替える admin_set_shop は search_path を固定して画面から呼べない。印を替えるときは確認した前と後の率を今の率と比べる（違えば fee_rate_changed）。設定の保存が shop_fee_rate を受け、振込先の5つは文字だけで受け、振込先は5つまとめて、開いたときの振込先と受付の状態（transfer_expected）と比べる。受付をオンにするときも求める（違えば settings_conflict・記録に残さない）',
   case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles'
                           and column_name = 'is_shop' and is_nullable = 'NO' and column_default = 'false') then 'NG'
        when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings'
@@ -550,21 +554,373 @@ select 42, '店舗の販売手数料（0034）。profiles.is_shop は本人が�
          or to_regprocedure('public.profiles_guard_shop()') is null
          or (select prosrc from pg_proc where oid = to_regprocedure('public.profiles_guard_shop()')) not like '%is_end_user()%'
          or (select prosecdef from pg_proc where oid = to_regprocedure('public.profiles_guard_shop()')) then 'NG'
-       when to_regprocedure('public.seller_fee_rate(uuid)') is null or to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)') is null then 'NG'
-       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_fee_rate(uuid)'), to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)'),
+       when to_regprocedure('public.seller_fee_rate(uuid)') is null or to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_fee_rate(uuid)'), to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)'),
                       to_regprocedure('public.profiles_guard_shop()'), to_regprocedure('public.admin_update_settings(uuid,jsonb)'))
                     and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
-       when not (select prosecdef from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)'))
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)')) not like '%assert_admin(p_admin)%'
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean)')) not like '%user.shop_on%' then 'NG'
+       when not (select prosecdef from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)'))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%assert_admin(p_admin)%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%user.shop_on%'
+         -- 確認の窓に出した前と後の率を今の率と比べる（再点検 3・4回目の点検）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%pantia:fee_rate_changed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)')) not like '%is distinct from p_from%' then 'NG'
        when has_function_privilege('anon', 'public.seller_fee_rate(uuid)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.seller_fee_rate(uuid)', 'EXECUTE')
-         or has_function_privilege('anon', 'public.admin_set_shop(uuid,uuid,boolean)', 'EXECUTE')
-         or has_function_privilege('authenticated', 'public.admin_set_shop(uuid,uuid,boolean)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_set_shop(uuid,uuid,boolean,numeric,numeric)', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.profiles_guard_shop()', 'EXECUTE')
          or has_function_privilege('authenticated', 'public.admin_update_settings(uuid,jsonb)', 'EXECUTE') then 'NG'
        when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%shop_fee_rate%' then 'NG'
+       -- 振込先は一組（PR #43 の点検 P1）: 5つまとめて送らせ、開いたときの振込先と比べ、記録には残さない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%pantia:settings_conflict%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%p_patch ?& v_acct%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%- ''transfer_expected''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%e.key = any (v_acct) and jsonb_typeof(e.value) <> ''string''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)')) not like '%(v_exp ->> ''transfer_enabled'')::boolean%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_update_settings(uuid,jsonb)'))
+              not like '%coalesce((p_patch ->> ''transfer_enabled'')::boolean, false) and not p_patch ? ''transfer_expected''%' then 'NG'
        else 'OK' end,
-  -- 店舗の数（記録。行の中身は読まない）
-  '店舗 ' || coalesce((select count(*)::text from public.profiles where is_shop), '?') || ' 人'
+  -- 店舗の数（記録。行の中身は読まない）。0034 の前でも全体が走るよう、列があるときだけ文にして数える（47 と同じ形。再点検 5）
+  '店舗 ' || coalesce((xpath('/row/c/text()', query_to_xml(
+    case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'is_shop')
+         then 'select count(*) as c from public.profiles where is_shop' else 'select null::bigint as c' end, false, true, '')))[1]::text, '?') || ' 人'
+union all
+select 43, '配送仕様書 1221（0035）。選べる配送方法はゆうパック着払いとレターパックライトだけ（クール便の決まりは無い）。代理配送の負担は箱ごと（購入者: 代理配送料＋ライト2枚分、出品者: 代理配送料と2枚目を入金額から引く）。値は画面（lib/shipping.ts）と同じ。足した列と売上の決まり。出品者の負担で売上が 0 を下回る値段は出品で止める。出品者と運営の取り消しは、確認で見せた額（移す先・注文ごとの額）を DB で照らし（画面の入口は見せた額を必ず求める。前の呼び方は post-deploy の 20 で閉じる）、同じ箱の注文を作った順（created_at・order_no。発送の関数と同じ）に押さえる。部品は search_path を固定して画面から呼べない',
+  case when to_regprocedure('public.ship_method_offered(text)') is null or to_regprocedure('public.ship_box_fee(text,boolean,text)') is null
+         or to_regprocedure('public.ship_operator_fee(text,boolean,text)') is null
+         or to_regprocedure('public.ship_seller_charge(text,boolean,text,integer)') is null
+         or to_regprocedure('public.proxy_price_ok(integer,numeric,integer)') is null
+         or to_regprocedure('public.listings_proxy_price()') is null then 'NG'
+       -- 画面（lib/shipping.ts の SHIP_METHODS・boxShipFee・operatorShipFee・sellerCharge・proxyPriceOk）と同じ値
+       when public.ship_method_offered('letterpack_plus') or not public.ship_method_offered('letterpack_light')
+         or not public.ship_method_offered('yupack_cod') or public.ship_method_offered('yamato_cod')
+         or public.ship_method_offered('yamato_cool_cod') or public.ship_method_offered('sagawa') or public.ship_method_offered(null) then 'NG'
+       when public.ship_box_fee('letterpack_light', false, null) <> 430 or public.ship_box_fee('letterpack_light', true, 'buyer') <> 860
+         or public.ship_box_fee('letterpack_light', true, 'seller') <> 430
+         or public.ship_box_fee('yupack_cod', true, 'buyer') <> 0 or public.ship_box_fee(null, true, 'buyer') <> 0 then 'NG'
+       when public.ship_operator_fee('letterpack_light', false, null) <> 0 or public.ship_operator_fee('letterpack_light', true, 'buyer') <> 430
+         or public.ship_operator_fee('letterpack_light', true, 'seller') <> 0 or public.ship_operator_fee('yupack_cod', true, 'buyer') <> 0 then 'NG'
+       when public.ship_seller_charge('letterpack_light', true, 'seller', 600) <> 1030 or public.ship_seller_charge('yupack_cod', true, 'seller', 600) <> 600
+         or public.ship_seller_charge('letterpack_light', true, 'buyer', 600) <> 0 or public.ship_seller_charge('letterpack_light', false, null, 600) <> 0 then 'NG'
+       when not public.proxy_price_ok(706, 0.15, 600) or public.proxy_price_ok(705, 0.15, 600) or not public.proxy_price_ok(667, 0.10, 600)
+         or public.proxy_price_ok(666, 0.10, 600) then 'NG'
+       -- 選べるかの決まり（lib/shipping.ts の shipAllowed と同じ。クール便の印は読まない）
+       when public.ship_method_allowed('letterpack_plus', false, false, false) or public.ship_method_allowed('letterpack_plus', true, true, false)
+         or not public.ship_method_allowed('yupack_cod', false, true, false) or public.ship_method_allowed('yamato_cod', false, false, false)
+         or public.ship_method_allowed('yamato_cool_cod', false, false, true) or not public.ship_method_allowed('yupack_cod', false, false, true)
+         or not public.ship_method_allowed('letterpack_light', false, true, true)
+         or public.ship_method_allowed('yupack_cod', true, true, false) or not public.ship_method_allowed('letterpack_light', true, true, false) then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                          and column_name = 'shipping_fee_operator' and is_nullable = 'NO' and column_default = '0')
+         or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                          and column_name = 'seller_charge' and is_nullable = 'NO' and column_default = '0')
+         or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                          and column_name = 'anonymous_by' and is_nullable = 'YES')
+         or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'listings'
+                          and column_name = 'anonymous_only' and is_nullable = 'NO' and column_default = 'false') then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.orders'::regclass
+               and conname in ('orders_shipping_fee_operator_check', 'orders_seller_net_ok', 'orders_anonymous_by_check', 'orders_seller_charge_check')) <> 4
+         or (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'public.orders'::regclass and conname = 'orders_seller_net_ok')
+              not like '%shipping_fee_operator%'
+         or (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'public.orders'::regclass and conname = 'orders_seller_net_ok')
+              not like '%seller_charge%'
+         -- 前に考えた「代理配送のみ × クール便」の check は入れない（社長「クール便をやめる」）
+         or exists (select 1 from pg_constraint where conrelid = 'public.listings'::regclass and conname = 'listings_anonymous_only_cool') then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.listings'::regclass and tgname = 'listings_proxy_price' and tgenabled <> 'D') then 'NG'
+       -- 古い注文は書き換えていない（運営の分・出品者の負担は 0、負担の印は null か代理配送の物だけ）。売上は 0 以上
+       when exists (select 1 from public.orders where shipping_fee_operator > shipping_fee or shipping_fee_operator < 0
+                      or seller_charge < 0 or seller_net < 0 or (anonymous_by is not null and not anonymous)) then 'NG'
+       when not has_column_privilege('authenticated', 'public.orders', 'shipping_fee_operator', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.orders', 'anonymous_by', 'SELECT')
+         or has_column_privilege('authenticated', 'public.orders', 'shipping_fee_operator', 'UPDATE')
+         or has_column_privilege('authenticated', 'public.orders', 'seller_charge', 'UPDATE')
+         or has_column_privilege('authenticated', 'public.orders', 'anonymous_by', 'UPDATE')
+         or not has_column_privilege('authenticated', 'public.listings', 'anonymous_only', 'UPDATE')
+         or not has_column_privilege('authenticated', 'public.listings', 'anonymous_only', 'INSERT') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.ship_method_offered(text)'), to_regprocedure('public.ship_box_fee(text,boolean,text)'),
+                      to_regprocedure('public.ship_operator_fee(text,boolean,text)'), to_regprocedure('public.ship_seller_charge(text,boolean,text,integer)'),
+                      to_regprocedure('public.proxy_price_ok(integer,numeric,integer)'), to_regprocedure('public.listings_proxy_price()'),
+                      to_regprocedure('public.ship_method_allowed(text,boolean,boolean,boolean)'), to_regprocedure('public.box_fee_target(public.orders)'),
+                      to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when has_function_privilege('anon', 'public.ship_box_fee(text,boolean,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_box_fee(text,boolean,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_operator_fee(text,boolean,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_seller_charge(text,boolean,text,integer)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.proxy_price_ok(integer,numeric,integer)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.listings_proxy_price()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.ship_method_offered(text)', 'EXECUTE') then 'NG'
+       -- create_checkout が箱の料金を付け、画面に出した送料を確かめ、出品者ごとの率で手数料を出す。取り消し・遅れた入金で運営の分と出品者の負担も移す
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%ship_box_fee(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%ship_seller_charge(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%seller_fee_rate(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:proxy_net%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:ship_fee_changed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:ship_changed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%pantia:total_changed%' then 'NG'
+       -- 出品者の負担は代理配送の出品者の負担の注文だけ（負担の印が null の直接配送も断る。is not distinct from は
+       -- 「NOT (anonymous_by IS DISTINCT FROM 'seller'::text)」と書き出される）
+       when (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'public.orders'::regclass and conname = 'orders_seller_charge_check')
+              not like '%NOT (anonymous_by IS DISTINCT FROM%' then 'NG'
+       -- 入金額が 0 円の注文の完了・テスト取引の戻しで、台帳に 0 円の行を入れない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.finish_order(uuid,boolean)')) not like '%seller_net <> 0%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_revert_test_order(uuid,uuid)')) not like '%v_ledger <> 0%'
+         or has_function_privilege('authenticated', 'public.finish_order(uuid,boolean)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE')
+         or not has_function_privilege('service_role', 'public.admin_revert_test_order(uuid,uuid)', 'EXECUTE') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%seller_charge%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_target(public.orders)')) not like '%seller_charge%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%seller_charge%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%seller_charge%' then 'NG'
+       -- 出品者の負担の残りは、同じ箱の完了した注文の売上まで台帳から引く（clawed）。取り消しと遅れた入金の両方で数える
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%clawed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%pantia.payout:%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%clawed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%clawed%'
+         -- 引く分は完了した注文へ移す（その注文の入金額を減らし、その注文の行として台帳に入れる。集計とテスト取引の戻しが合う）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%o.status = ''completed''%' then 'NG'
+       -- 出品者の手数料の率・手数料・入金額は seller_order_money で出品者だけが読む（列の許可を外すのは post-deploy/20 で、アプリのあと）
+       when to_regprocedure('public.seller_order_money(uuid[])') is null then 'NG'
+       when not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_order_money(uuid[])'))
+         or has_function_privilege('anon', 'public.seller_order_money(uuid[])', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.seller_order_money(uuid[])', 'EXECUTE')
+         or pg_get_function_result(to_regprocedure('public.seller_order_money(uuid[])')) not like '%seller_charge%' then 'NG'
+       -- 出品者の負担は表から読ませない（率と店舗が分かる）。カートの行には見せた配送の区分を残す
+       when has_column_privilege('authenticated', 'public.orders', 'seller_charge', 'SELECT') then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cart_items' and column_name = 'shown_proxy')
+         or not exists (select 1 from pg_constraint where conname = 'cart_items_shown_proxy_check')
+         or not has_column_privilege('authenticated', 'public.cart_items', 'shown_proxy', 'INSERT')
+         or not has_column_privilege('authenticated', 'public.cart_items', 'shown_proxy', 'UPDATE') then 'NG'
+       -- 出品者の取り消しは、確認で見せた額と実際に動く額を照らす（14）。中身は seller_cancel_order_run（画面から呼べない）。
+       -- 画面の入口 seller_cancel_order_shown は見せた額を必ず求める（null を断る）。前の呼び方は照らさずに中身を呼ぶ（6回目の再点検 P2）
+       when to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)') is null or to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)') is null then 'NG'
+       when not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)'))
+         or not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'))
+         or has_function_privilege('anon', 'public.seller_cancel_order_shown(uuid,text,jsonb)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.seller_cancel_order_shown(uuid,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.seller_cancel_order_run(uuid,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.seller_cancel_order_run(uuid,text,jsonb)', 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)')) not like '%p_shown is null%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_shown(uuid,text,jsonb)')) not like '%seller_cancel_order_run(%'
+         -- 止める文（pantia:cancel_changed）は照らす部品 cancel_shown_check の中（下で見る）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order(uuid,text)')) not like '%seller_cancel_order_run(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.orders_shipping_on_cancel()')) not like '%pantia.cancel_move%' then 'NG'
+       -- 管理の取り消しも、確認で見せた額を照らす（5回目の再点検 P1）。前の呼び方はここを呼ぶ。照らす部品は画面から呼べない
+       when to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)') is null
+         or to_regprocedure('public.cancel_shown_check(jsonb,integer)') is null or to_regprocedure('public.cancel_shown_norm(jsonb)') is null then 'NG'
+       when not (select p.prosecdef and 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))
+         or has_function_privilege('anon', 'public.admin_cancel_order_shown(uuid,uuid,text,jsonb)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_cancel_order_shown(uuid,uuid,text,jsonb)', 'EXECUTE')
+         or not has_function_privilege('service_role', 'public.admin_cancel_order_shown(uuid,uuid,text,jsonb)', 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)')) not like '%cancel_shown_check(p_shown%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')) not like '%cancel_shown_check(p_shown%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order(uuid,uuid,text)')) not like '%admin_cancel_order_shown%' then 'NG'
+       -- post-deploy の 20 を当てたあと（手数料の率の列を画面の利用者が読めない）は、前の出品者の取り消しも画面の利用者から呼べない
+       when not has_column_privilege('authenticated', 'public.orders', 'fee_rate', 'SELECT')
+        and (has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')
+             or has_function_privilege('anon', 'public.seller_cancel_order(uuid,text)', 'EXECUTE')) then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.cancel_shown_check(jsonb,integer)'), to_regprocedure('public.cancel_shown_norm(jsonb)'))
+                    and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE')
+                         or not ('search_path=""' = any (p.proconfig))))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.cancel_shown_check(jsonb,integer)')) not like '%pantia:cancel_changed%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.cancel_shown_check(jsonb,integer)')) not like '%''claws''%' then 'NG'
+       -- 取り消す注文を押さえる前に、同じ箱の注文を押さえる（箱ごとに一列。5回目の再点検 P2）。遅れた入金も同じ。
+       -- 順は箱を押さえるほかの関数（0030 の prepare_shipment・ship_shipment、0036 の到着・再発送）と同じ created_at・order_no
+       -- （id の順だと、発送と取り消しが互いに待って片方が落ちる。6回目の再点検 P2）。照らすのは移す先と注文ごとの額も（box_fee_give が返す）
+       when position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'))) = 0
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'))) > position('select * into v_was' in (select prosrc from pg_proc where oid = to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)')))
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))) = 0
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'))) > position('select * into v_o' in (select prosrc from pg_proc where oid = to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)')))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.mark_group_paid(uuid,text,integer)')) not like '%order by created_at, order_no for update%'
+         or exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.seller_cancel_order_run(uuid,text,jsonb)'), to_regprocedure('public.admin_cancel_order_shown(uuid,uuid,text,jsonb)'),
+                                                            to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'), to_regprocedure('public.mark_group_paid(uuid,text,integer)'))
+                    and (p.prosrc like '%order by o.id%' or p.prosrc like '%order by id%'))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%''claws''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')) not like '%''charges''%' then 'NG'
+       -- box_fee_give は、完了した注文の行を押さえてから振込の鍵（admin_revert_test_order と同じ順。逆だと互いに待つ）
+       when position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'))) = 0
+         or position('order by o.created_at, o.order_no' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)')))
+            > position('pantia.payout:' in (select prosrc from pg_proc where oid = to_regprocedure('public.box_fee_give(uuid,public.orders,public.orders,text)'))) then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.seller_stats(text)')) not like '%shipping_fee_operator%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_dashboard(uuid,integer)')) not like '%seller_charge%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%anonymous_only%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) like '%anonymous_ok%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) like '%cool_shipping%' then 'NG'
+       -- 「代理配送で送る」の商品が買えるかは、商品の値段だけで見る（見積もり・購入の確定とも。有料のオプションで救わない。7回目の再点検 P2）
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.listing_quote(public.listings,jsonb,integer,integer,integer)')) not like '%proxy_price_ok(p_listing.price,%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%proxy_price_ok(v_l.price,%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%stitle%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.refund_notice(public.orders,public.orders)')) like '%匿名配送%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) like '%匿名配送%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) not like '%代理配送のため%'
+         or not has_function_privilege('authenticated', 'public.ship_order(uuid,text,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.ship_order(uuid,text,text)', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 出品者の負担の代理配送の注文の数（記録）
+  '出品者の負担の代理配送 ' || coalesce((select count(*)::text from public.orders where anonymous_by = 'seller'), '?') || ' 件・post-deploy の 20 は '
+    || case when has_column_privilege('authenticated', 'public.orders', 'fee_rate', 'SELECT') then 'まだ' else '当てた' end
+    || '（前の出品者の取り消しは画面から' || case when has_function_privilege('authenticated', 'public.seller_cancel_order(uuid,text)', 'EXECUTE') then '呼べる' else '呼べない' end || '）'
+union all
+select 46, 'つぶやきの動画と、管理画面のキャラとしてのつぶやき（0038）。箱は 50MB・MP4 と MOV だけ（WebM は受けない。アプリの VIDEO_MAX_BYTES・VIDEO_MIME と同じ）で、incoming は非公開・storage.objects に方針を足していない。列の check と trigger があり、関数は search_path を固定。管理と掃除の関数は service_role だけ。退会では動画と poster も消す対象に入れる。新しく付ける動画・poster・写真は、置き場にあり、置いてから 20 時間以内で、消す予定の印が無い物だけ（post_media_fresh・post_media_retired・post_media_retire）',
+  case when to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)') is null
+         or to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)') is null
+         or to_regprocedure('public.post_media_orphans(integer)') is null
+         or to_regprocedure('public.post_video_stored(text)') is null
+         or to_regprocedure('public.posts_video_guard()') is null
+         or to_regprocedure('public.post_media_fresh(text,text)') is null
+         or to_regprocedure('public.post_media_retire(uuid,text[],text[])') is null
+         or to_regclass('public.post_media_retired') is null then 'NG'
+       -- 消す予定の印の表は RLS つきで、画面の利用者は読めも書けもしない
+       when not (select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.post_media_retired'))
+         or has_table_privilege('authenticated', 'public.post_media_retired', 'SELECT')
+         or has_table_privilege('anon', 'public.post_media_retired', 'SELECT')
+         or has_table_privilege('authenticated', 'public.post_media_retired', 'INSERT') then 'NG'
+       when (select count(*) from storage.buckets
+             where (id = 'post-videos' and public) or (id = 'post-videos-incoming' and not public)) <> 2 then 'NG'
+       when exists (select 1 from storage.buckets where id in ('post-videos', 'post-videos-incoming')
+                    and (file_size_limit is distinct from 52428800
+                         or allowed_mime_types is distinct from array['video/mp4', 'video/quicktime'])) then 'NG'
+       when exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+                    and (qual like '%post-videos%' or with_check like '%post-videos%')) then 'NG'
+       when (select count(*) from pg_constraint where conrelid = 'public.posts'::regclass
+             and conname in ('posts_video_path_ok', 'posts_video_poster_ok', 'posts_video_alone') and convalidated) <> 3 then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.posts'::regclass and tgname = 'posts_video_guard' and tgenabled <> 'D') then 'NG'
+       when not has_column_privilege('authenticated', 'public.posts', 'video_path', 'INSERT')
+         or not has_column_privilege('authenticated', 'public.posts', 'video_poster_path', 'UPDATE') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)'),
+                      to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)'), to_regprocedure('public.post_media_orphans(integer)'),
+                      to_regprocedure('public.post_video_stored(text)'), to_regprocedure('public.posts_video_guard()'),
+                      to_regprocedure('public.post_media_fresh(text,text)'), to_regprocedure('public.post_media_retire(uuid,text[],text[])'))
+                    and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%assert_admin(p_admin)%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%character_accounts%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)')) not like '%post.character_create%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%post.character_delete%'
+         -- 消すパスは、ほかのつぶやきが使っていない物だけ返す（PR #47 の点検 P1-2。照らすのは post_media_retire）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_retire(uuid,text[],text[])')) not like '%p.author_id = p_author%'
+         -- 使っているパスはまとめて集めて照らす（P2-7）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_orphans(integer)')) not like '%used_images as materialized%'
+         -- 掃除が拾ってから消すまでの間に古い下書きで投稿されないよう、20 時間を超えた物は付けない（PR #47 の点検・3回目の 6）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.posts_video_guard()')) not like '%pantia:media_expired%'
+         -- 置き場に無い物・消す予定の印のある物も付けない。付ける側と消す側は同じ鍵で順番を決める（3回目の 3・6）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_fresh(text,text)')) not like '%post_media_retired%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_fresh(text,text)')) not like '%pg_advisory_xact_lock%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.post_media_retire(uuid,text[],text[])')) not like '%pg_advisory_xact_lock%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_delete_character_post(uuid,uuid,text)')) not like '%post_media_retire(%'
+         or not exists (select 1 from pg_trigger t join pg_attribute a on a.attrelid = t.tgrelid and a.attnum = any (t.tgattr::int2[])
+                        where t.tgrelid = 'public.posts'::regclass and t.tgname = 'posts_video_guard' and a.attname = 'image_paths')
+         -- 退会で動画も消す対象に入れる（0038 の 6）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.withdraw_internal(uuid,uuid,text,boolean)')) not like '%''post-videos'', to_jsonb(v_videos)%'
+         or has_function_privilege('authenticated', 'public.withdraw_internal(uuid,uuid,text,boolean)', 'EXECUTE') then 'NG'
+       when has_function_privilege('anon', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_create_character_post(uuid,uuid,text,text[],text,text,uuid)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_delete_character_post(uuid,uuid,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.post_media_orphans(integer)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.post_video_stored(text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.post_media_fresh(text,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.post_media_retire(uuid,text[],text[])', 'EXECUTE') then 'NG'
+       else 'OK' end, ''
+union all
+select 47, '年齢確認の申請で運営あての知らせを積む（0039）。kyc_applications の trigger が申請（pending）ごとに enqueue_admin_mail で1通（ニックネームは「. : / @」を全角に）。拾うのは同じ種類を1時間に1回分。表は RLS つきで利用者も service_role も直には触れない。宛先 site_settings.admin_mail_to は利用者に読ませない。関数は search_path を固定し、anon・authenticated は呼べない',
+  case when to_regclass('public.admin_mail_queue') is null
+         or to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)') is null
+         or to_regprocedure('public.claim_admin_mail_batch(integer)') is null
+         or to_regprocedure('public.admin_set_admin_mail_to(uuid,text)') is null
+         or to_regprocedure('public.kyc_applications_admin_mail()') is null then 'NG'
+       when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings' and column_name = 'admin_mail_to') then 'NG'
+       when not exists (select 1 from pg_trigger where tgrelid = 'public.kyc_applications'::regclass and tgname = 'kyc_applications_admin_mail' and tgenabled <> 'D') then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%enqueue_admin_mail(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%exception when others%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%birth_date%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) like '%document_paths%'
+         -- ニックネームの「. : / @」を全角にしてから載せる（リンクにさせない）
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.kyc_applications_admin_mail()')) not like '%translate(%' then 'NG'
+       -- 同じ種類は1時間に1回分だけ拾う（運営あての通数の上限）。30日より前の行は消す
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.claim_admin_mail_batch(integer)')) not like '%interval ''1 hour''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.claim_admin_mail_batch(integer)')) not like '%interval ''30 days''%' then 'NG'
+       when not coalesce((select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.admin_mail_queue')), false) then 'NG'
+       when has_table_privilege('anon', 'public.admin_mail_queue', 'SELECT') or has_table_privilege('authenticated', 'public.admin_mail_queue', 'SELECT')
+         or has_table_privilege('authenticated', 'public.admin_mail_queue', 'INSERT')
+         -- service_role も直には触れない（関数だけ。SECURITY.md）
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'SELECT')
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'INSERT')
+         or has_table_privilege('service_role', 'public.admin_mail_queue', 'UPDATE')
+         or has_column_privilege('anon', 'public.site_settings', 'admin_mail_to', 'SELECT')
+         or has_column_privilege('authenticated', 'public.site_settings', 'admin_mail_to', 'SELECT') then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.enqueue_admin_mail(text,text,text,text,text)'),
+                      to_regprocedure('public.claim_admin_mail_batch(integer)'), to_regprocedure('public.admin_set_admin_mail_to(uuid,text)'),
+                      to_regprocedure('public.kyc_applications_admin_mail()'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('anon', 'public.enqueue_admin_mail(text,text,text,text,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.enqueue_admin_mail(text,text,text,text,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or not has_function_privilege('service_role', 'public.claim_admin_mail_batch(integer)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.admin_set_admin_mail_to(uuid,text)', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.admin_set_admin_mail_to(uuid,text)', 'EXECUTE')
+         or has_function_privilege('anon', 'public.kyc_applications_admin_mail()', 'EXECUTE')
+         or has_function_privilege('authenticated', 'public.kyc_applications_admin_mail()', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 宛先が入っているか（アドレスは出さない）と、待っている知らせの数。0039 の前でも止まらないように、文にしてから流す
+  coalesce((xpath('/row/c/text()', query_to_xml(
+    case when to_regclass('public.admin_mail_queue') is not null
+              and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'site_settings' and column_name = 'admin_mail_to')
+         then 'select (case when (select admin_mail_to from public.site_settings limit 1) = '''' then ''宛先なし（管理画面のサイト設定で入れる）'' else ''宛先あり'' end)'
+              || ' || '' / 待ち '' || (select count(*) from public.admin_mail_queue where mailed_at is null and created_at > now() - interval ''3 days'') || '' 件'' as c'
+         else 'select ''0039 が未適用'' as c' end, false, true, '')))[1]::text, '')
+union all
+select 44, '代理配送の到着と再発送（0036）。記録の表 proxy_reships は RLS で購入者本人だけ（照合のメモ・登録した管理者の列は許さない・出品者は読めない・service_role も直に書けない）。管理の4つの関数は service_role だけで search_path を固定。自動の取引完了と受け取りは再発送のあと（移行前の注文は今までどおり）',
+  case when to_regclass('public.proxy_reships') is null then 'NG'
+       when not (select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.proxy_reships')) then 'NG'
+       -- 方針は購入者本人だけ（出品者の条件を足していない）
+       when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'proxy_reships') <> 1
+         or not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'proxy_reships' and cmd = 'SELECT'
+                          and qual like '%buyer_id = %auth.uid()%' and qual not like '%seller_id%') then 'NG'
+       when has_table_privilege('anon', 'public.proxy_reships', 'SELECT')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'INSERT')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'UPDATE')
+         or has_table_privilege('authenticated', 'public.proxy_reships', 'DELETE')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'check_note', 'SELECT')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'arrived_by', 'SELECT')
+         or has_column_privilege('authenticated', 'public.proxy_reships', 'reshipped_by', 'SELECT')
+         or not has_column_privilege('authenticated', 'public.proxy_reships', 'tracking_no', 'SELECT') then 'NG'
+       when has_table_privilege('service_role', 'public.proxy_reships', 'INSERT')
+         or has_table_privilege('service_role', 'public.proxy_reships', 'UPDATE')
+         or has_table_privilege('service_role', 'public.proxy_reships', 'DELETE')
+         or not has_table_privilege('service_role', 'public.proxy_reships', 'SELECT') then 'NG'
+       -- 注文の表（出品者が行ごと読める）に再発送の列を足していない
+       when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'orders'
+                      and (column_name like '%reship%' or column_name like '%arrived%' or column_name like '%check_note%')) then 'NG'
+       when to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)') is null
+         or to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)') is null
+         or to_regprocedure('public.admin_proxy_address(uuid,uuid)') is null
+         or to_regprocedure('public.admin_proxy_orders(uuid,text,integer)') is null then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)'),
+                      to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)'), to_regprocedure('public.admin_proxy_address(uuid,uuid)'),
+                      to_regprocedure('public.admin_proxy_orders(uuid,text,integer)'))
+                    and (not p.prosecdef or p.prosrc not like '%assert_admin(p_admin)%'
+                         or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when exists (select 1 from unnest(array['public.admin_proxy_arrived(uuid,uuid,text)', 'public.admin_proxy_reship(uuid,uuid,text,text)',
+                                               'public.admin_proxy_address(uuid,uuid)', 'public.admin_proxy_orders(uuid,text,integer)']) f
+                    where has_function_privilege('anon', f, 'EXECUTE') or has_function_privilege('authenticated', f, 'EXECUTE')
+                       or not has_function_privilege('service_role', f, 'EXECUTE')) then 'NG'
+       -- 再発送のお知らせは購入者だけ。チャット（出品者も見る）に書かない
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%運営から商品を発送しました%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) like '%post_system_message%' then 'NG'
+       -- 到着は同じ荷物（追跡番号が同じ）の注文だけ（箱を別々の荷物で送ったとき、届いていない方を到着にしない）
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)')) not like '%tracking_no is not distinct from%' then 'NG'
+       -- 自動の取引完了（0031 の郵便局留めの日数を残したまま）と受け取りは、代理配送なら再発送のあと
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%proxy_reships%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%reshipped_at%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.auto_complete_orders()')) not like '%post_office_auto_complete_days()%' then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.complete_order(uuid)')) not like '%pantia:not_reshipped%' then 'NG'
+       when exists (select 1 from pg_proc p where p.oid in (to_regprocedure('public.auto_complete_orders()'), to_regprocedure('public.complete_order(uuid)'))
+                    and (not p.prosecdef or coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=%')) then 'NG'
+       when has_function_privilege('authenticated', 'public.auto_complete_orders()', 'EXECUTE')
+         or has_function_privilege('anon', 'public.complete_order(uuid)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.complete_order(uuid)', 'EXECUTE') then 'NG'
+       else 'OK' end,
+  -- 移行前に発送済みだった代理配送の注文（今までどおり発送から数える）の件数。0 でもよい（行の中身は読まない）
+  '移行前の印: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s where legacy',
+    coalesce(to_regclass('public.proxy_reships')::text, '(select false as legacy where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
 order by no;

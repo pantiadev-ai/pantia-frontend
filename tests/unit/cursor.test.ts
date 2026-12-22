@@ -24,4 +24,6 @@ test("商品の大きい画像と出品者の写真は矢印のカーソル", ()
   assert.match(cssBlock("seller-profile.css", ".pg-seller-profile .profile-photo"), /cursor:\s*default/);
   // 出品者のページの頭の写真（押すと全画面で開く。2026-12-20）も虫眼鏡にしない
   assert.match(cssBlock("seller-profile.css", ".pg-seller-profile .cover-photo"), /cursor:\s*default/);
+  // 頭の写真の下のアイコンの丸（押すと同じ窓で開く。2026-12-21 社長「アイコンの画像をタッチしたら大きく表示」）も虫眼鏡にしない
+  assert.match(cssBlock("seller-profile.css", ".pg-seller-profile .avatar-photo"), /cursor:\s*default/);
 });

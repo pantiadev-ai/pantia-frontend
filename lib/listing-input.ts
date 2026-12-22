@@ -1,6 +1,11 @@
 /* 出品の入力の確かめ方と、DB に渡す列。ふつうの出品（lib/actions/listings.ts の saveListing）と
    キャラの出品（管理画面）が同じ物を使う。lib/actions/listings.ts は "use server" で関数しか外へ出せないので、ここに置く。
-   node:test から読めるよう、import は相対パスにする。 */
+   node:test から読めるよう、import は相対パスにする。
+   配送仕様書 2026-12-21（社長の答え）:
+   ・代理配送の2択は anonymous_only（false =「購入者の希望に合わせる」・true =「代理配送で送る（費用は出品者の負担）」）
+   ・クール便はやめる。cool_shipping は受けず、いつも false で書く（列は残す。キャラの出品の DB の関数が列を名指しで入れるので、行には入れる）
+   ・前の anonymous_ok（匿名配送を受けるか）はどこも読まない（どの商品でも代理配送を選べる）。画面には出さず、受けた値をそのまま書き戻す
+     （編集の画面は DB の値を渡すので、古い値を書き換えない） */
 import { z } from "zod";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, PAID_OPTION_NAME_MAX, paidOptionsError } from "./paid-options.ts";
 
@@ -47,10 +52,12 @@ export const ListingSchema = z
     max_worn_days: z.number().int().min(1).max(6).nullable(),
     request_only: z.boolean(),
     same_day: z.boolean(),
+    // 前の印。読まない（画面に出さず、受けた値をそのまま書き戻す）
     anonymous_ok: z.boolean(),
+    // 「代理配送で送る（費用は出品者の負担）」
+    anonymous_only: z.boolean(),
     pre_message_ok: z.boolean(),
     followers_only: z.boolean(),
-    cool_shipping: z.boolean(),
     ship_estimate: z.enum(["same_next", "d1_2", "d2_3", "d3_5"]),
     ng_note: z.string().trim().max(200),
     // 出品者が決める有料オプション（名前と料金）。細かい決まりは paidOptionsError と DB の paid_options_ok
@@ -103,7 +110,11 @@ export function listingRowError(d: ParsedListing, ownerId: string): string | nul
   return paidOptionsError(d.paid_options) || null;
 }
 
-/** DB に渡す26列。列を1つずつ選んで渡す（受け取った object をそのまま DB に渡さない）。名義と状態は含めない */
+/* proxyMinListingPrice・proxyPriceError・proxySaveError は lib/price-estimate.ts（出品の画面からも読むので zod を入れない所）に置いた */
+export { proxyMinListingPrice, proxyPriceError, proxySaveError } from "./price-estimate.ts";
+
+/** DB に渡す27列。列を1つずつ選んで渡す（受け取った object をそのまま DB に渡さない）。名義と状態は含めない。
+    cool_shipping はクール便をやめたので、いつも false */
 export function listingRow(d: ParsedListing) {
   return {
     title: d.title,
@@ -125,9 +136,10 @@ export function listingRow(d: ParsedListing) {
     request_only: d.request_only,
     same_day: d.same_day,
     anonymous_ok: d.anonymous_ok,
+    anonymous_only: d.anonymous_only,
     pre_message_ok: d.pre_message_ok,
     followers_only: d.followers_only,
-    cool_shipping: d.cool_shipping,
+    cool_shipping: false,
     ship_estimate: d.ship_estimate,
     ng_note: d.ng_note,
     paid_options: d.paid_options,

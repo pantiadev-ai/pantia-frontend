@@ -3,10 +3,16 @@
    ・電話番号は、全角を半角にしてから数字だけを残す（前の決まりで通っていた「090.1234.5678」のような書き方も、そのまま通す）。
    ・誤りの文は、最初に違う欄を画面の欄の名前で名指しする（「お届け先を確かめてください」だけだと、どこを直すか分からない）。
    ・受け取り方は「自宅など（home）」と「郵便局留め（post_office）」。書かなければ home（今までの画面と同じ）。
-     郵便局留めは、受取郵便局名・局の郵便番号と住所・受取人の氏名が必須、電話番号は任意。レターパック（プラス・ライト）だけ選べる。
-     DB の create_checkout も同じ決まりで確かめる（supabase/migrations/20261220000030）。
-   ・配送方法（ships）は買う物ごとに必須。値段は DB が配送方法から決める（画面の額は使わない）。
-     匿名配送の箱は着払いを出さない・クール便は箱にクール便の商品があるときだけ、は DB の create_checkout が確かめる
+     郵便局留めは、受取郵便局名・局の郵便番号と住所・受取人の氏名が必須、電話番号は任意。レターパックライトだけ選べる。
+     DB の create_checkout も同じ決まりで確かめる（supabase/migrations/20261220000030・20261221000035）。
+   ・配送方法（ships）は買う物ごとに必須。レターパックプラスは選べない（0035）。値段は DB が配送方法から決める。
+   ・画面に出した箱の送料（shipFees）も買う物ごとに必須。DB は自分の額と違えば pantia:ship_fee_changed で止める
+     （画面の額と決済の額をずらさない。代理配送＋ライトは2枚分。0035）。
+   ・画面に出した箱の区分（proxies。"none" 直接配送・"buyer" 購入者の負担の代理配送・"seller" 出品者の負担の代理配送）も買う物ごとに
+     必須、画面に出したお支払い合計（shownTotal）も必須。DB は自分で決め直した区分・合計と違えば pantia:ship_changed・
+     pantia:total_changed で止める（出品者が「代理配送で送る」を替えたあとに、代理配送が外れて住所が出品者に見える・
+     箱が分かれて画面より高くなる、を止める。0035）。
+     クール便は箱にクール便の商品があるときだけ・クール便は代理配送にできない、は DB の create_checkout が確かめる
      （ここでは箱の中身を知らない。画面は lib/shipping.ts の shipMethodsFor で絞った物だけ出す）。
    ・サーバーの部品を読まない形にしてある（tests/unit から直に試すため）。 */
 import { z } from "zod";
@@ -68,7 +74,8 @@ const Address = z.preprocess(
 );
 
 const SHIP_MESSAGE = "配送方法を選んでください。";
-const POST_OFFICE_ONLY = "郵便局留めで選べるのは、レターパック（プラス・ライト）だけです。";
+const RELOAD_MESSAGE = "画面を読み込み直して、配送の内容と金額を確かめてから注文してください。";
+const POST_OFFICE_ONLY = "郵便局留めで選べるのは、レターパックライトだけです。";
 
 const PlaceInput = z
   .object({
@@ -78,14 +85,25 @@ const PlaceInput = z
     // 画面は箱（同じ出品者・匿名配送か）ごとに1つ選ばせ、箱の物に同じ値を入れて送る。未選択なら "" が来る
     address: Address,
     ships: z.record(z.string().refine(isUuid), z.string().pipe(z.enum(SHIP_VALUES))),
+    // 画面に出した箱の送料（出品 id → 額。同じ箱の物は同じ額）
+    shipFees: z.record(z.string().refine(isUuid), z.number().int().min(0).max(100000)),
+    // 画面に出した箱の区分（出品 id → 区分。同じ箱の物は同じ値）と、お支払い合計
+    proxies: z.record(z.string().refine(isUuid), z.enum(["none", "buyer", "seller"])),
+    shownTotal: z.number().int().min(0).max(10_000_000),
     saveAddress: z.boolean().optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
     // 買う物の全部に配送方法がある
-    if (v.listingIds.some((id) => !v.ships[id])) ctx.addIssue({ code: "custom", path: ["ships"], message: SHIP_MESSAGE });
+    if (v.listingIds.some((id) => !v.ships[id] || v.shipFees[id] === undefined)) {
+      ctx.addIssue({ code: "custom", path: ["ships"], message: SHIP_MESSAGE });
+    }
+    // 買う物の全部に、画面に出した箱の区分がある
+    if (v.listingIds.some((id) => !v.proxies[id])) {
+      ctx.addIssue({ code: "custom", path: ["proxies"], message: RELOAD_MESSAGE });
+    }
     // 買わない物の配送方法は混ぜない
-    if (Object.keys(v.ships).some((id) => !v.listingIds.includes(id))) {
+    if ([...Object.keys(v.ships), ...Object.keys(v.shipFees), ...Object.keys(v.proxies)].some((id) => !v.listingIds.includes(id))) {
       ctx.addIssue({ code: "custom", path: ["listingIds"], message: "" });
     }
   });
@@ -115,7 +133,8 @@ const POST_OFFICE_MESSAGES: Record<string, string> = {
 
 function messageOf(path: readonly PropertyKey[] | undefined, postOffice: boolean): string {
   const [top, field] = path ?? [];
-  if (top === "ships") return SHIP_MESSAGE;
+  if (top === "ships" || top === "shipFees") return SHIP_MESSAGE;
+  if (top === "proxies" || top === "shownTotal") return RELOAD_MESSAGE;
   if (top !== "address") return "カートの中身と支払い方法を確かめてください。";
   const messages = postOffice ? POST_OFFICE_MESSAGES : FIELD_MESSAGES;
   return (typeof field === "string" && messages[field]) || "お届け先を確かめてください。";
@@ -140,4 +159,11 @@ export function parsePlaceInput(input: unknown): { ok: true; data: PlaceOrderDat
     return { ok: false, message: POST_OFFICE_ONLY };
   }
   return { ok: true, data: parsed.data };
+}
+
+/** カートの配送の選び直し（rechooseCartProxy）の値。真偽の値だけを受け、ほかは null（4回目の再点検 P2。
+    文字の "false" を代理配送に、null や無しを直接配送にして、選び直しの求めを黙って外さない） */
+export function cartProxyChoice(v: unknown): boolean | null {
+  const r = z.boolean().safeParse(v);
+  return r.success ? r.data : null;
 }

@@ -7,13 +7,13 @@ import { toPaidOptions } from "@/lib/paid-options";
 import { listingImage } from "@/lib/storage";
 
 export const CAST_LISTING_COLUMNS =
-  "id, status, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_ok, pre_message_ok, followers_only, cool_shipping, ship_estimate, ng_note, paid_options, image_paths";
+  "id, status, title, description, category, worn_days, material, color, size, price, stock_mode, opt_photo, opt_letter, opt_ziplock, opt_card, opt_video, opt_extend, max_worn_days, request_only, same_day, anonymous_ok, anonymous_only, pre_message_ok, followers_only, ship_estimate, ng_note, paid_options, image_paths";
 
 function pick<T extends string>(list: readonly { value: T }[], v: string | null): T | null {
   return list.find((x) => x.value === v)?.value ?? null;
 }
 
-/** 新しく出品するときの値。発送目安と匿名配送は、キャラのプロフィールの設定に合わせる */
+/** 新しく出品するときの値。発送目安は、キャラのプロフィールの設定に合わせる。代理配送は「購入者の希望に合わせる」から（app/listings/new と同じ） */
 export function newCastListing(cast: { ship_estimate: string | null; supported_options: string[] | null }): ListingFormValues {
   const ship = pick(SHIP_ESTIMATES, cast.ship_estimate) ?? "same_next";
   return {
@@ -36,9 +36,9 @@ export function newCastListing(cast: { ship_estimate: string | null; supported_o
     request_only: false,
     same_day: ship === "same_next",
     anonymous_ok: (cast.supported_options ?? []).includes("anonymous"),
+    anonymous_only: false,
     pre_message_ok: true,
     followers_only: false,
-    cool_shipping: false,
     ship_estimate: ship,
     ng_note: "",
     paid_options: [],
@@ -71,10 +71,11 @@ export function castListingValues(l: Row): { values: ListingFormValues; images: 
     max_worn_days: n("max_worn_days"),
     request_only: b("request_only"),
     same_day: b("same_day"),
+    // 前の印（読まない）。DB の値をそのまま書き戻す
     anonymous_ok: b("anonymous_ok"),
+    anonymous_only: b("anonymous_only"),
     pre_message_ok: b("pre_message_ok"),
     followers_only: b("followers_only"),
-    cool_shipping: b("cool_shipping"),
     ship_estimate: pick(SHIP_ESTIMATES, s("ship_estimate")) ?? "same_next",
     ng_note: s("ng_note") ?? "",
     paid_options: toPaidOptions(l.paid_options as Parameters<typeof toPaidOptions>[0]),

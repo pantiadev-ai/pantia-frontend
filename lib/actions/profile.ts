@@ -13,6 +13,7 @@ import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { actingSeller } from "@/lib/shop";
 import { removeImages } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
+import { shownProfileOptions } from "@/lib/listing-options";
 
 /** プロフィールの保存の連打を止める（共通の表に無いので、ここで持つ） */
 
@@ -105,7 +106,8 @@ export async function updateProfile(input: ProfileInput, actAs?: string | null):
               height_cm: d.height_cm ?? null,
               body_type: d.body_type ?? null,
               ship_estimate: d.ship_estimate ?? null,
-              supported_options: Array.from(new Set(d.supported_options ?? [])),
+              // 代理配送（前の値）は受けても保存しない（選択肢から外した。開いたままの前の画面から来ても止めない）
+              supported_options: shownProfileOptions(Array.from(new Set(d.supported_options ?? []))),
               ng_note: d.ng_note ?? "",
               accept_messages: who.viaShop ? false : (d.accept_messages ?? true),
             })

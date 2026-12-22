@@ -433,7 +433,7 @@ test.describe("注文", () => {
   });
 
   // 先方の声 ㊳（2026-12-04）「管理画面もオプション無し価格になっており、購入価格と表記が一致しなかった」。
-  // 詳細の「小計」は匿名配送の料金を含まない額（手数料と売上の計算の元）で、匿名配送だけの注文では商品の値段と同じに見えた
+  // 詳細の「小計」は代理配送料を含まない額（手数料と売上の計算の元）で、代理配送だけの注文では商品の値段と同じに見えた
   test("オプションつきの注文は、一覧に購入者の払った額とオプションの額が出て、詳細の内訳は購入者の合計と売上の計算の元が分かれる", async ({ page, context }) => {
     const r = rid();
     const title = `D選択${r}`;
@@ -452,8 +452,8 @@ test.describe("注文", () => {
     });
     expect(error).toBeNull();
     const orderId = (data as { order_ids: string[] }).order_ids[0];
-    const [o] = await sql<{ total: number; subtotal: number; fee: number; seller_net: number; anonymous_fee: number }>(
-      `select total, subtotal, fee, seller_net, anonymous_fee from public.orders where id = ${lit(orderId)}`,
+    const [o] = await sql<{ total: number; subtotal: number; fee: number; fee_rate: number; seller_net: number; anonymous_fee: number }>(
+      `select total, subtotal, fee, fee_rate::float8 as fee_rate, seller_net, anonymous_fee from public.orders where id = ${lit(orderId)}`,
     );
     const y = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
     expect(o.total).toBe(2800 + 2000 + o.anonymous_fee);
@@ -462,19 +462,22 @@ test.describe("注文", () => {
     await page.goto(`/admin/orders?q=${encodeURIComponent(title)}`);
     const row = rowOf(page, title);
     await expect(row).toContainText(y(o.total));
-    // 匿名配送の料金はオプションと分けて出す（箱に1回。0032）
+    // 代理配送料はオプションと分けて出す（箱に1回。0032）。入金額と運営の受け取りも出す（配送仕様書 2026-12-21）
     await expect(row).toContainText(`うちオプション ${y(2000)}`);
-    await expect(row).toContainText(`うち匿名配送 ${y(o.anonymous_fee)}`);
+    await expect(row).toContainText(`うち代理配送料 ${y(o.anonymous_fee)}`);
+    await expect(row).toContainText(`入金 ${y(o.seller_net)}・運営 ${y(o.fee + o.anonymous_fee)}`);
 
     await page.goto(`/admin/orders/${orderId}`);
     const line = (label: string) => page.locator(".adm-statline").filter({ has: page.getByText(label, { exact: true }) }).locator("b");
     await expect(line("商品の価格")).toHaveText(y(2800));
     await expect(line("着用写真集")).toHaveText(y(2000));
-    await expect(line("匿名配送")).toHaveText(y(o.anonymous_fee));
+    await expect(line("代理配送料（購入者の負担）")).toHaveText(y(o.anonymous_fee));
     await expect(line("お支払い（購入者の合計）")).toHaveText(y(o.total));
-    await expect(line("手数料・売上の計算の元（匿名配送・送料を除く）")).toHaveText(y(o.subtotal));
-    await expect(line("出品者の受け取り")).toHaveText(y(o.seller_net));
-    await expect(line("運営の受け取り（手数料＋匿名配送）")).toHaveText(y(o.fee + o.anonymous_fee));
+    await expect(line("商品代金（小計。手数料の計算の元）")).toHaveText(y(o.subtotal));
+    await expect(line(`販売手数料（${Math.round(o.fee_rate * 1000) / 10}%）`)).toHaveText(`−${y(o.fee)}`);
+    await expect(line("出品者の受け取り（入金額）")).toHaveText(y(o.seller_net));
+    await expect(line("運営の受け取り（手数料＋代理配送料）")).toHaveText(y(o.fee + o.anonymous_fee));
+    await expect(page.locator("dl.adm-dl dt").filter({ hasText: /^代理配送$/ }).locator("xpath=following-sibling::dd[1]")).toHaveText("あり（購入者の負担）");
     // 説明のない「小計」は出さない
     await expect(page.locator(".adm-statline").getByText("小計", { exact: true })).toHaveCount(0);
   });

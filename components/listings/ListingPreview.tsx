@@ -1,11 +1,13 @@
 "use client";
 /* 出品フォームの「プレビュー確認」で出す、購入者から見た商品ページに近い形。
-   入力中の内容（まだ保存していない物）をそのまま並べる。値段は見込みで、本当の値段は購入のときに DB が決める。 */
+   入力中の内容（まだ保存していない物）をそのまま並べる。値段は見込みで、本当の値段は購入のときに DB が決める。
+   配送仕様書 2026-12-21: 名前は「代理配送」。クール便はやめた（札と発送方法の文を外した）。「代理配送で送る」の商品は札を出す。 */
 import { useState, type RefObject } from "react";
 import type { UploadedImage } from "@/components/ImageUploader";
 import type { ListingFormValues } from "@/components/listings/ListingForm";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES, labelOf } from "@/lib/labels";
 import type { PaidOption } from "@/lib/paid-options";
+import { PROXY_NAME } from "@/lib/shipping";
 
 type Props = {
   values: ListingFormValues;
@@ -45,11 +47,10 @@ export default function ListingPreview({
   const badges = [
     f.same_day && "⚡ 即日発送",
     f.opt_photo && "📸 写真付き",
-    f.anonymous_ok && "📦 匿名配送可",
+    f.anonymous_only && `📦 ${PROXY_NAME}（出品者の負担）`,
     f.opt_letter && "💌 手紙同封",
     f.opt_video && "🎬 動画対応",
     f.pre_message_ok && "💬 事前相談OK",
-    f.cool_shipping && "❄️ 冷凍便",
     f.followers_only && "🔒 フォロワー限定",
   ].filter((b): b is string => !!b);
 
@@ -80,7 +81,10 @@ export default function ListingPreview({
     ["素材", labelOf(MATERIALS, f.material) || "—"],
     ["色", labelOf(COLORS, f.color) || "—"],
     ["サイズ", labelOf(SIZES, f.size) || "—"],
-    ["発送方法", [f.anonymous_ok ? "匿名配送可" : "通常配送", f.cool_shipping ? "冷凍便" : ""].filter(Boolean).join(" / ")],
+    [
+      "発送方法",
+      f.anonymous_only ? `${PROXY_NAME}で届きます（費用は出品者の負担）` : `ゆうパック着払い・レターパックライト（${PROXY_NAME}も選べます）`,
+    ],
     ["発送目安", labelOf(SHIP_ESTIMATES, f.ship_estimate) || "—"],
     ["在庫", f.stock_mode === "multiple" ? "複数あり" : "1点のみ"],
   ];

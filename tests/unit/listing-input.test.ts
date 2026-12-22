@@ -1,7 +1,17 @@
 /* 出品の入力の確かめ方（lib/listing-input.ts）。ふつうの出品（saveListing）とキャラの出品（管理画面）が同じ部品を使う */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { INCOMPLETE, ListingSchema, isComplete, listingRow, listingRowError, type ParsedListing } from "../../lib/listing-input.ts";
+import {
+  INCOMPLETE,
+  ListingSchema,
+  isComplete,
+  listingRow,
+  listingRowError,
+  proxyMinListingPrice,
+  proxyPriceError,
+  type ParsedListing,
+} from "../../lib/listing-input.ts";
+import { proxyPriceOk } from "../../lib/price-estimate.ts";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -29,9 +39,9 @@ function input(extra: Partial<ParsedListing> = {}): ParsedListing {
     request_only: false,
     same_day: true,
     anonymous_ok: false,
+    anonymous_only: false,
     pre_message_ok: true,
     followers_only: false,
-    cool_shipping: false,
     ship_estimate: "same_next",
     ng_note: "",
     paid_options: [],
@@ -76,9 +86,9 @@ test("有料オプションの誤りは、その文をそのまま返す", () =>
   assert.notEqual(msg, PHOTO_AGAIN);
 });
 
-test("行はちょうど26列で、名義と状態を含まない", () => {
+test("行はちょうど27列で、名義と状態を含まない", () => {
   const keys = Object.keys(listingRow(input()));
-  assert.equal(keys.length, 26);
+  assert.equal(keys.length, 27);
   assert.ok(!keys.includes("seller_id"));
   assert.ok(!keys.includes("status"));
 });
@@ -93,4 +103,47 @@ test("公開に要る項目がそろっているか", () => {
   assert.equal(isComplete(input({ description: "" })), false);
   assert.equal(isComplete(input({ image_paths: [] })), false);
   assert.match(INCOMPLETE, /写真（1〜5枚）/);
+});
+
+// 配送仕様書 2026-12-21: クール便はやめる。代理配送は「購入者の希望に合わせる」と「代理配送で送る（費用は出品者の負担）」の2択
+test("クール便は受けず、行ではいつも false。「代理配送で送る」はそのまま行に入る", () => {
+  assert.equal(ListingSchema.safeParse({ ...input(), cool_shipping: true }).success, false);
+  assert.equal(listingRow(input()).cool_shipping, false);
+  assert.equal(listingRow(input({ anonymous_only: true })).anonymous_only, true);
+  assert.equal(listingRow(input()).anonymous_only, false);
+});
+
+test("前の匿名配送の印（anonymous_ok）は、受けた値をそのまま書き戻す（古い値を書き換えない）", () => {
+  assert.equal(listingRow(input({ anonymous_ok: true })).anonymous_ok, true);
+  assert.equal(listingRow(input({ anonymous_ok: false })).anonymous_ok, false);
+});
+
+test("「代理配送で送る」で受け取り額が 0 円を下回る価格は、理由と、選べるいちばん安い価格（100円単位）を返す", () => {
+  // 個人 15%・代理配送料 ¥600: 700 − 105 − 600 = −5 で足りない。800 − 120 − 600 = 80 で足りる
+  const low = proxyPriceError({ anonymous_only: true, price: 700 }, 0.15, 600);
+  assert.equal(
+    low,
+    "「代理配送で送る（費用は出品者の負担）」にすると、代理配送料（¥600）を引いた受け取り額が 0 円を下回ります。" +
+      "販売価格を ¥800 以上にするか、「購入者の希望に合わせる」にしてください。",
+  );
+  assert.equal(proxyPriceError({ anonymous_only: true, price: 800 }, 0.15, 600), null);
+  // 「購入者の希望に合わせる」・価格なし（下書き）は見ない
+  assert.equal(proxyPriceError({ anonymous_only: false, price: 500 }, 0.15, 600), null);
+  assert.equal(proxyPriceError({ anonymous_only: true, price: null }, 0.15, 600), null);
+  // 店舗 10%: 700 − 70 − 600 = 30 で足りる
+  assert.equal(proxyPriceError({ anonymous_only: true, price: 700 }, 0.1, 600), null);
+});
+
+test("「代理配送で送る」のいちばん安い価格は、DB と同じ式で足り、100円下げると足りない（¥500 より下にはしない）", () => {
+  for (const rate of [0, 0.1, 0.15, 0.2, 0.333]) {
+    for (const fee of [0, 300, 600, 1000, 2500]) {
+      const min = proxyMinListingPrice(rate, fee);
+      assert.ok(min >= 500 && min % 100 === 0, `${rate} ${fee}`);
+      assert.ok(proxyPriceOk(min, rate, fee), `${rate} ${fee}`);
+      if (min > 500) assert.ok(!proxyPriceOk(min - 100, rate, fee), `${rate} ${fee}`);
+    }
+  }
+  assert.equal(proxyMinListingPrice(0.15, 600), 800);
+  assert.equal(proxyMinListingPrice(0.1, 600), 700);
+  assert.equal(proxyMinListingPrice(0.15, 0), 500);
 });

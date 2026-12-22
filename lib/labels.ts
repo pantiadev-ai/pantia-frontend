@@ -49,23 +49,36 @@ export const BODY_TYPES = [
   { value: "chubby", label: "ぽっちゃり" },
 ] as const;
 
-/** 出品者が対応できる付け物（profiles.supported_options） */
+/** 出品者が対応できる付け物（profiles.supported_options）。代理配送（前の値 "anonymous"）は運営の仕組みで、どの商品でも
+    選べるので、ここには出さない（配送仕様書 2026-12-21。DB の CHECK は前の値を受けるまま。読むときに落とす） */
 export const SUPPORTED_OPTIONS = [
   { value: "photo", label: "着用写真" },
   { value: "days", label: "着用日数の相談" },
   { value: "same_day", label: "即日発送" },
-  { value: "anonymous", label: "匿名配送" },
   { value: "letter", label: "手紙" },
   { value: "request", label: "リクエスト対応" },
   { value: "bundle", label: "まとめ買い" },
 ] as const;
 
+/** 配送会社の表示（前の注文のヤマト・佐川・その他も読めるように残す） */
 export const CARRIERS = [
   { value: "yamato", label: "ヤマト運輸" },
   { value: "sagawa", label: "佐川急便" },
   { value: "japanpost", label: "日本郵便" },
   { value: "other", label: "その他" },
 ] as const;
+
+/** 出品者が発送の連絡で選べる配送会社（配送方法はゆうパック着払いとレターパックライトだけなので、日本郵便だけ。
+    配送仕様書 2026-12-21。DB の ship_order は前の値も受けるまま） */
+export const SHIP_CARRIERS = [{ value: "japanpost", label: "日本郵便" }] as const;
+
+/** 発送の連絡の配送会社の選択肢。前の配送方法（ヤマト着払いなど）で買われた注文は、その配送会社も選べる */
+export function shipCarrierChoices(defaultCarrier: string | null | undefined): { value: string; label: string }[] {
+  const out: { value: string; label: string }[] = SHIP_CARRIERS.map((c) => ({ value: c.value, label: c.label }));
+  const old = CARRIERS.find((c) => c.value === defaultCarrier);
+  if (old && !out.some((c) => c.value === old.value)) out.push({ value: old.value, label: old.label });
+  return out;
+}
 
 export const PAYMENT_METHODS = [
   { value: "card", label: "クレジットカード" },

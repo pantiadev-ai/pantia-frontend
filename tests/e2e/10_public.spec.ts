@@ -4,6 +4,7 @@ import { freshUser, lit, seedListing, sql, type Cast } from "./_db";
 import { expect, test } from "./_fixtures";
 import { RULES, anonClient, bulkListings, hidePosts, prefillHits, seedPost, setListingStatus, setProfile, tok, uniqueIp } from "./_a";
 import { seedPendingOrder } from "./_b";
+import { LIGHT_FEE, PROXY_BURDEN_RULE } from "../../lib/shipping";
 
 /** 公開している（本人確認済みの）出品者を、乱数入りの名前で作る */
 async function publicSeller(prefix: string): Promise<Cast> {
@@ -636,11 +637,11 @@ test.describe("静的なページ", () => {
   // 郵便局留め（先方の依頼 2026-12-20）。規約の 8・9・10・13 とヘルプに決まりを書く
   test("利用規約の 8・9・10・13 に、郵便局留めの決まり（日本郵便限定・氏名の開示・本人確認書類・保管期限・期限切れの扱い）がある", async ({ page }) => {
     await page.goto("/terms");
-    await expect(page.locator(".updated-badge")).toContainText("最終更新：2026年12月20日");
+    await expect(page.locator(".updated-badge")).toContainText("最終更新：2026年12月22日");
 
     const s8 = page.locator("#s8");
     await expect(s8.getByRole("heading", { level: 3, name: "郵便局留めで受け取る場合" })).toBeVisible();
-    await expect(s8).toContainText("日本郵便のレターパックプラス・レターパックライトだけ");
+    await expect(s8).toContainText("日本郵便のレターパックライトだけ");
     await expect(s8).toContainText("受取人の氏名（フルネーム）");
     await expect(s8).toContainText("本人確認書類");
     await expect(s8).toContainText("原則10日間");
@@ -680,9 +681,9 @@ test.describe("静的なページ", () => {
     await expect(page.locator("#p4")).toContainText("郵便局留めの注文では");
   });
 
-  // 出品者の取り消しで返すのは、その注文の代金（0033。同じ箱のほかの注文が届くときは、送料・匿名配送の料金はそちらへ移る）
-  test("利用規約 9・ヘルプ・購入の流れは、出品者の取り消しを「全額返金」と書かず、送料・匿名配送の料金が同じ箱のほかの注文へ移ることを書く", async ({ page }) => {
-    const moved = "同じ箱のほかの注文が届くときは、送料・匿名配送の料金はそちらに移ります";
+  // 出品者の取り消しで返すのは、その注文の代金（0033。同じ箱のほかの注文が届くときは、送料・代理配送料はそちらへ移る）
+  test("利用規約 9・ヘルプ・購入の流れは、出品者の取り消しを「全額返金」と書かず、送料・代理配送料が同じ箱のほかの注文へ移ることを書く", async ({ page }) => {
+    const moved = "同じ箱のほかの注文が届くときは、送料・代理配送料はそちらに移ります";
 
     await page.goto("/terms");
     const row = page.locator("#s9 tr", { hasText: "出品者都合でのキャンセル（発送前）" });
@@ -701,6 +702,37 @@ test.describe("静的なページ", () => {
     await expect(page.locator("#faq")).toContainText("その注文の代金を返金します");
     await expect(page.locator("#faq")).toContainText(moved);
     await expect(page.locator("main")).not.toContainText("全額");
+  });
+
+  // 配送仕様書 2026-12-21: 配送は日本郵便の2つ（ゆうパック着払い・レターパックライト）。名前は「代理配送」。クール便はやめた。
+  // 代理配送の負担の決まり（lib/shipping.ts の PROXY_BURDEN_RULE）は、規約・ヘルプ・購入の流れ・特商法で同じ文
+  test("規約・ヘルプ・購入の流れ・特商法は、代理配送の負担の決まりを書き、クール便・ヤマト宅急便・レターパックプラス・匿名配送・「代理配送のみ」を書かない", async ({ page }) => {
+    for (const path of ["/terms", "/help", "/how-to-buy", "/legal"]) {
+      await page.goto(path);
+      const main = page.locator("main");
+      await expect(main, path).toContainText(PROXY_BURDEN_RULE);
+      for (const word of ["クール", "ヤマト宅急便", "レターパックプラス", "匿名配送", "代理配送のみ"]) {
+        await expect(main, `${path} に「${word}」`).not.toContainText(word);
+      }
+    }
+
+    // 自動の取引完了は、代理配送では運営からの発送から数える
+    const counted = "代理配送は、運営からお届け先へ発送した日から数えます";
+    await page.goto("/terms");
+    await expect(page.locator("#s8")).toContainText(counted);
+    await page.goto("/help");
+    await expect(page.locator("#h6")).toContainText(counted);
+
+    // 購入の流れの 4,000円の例は、購入者の負担と出品者の負担の両方の行がある（代理配送料は設定の額）
+    const [st] = await sql<{ anonymous_fee: number }>(`select anonymous_fee from public.site_settings`);
+    const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
+    await page.goto("/how-to-buy");
+    await expect(page.locator("#step6")).toContainText(counted);
+    const row = (name: string) => page.locator("#step4 tr", { hasText: name });
+    await expect(row("代理配送＋着払い（購入者の負担）")).toContainText(yen(4000 + st.anonymous_fee));
+    await expect(row("代理配送＋レターパックライト（購入者の負担）")).toContainText(yen(4000 + st.anonymous_fee + LIGHT_FEE * 2));
+    await expect(row("代理配送＋着払い（出品者の負担）")).toContainText(yen(4000));
+    await expect(row("代理配送＋レターパックライト（出品者の負担）")).toContainText(yen(4000 + LIGHT_FEE));
   });
 });
 

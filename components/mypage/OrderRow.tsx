@@ -15,9 +15,11 @@ type Props = {
   createdAt: string;
   /** 相手の名前（出品者から見るときは maskName を通した物） */
   who: string;
+  /** 金額の内訳の1行（売上の画面。lib/order-money.ts の salesBreakdown）。無ければ出さない */
+  detail?: string;
 };
 
-export default function OrderRow({ id, title, imagePath, price, status, createdAt, who }: Props) {
+export default function OrderRow({ id, title, imagePath, price, status, createdAt, who, detail }: Props) {
   const img = listingImage(imagePath);
   return (
     <Link href={`/orders/${id}`} className="order-item">
@@ -29,6 +31,11 @@ export default function OrderRow({ id, title, imagePath, price, status, createdA
         <div className="order-meta">
           {who} ・ {dateTimeJst(createdAt)}
         </div>
+        {detail && (
+          <div className="order-meta" data-testid="order-breakdown">
+            {detail}
+          </div>
+        )}
       </div>
       <div className="order-price">{yen(price)}</div>
       <div className={orderStatusClass(status)}>{ORDER_STATUS[status]?.label ?? status}</div>

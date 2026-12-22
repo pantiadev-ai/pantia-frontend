@@ -115,7 +115,7 @@ export default function AddressForm({ initial }: { initial: SavedAddress | null 
               <input className="acc-input" autoComplete="address-line2" maxLength={100} value={f.address2} onChange={set("address2")} />
             </label>
           </div>
-          <p className="acc-note">電話番号はハイフンがあっても無くても大丈夫です。お届け先は出品者に伝わります（匿名配送を選んだときを除く）。</p>
+          <p className="acc-note">電話番号はハイフンがあっても無くても大丈夫です。お届け先は出品者に伝わります（代理配送を選んだときを除く）。</p>
           <FormMessage error={error} message={message} />
           <div className="acc-actions">
             {initial && (

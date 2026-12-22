@@ -168,15 +168,44 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "order.shipping_moved":
     case "order.anonymous_fee_moved": {
       // detail は {order_no, to_order_no, shipping_fee | anonymous_fee, via}（0030・0032）。via は 'cancel'（取り消し）か 'late_payment'（遅れた入金）
-      const what = row.action === "order.shipping_moved" ? `送料 ${yen(int(d.shipping_fee))}` : `匿名配送の料金 ${yen(int(d.anonymous_fee))}`;
+      // 0035 から送料の記録に shipping_fee_operator（うち運営の分）が付く
+      const op = int(d.shipping_fee_operator) ?? 0;
+      const what =
+        row.action === "order.shipping_moved"
+          ? `送料 ${yen(int(d.shipping_fee))}${op > 0 ? `（うち運営の分 ${yen(op)}）` : ""}`
+          : `代理配送料 ${yen(int(d.anonymous_fee))}`;
       const to = int(d.to_order_no);
       const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
       return v("📦", "blue", "注文", `${orderLabel}の${what}を、同じ箱の${to != null ? `注文 #${to}` : "注文"}へ移しました${when}`);
     }
+    // 代理配送の到着・再発送・宛先を見た（0036）。照合のメモと追跡番号は管理画面だけに出る
+    case "order.proxy_arrived":
+      return v("📥", "blue", "代理配送", `${by}${orderLabel}の運営への到着を登録しました${str(d.note) ? `（メモ: ${str(d.note).slice(0, 60)}）` : ""}`);
+    case "order.proxy_reshipped":
+      return v("📦", "green", "代理配送", `${by}${orderLabel}を購入者へ再発送しました（追跡番号 ${str(d.tracking_no)}）`);
+    case "order.proxy_address_view":
+      return v("👁", "blue", "代理配送", `${by}${orderLabel}の再発送の宛先を見ました`);
     case "order.seller_cancel":
       return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（出品者）${why}`);
     case "order.buyer_cancel_pending":
       return v("❌", "yellow", "注文", `${by}支払い前の注文を${int(d.count) ?? ""}件取り消しました`);
+    case "order.seller_charge_moved": {
+      // 出品者の負担（代理配送）を同じ箱の注文へ移した（0035）。detail は {order_no, to_order_no, seller_charge（取引中の注文へ移した額）,
+      // clawed（同じ箱の完了した注文の売上から台帳で引いた額）, waived（運営がかぶった額）, via}
+      const moved = int(d.seller_charge) ?? 0;
+      const clawed = int(d.clawed) ?? 0;
+      const waived = int(d.waived) ?? 0;
+      const to = int(d.to_order_no);
+      const when = str(d.via) === "late_payment" ? "（遅れた入金で返金になったため）" : "（取り消しのため）";
+      const bits = [
+        // to_order_no は移した先（送料・代理配送料の移す先で、出品者の負担もまずここへ。足りない分は同じ箱のほかの取引中の注文へ）
+        moved > 0 ? `${yen(moved)} を同じ箱の取引中の注文へ移しました${to != null ? `（移した先: 注文 #${to} など）` : ""}` : "",
+        clawed > 0 ? `${yen(clawed)} を同じ箱の完了した注文の売上から差し引きました` : "",
+        waived > 0 ? `${yen(waived)} は売上が足りないため運営の負担にしました` : "",
+      ].filter(Boolean);
+      const text = `${orderLabel}の出品者の負担: ${bits.length ? bits.join("。") : "移す額はありませんでした"}`;
+      return v("📦", "blue", "注文", `${text}${when}`);
+    }
     case "payment.amount_mismatch":
       return v("⚠️", "red", "決済", `決済の金額が合いません（請求 ${yen(int(d.expected))}・受け取り ${yen(int(d.received))}）`);
     case "payment.late_refund_needed":

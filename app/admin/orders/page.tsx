@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ActionButton from "@/components/admin/ActionButton";
 import AdminShell from "@/components/admin/AdminShell";
+import ProxyReshipLink from "@/components/admin/ProxyReshipLink";
 import TestRevertButton from "@/components/admin/TestRevertButton";
 import { orderBadge } from "@/components/admin/badges";
 import { Badge, Empty, FilterBar, Pager, TableTitle } from "@/components/admin/parts";
@@ -11,7 +12,9 @@ import { nicknamesOf, pageOf, param, pick, rangeOf, requireAdminPage } from "@/l
 import { testRevertedIds } from "@/lib/admin-test-revert";
 import { dateTimeJst, excerpt, num, orderNo, yen } from "@/lib/format";
 import { labelOf, ORDER_STATUS, PAYMENT_METHODS } from "@/lib/labels";
+import { splitOrderMoney, type OrderMoneyRow } from "@/lib/order-money";
 import { escapeLike, isUuid } from "@/lib/search";
+import { PROXY_FEE_NAME, PROXY_NAME } from "@/lib/shipping";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const metadata: Metadata = { title: "注文管理" };
@@ -47,36 +50,39 @@ function transferGroups(
 }
 
 /** 金額の欄: 購入者が払った額（total）。オプションがあれば、うちオプションの額も出す（先方の声 ㊳ 2026-12-04。内訳は詳細で見る） */
-/** 合計と内訳（オプション・匿名配送・送料は別に出す。送料と匿名配送の料金は、同じ箱のうち料金の付いた注文1件にだけ入る。0030・0032） */
-function OrderAmount({
-  total,
-  basePrice,
-  shippingFee,
-  anonymousFee,
-}: {
-  total: number;
-  basePrice: number;
-  shippingFee: number;
-  anonymousFee: number;
-}) {
-  const options = total - basePrice - shippingFee - anonymousFee;
+/** 合計と内訳（オプション・代理配送料・送料は別に出す。送料と代理配送料は、同じ箱のうち料金の付いた注文1件にだけ入る。0030・0032）。
+    送料のうち運営の分・出品者の負担（代理配送）・入金額と運営の受け取りも出す（配送仕様書 2026-12-21。分け方は lib/order-money.ts） */
+function OrderAmount({ o }: { o: OrderMoneyRow & { status: string } }) {
+  const s = splitOrderMoney(o);
+  const options = o.total - o.base_price - o.shipping_fee - o.anonymous_fee;
   const note = { fontSize: 12, fontWeight: 400, whiteSpace: "nowrap" } as const;
   return (
     <>
-      {yen(total)}
+      {yen(o.total)}
       {options > 0 && (
         <div className="adm-muted" style={note}>
           うちオプション {yen(options)}
         </div>
       )}
-      {anonymousFee > 0 && (
+      {o.anonymous_fee > 0 && (
         <div className="adm-muted" style={note}>
-          うち匿名配送 {yen(anonymousFee)}
+          うち{PROXY_FEE_NAME} {yen(o.anonymous_fee)}
         </div>
       )}
-      {shippingFee > 0 && (
+      {o.shipping_fee > 0 && (
         <div className="adm-muted" style={note}>
-          うち送料 {yen(shippingFee)}
+          うち送料 {yen(o.shipping_fee)}
+          {s.buyer.shippingOperator > 0 && `（運営の分 ${yen(s.buyer.shippingOperator)}）`}
+        </div>
+      )}
+      {s.proxyBy === "seller" && (
+        <div className="adm-muted" style={note}>
+          {PROXY_NAME}は出品者の負担{s.seller.charge > 0 && ` −${yen(s.seller.charge)}`}
+        </div>
+      )}
+      {o.status !== "cancelled" && (
+        <div className="adm-muted" style={note}>
+          入金 {yen(s.seller.net)}・運営 {yen(s.operator.total)}
         </div>
       )}
     </>
@@ -101,7 +107,8 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
   const [from, to] = rangeOf(page);
 
   const service = createServiceClient();
-  const cols = "id, order_no, title, total, base_price, shipping_fee, anonymous_fee, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
+  const cols =
+    "id, order_no, title, total, base_price, subtotal, fee, fee_rate, seller_net, anonymous, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, ship_method, anonymous_fee, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
   let query = service.from("orders").select(cols, { count: "exact" });
   if (status) query = query.eq("status", status);
   if (method) query = query.eq("payment_method", method);
@@ -153,6 +160,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
 
   return (
     <AdminShell active="orders" title="注文管理">
+      <ProxyReshipLink />
       {transfers.length > 0 && (
         <div className="table-card" data-testid="transfer-table">
           <div className="table-toolbar">
@@ -251,7 +259,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     <td>{who(o.buyer_id)}</td>
                     <td>{excerpt(o.title, 24)}</td>
                     <td className="adm-price">
-                      <OrderAmount total={o.total} basePrice={o.base_price} shippingFee={o.shipping_fee} anonymousFee={o.anonymous_fee} />
+                      <OrderAmount o={o} />
                     </td>
                     <td>{labelOf(PAYMENT_METHODS, o.payment_method) || o.payment_method}</td>
                     <td className="adm-muted">{dateTimeJst(o.cancelled_at)}</td>
@@ -358,7 +366,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     <td>{who(o.seller_id)}</td>
                     <td>{excerpt(o.title, 24)}</td>
                     <td className="adm-price">
-                      <OrderAmount total={o.total} basePrice={o.base_price} shippingFee={o.shipping_fee} anonymousFee={o.anonymous_fee} />
+                      <OrderAmount o={o} />
                     </td>
                     <td className="adm-muted">{dateTimeJst(o.created_at)}</td>
                     <td>

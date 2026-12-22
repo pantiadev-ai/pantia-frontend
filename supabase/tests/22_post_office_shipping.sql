@@ -13,6 +13,10 @@
 --     残りが無い・残りが全部取引完了なら、送料も一緒に返金する。入金前の取り消しは移さない
 --   ・郵便局留めの受取先は order_addresses（同じ RLS・同じ消す時期）
 --   ・配送方法を送らない呼び出し（出し入れの間の前の画面）は、配送方法なし・送料 0 で通す
+-- 0035（配送仕様書 2026-12-21）で変わった所（この試験の期待も合わせた。新しい決まりの全体は 26 番）:
+--   ・新しい購入で選べるのはゆうパック着払い・レターパックライトだけ（プラス・ヤマトの2つは古い注文の表示のためだけに残す）
+--   ・郵便局留めはレターパックライトだけ／代理配送（前の匿名配送）でも着払いを選べる／クール便の決まりはやめた
+--   ・購入者の負担の代理配送のライトは2枚分（860）。画面に出した箱の送料（"ship_fee"）を送らない前の画面は、その箱を断る
 create function pg_temp.co2(p_buyer uuid, p_items jsonb, p_addr jsonb default null, p_method text default 'mock') returns text language sql as $f$
   select pg_temp.val(null, 'service_role', format('select public.create_checkout(%L, %L::jsonb, %L, %L::jsonb)::text',
     p_buyer, p_items, p_method, coalesce(p_addr, pg_temp.addr())));
@@ -20,6 +24,10 @@ $f$;
 -- 買う物1つ（配送方法つき）
 create function pg_temp.it(p_listing uuid, p_ship text, p_opts jsonb default '{}'::jsonb) returns jsonb language sql as $f$
   select jsonb_build_object('listing_id', p_listing, 'options', p_opts) || case when p_ship is null then '{}'::jsonb else jsonb_build_object('ship', p_ship) end;
+$f$;
+-- 買う物1つ（配送方法と、画面に出した箱の送料つき。0035）
+create function pg_temp.itf(p_listing uuid, p_ship text, p_fee integer, p_opts jsonb default '{}'::jsonb) returns jsonb language sql as $f$
+  select pg_temp.it(p_listing, p_ship, p_opts) || jsonb_build_object('ship_fee', p_fee);
 $f$;
 -- 郵便局留めの受取先（作り物の局と住所）
 create function pg_temp.po() returns jsonb language sql as $f$
@@ -42,7 +50,7 @@ declare
   adm uuid; s1 uuid; s2 uuid; b1 uuid; b2 uuid; b3 uuid; b4 uuid; b5 uuid;
   l1 uuid; l2 uuid; l3 uuid; l4 uuid; l5 uuid; l6 uuid; l7 uuid; l8 uuid; l9 uuid; lc1 uuid; lc2 uuid; lc3 uuid; lc4 uuid;
   lh uuid; lpo uuid; oh uuid; opo uuid; v_got text; v_want text;
-  la uuid; lb uuid; lx uuid; ly uuid; lz uuid; lp uuid; lq uuid; lr uuid; ls uuid; lt uuid;
+  la uuid; lb uuid; lx uuid; ly uuid; lz uuid; lp uuid; lq uuid; lr uuid; ls uuid; lt uuid; lw uuid;
   r text; g uuid; o1 uuid; o2 uuid; o3 uuid; oa uuid; ob uuid; v_rate numeric; v_fee integer; m text; v_sum integer;
 begin
   adm := pg_temp.mkuser('運営', 'buyer');
@@ -57,36 +65,35 @@ begin
   l1 := pg_temp.listing(s1); l2 := pg_temp.listing(s1); l3 := pg_temp.listing(s2); l4 := pg_temp.listing(s1);
   l5 := pg_temp.listing(s1); l6 := pg_temp.listing(s1); l7 := pg_temp.listing(s1); l9 := pg_temp.listing(s2);
   l8 := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
-  lc1 := pg_temp.listing(s1, 'published', 'cool_shipping = true'); lc2 := pg_temp.listing(s1); lc3 := pg_temp.listing(s1);
+  lc1 := pg_temp.listing(s1, 'published', 'cool_shipping = true'); lc2 := pg_temp.listing(s1); lc3 := pg_temp.listing(s1, 'published', 'cool_shipping = true');
   lc4 := pg_temp.listing(s1, 'published', 'cool_shipping = true, anonymous_ok = true');
   lh := pg_temp.listing(s2); lpo := pg_temp.listing(s2);
   la := pg_temp.listing(s1, 'published', 'anonymous_ok = true'); lb := pg_temp.listing(s1, 'published', 'anonymous_ok = true');
   lx := pg_temp.listing(s1); ly := pg_temp.listing(s1); lz := pg_temp.listing(s1);
   lp := pg_temp.listing(s1); lq := pg_temp.listing(s1); lr := pg_temp.listing(s1); ls := pg_temp.listing(s1);
-  lt := pg_temp.listing(s1);
+  lt := pg_temp.listing(s1); lw := pg_temp.listing(s1);
   select fee_rate into v_rate from public.site_settings where id;
   v_fee := round(3000 * v_rate)::integer;
 
   -- 決まりの値 -----------------------------------------------------------------------
-  perform pg_temp.chk('S00 配送方法ごとの送料（日本郵便3つ・ヤマト2つ）',
+  perform pg_temp.chk('S00 配送方法ごとの送料（古い注文の表示のため、5つとも額は残す）',
     public.ship_method_fee('yupack_cod') = 0 and public.ship_method_fee('letterpack_plus') = 600
       and public.ship_method_fee('letterpack_light') = 430 and public.ship_method_fee('yamato_cod') = 0
       and public.ship_method_fee('yamato_cool_cod') = 0 and public.ship_method_fee('sagawa') is null, '');
   -- 選べるかの決まり（引数: 配送方法・郵便局留めか・匿名配送か・クール便の商品があるか）。lib/shipping.ts の shipAllowed と同じ
-  perform pg_temp.chk('S00b 郵便局留めで選べるのはレターパックの2つだけ',
-    public.ship_method_allowed('letterpack_plus', true, false, false) and public.ship_method_allowed('letterpack_light', true, false, false)
+  perform pg_temp.chk('S00b 郵便局留めで選べるのはレターパックライトだけ（0035）',
+    not public.ship_method_allowed('letterpack_plus', true, false, false) and public.ship_method_allowed('letterpack_light', true, false, false)
       and not public.ship_method_allowed('yupack_cod', true, false, false) and not public.ship_method_allowed('yamato_cod', true, false, false)
       and not public.ship_method_allowed(null, true, false, false), '');
-  perform pg_temp.chk('S00b2 匿名配送は着払いを選べない',
-    public.ship_method_allowed('letterpack_light', false, true, false) and not public.ship_method_allowed('yupack_cod', false, true, false)
+  perform pg_temp.chk('S00b2 代理配送でも着払い（ゆうパック）を選べる（0035。前の「匿名配送は着払いなし」をやめた）',
+    public.ship_method_allowed('letterpack_light', false, true, false) and public.ship_method_allowed('yupack_cod', false, true, false)
       and not public.ship_method_allowed('yamato_cod', false, true, false), '');
-  perform pg_temp.chk('S00b3 クール便の商品が入った箱はクール ヤマト宅急便だけ。入っていない箱はクールを選べない',
-    public.ship_method_allowed('yamato_cool_cod', false, false, true) and not public.ship_method_allowed('letterpack_plus', false, false, true)
-      and not public.ship_method_allowed('yamato_cod', false, false, true) and not public.ship_method_allowed('yamato_cool_cod', false, false, false)
-      and public.ship_method_allowed('yamato_cod', false, false, false), '');
-  perform pg_temp.chk('S00b4 クール便の商品は、匿名配送とも郵便局留めとも一緒に選べない',
-    not public.ship_method_allowed('yamato_cool_cod', false, true, true) and not public.ship_method_allowed('yamato_cool_cod', true, false, true)
-      and not public.ship_method_allowed('letterpack_plus', true, false, true) and not public.ship_method_allowed('letterpack_plus', false, true, true), '');
+  perform pg_temp.chk('S00b3 クール便の決まりはやめた（0035）。クール便の印があっても、ゆうパック着払い・ライトを選べる',
+    public.ship_method_allowed('yupack_cod', false, false, true) and public.ship_method_allowed('letterpack_light', false, false, true)
+      and public.ship_method_allowed('letterpack_light', true, false, true) and public.ship_method_allowed('yupack_cod', false, true, true), '');
+  perform pg_temp.chk('S00b4 レターパックプラス・ヤマトの2つは、新しい購入では選べない（0035）',
+    not public.ship_method_allowed('letterpack_plus', false, false, false) and not public.ship_method_allowed('yamato_cod', false, false, false)
+      and not public.ship_method_allowed('yamato_cool_cod', false, false, true) and not public.ship_method_allowed('yamato_cool_cod', false, false, false), '');
   perform pg_temp.chk('S00b5 局留めの自動の取引完了は14日', public.post_office_auto_complete_days() = 14, '');
   perform pg_temp.chk('S00c 送料の行き先は出品者（手数料なし。決定 2026-12-20 社長）。lib/price-estimate.ts の SHIPPING_FEE_TO と同じ',
     public.shipping_fee_to() = 'seller', public.shipping_fee_to());
@@ -97,15 +104,15 @@ begin
     public.order_money(3000, 600, 0.15, 'seller')::text);
   perform pg_temp.ng('S00e 式の部品は画面から呼べない', b1, 'authenticated', 'select public.order_money(3000, 600, 0.15, ''seller'')', 'permission denied');
 
-  -- 自宅＋レターパックプラス ------------------------------------------------------------
-  r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(l1, 'letterpack_plus')));
-  perform pg_temp.chk('S01 自宅に届ける・レターパックプラスで注文できる', r not like 'ERR %', r);
+  -- 自宅＋レターパックライト ------------------------------------------------------------
+  r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(l1, 'letterpack_light')));
+  perform pg_temp.chk('S01 自宅に届ける・レターパックライトで注文できる', r not like 'ERR %', r);
   o1 := pg_temp.oid(r, 0);
-  perform pg_temp.chk('S01b 送料 ¥600 が合計に入り、手数料は商品だけに、売上には送料がそのまま入る',
-    (select o.ship_method = 'letterpack_plus' and o.shipping_fee = 600 and o.shipping_fee_to = 'seller'
-            and o.total = 3600 and o.fee = v_fee and o.seller_net = 3000 - v_fee + 600 from public.orders o where o.id = o1),
+  perform pg_temp.chk('S01b 送料 ¥430 が合計に入り、手数料は商品だけに、売上には送料がそのまま入る',
+    (select o.ship_method = 'letterpack_light' and o.shipping_fee = 430 and o.shipping_fee_to = 'seller' and o.shipping_fee_operator = 0
+            and o.total = 3430 and o.fee = v_fee and o.seller_net = 3000 - v_fee + 430 from public.orders o where o.id = o1),
     pg_temp.money(o1));
-  perform pg_temp.chk('S01c 返す合計（決済に渡す額）にも送料が入る', (r::jsonb ->> 'total')::integer = 3600, r);
+  perform pg_temp.chk('S01c 返す合計（決済に渡す額）にも送料が入る', (r::jsonb ->> 'total')::integer = 3430, r);
   perform pg_temp.chk('S01d 自宅の受け取りの印', (select a.delivery = 'home' and a.post_office = '' from public.order_addresses a where a.order_id = o1), '');
 
   -- 発送のまとまり: 同じ出品者は1回 --------------------------------------------------------
@@ -123,24 +130,26 @@ begin
       and (select o.shipment_id from public.orders o where o.id = pg_temp.oid(r, 0)) <> (select o.shipment_id from public.orders o where o.id = pg_temp.oid(r, 1))
       and (select count(*) from public.orders o where o.group_id = g and o.ship_method = 'letterpack_light') = 3, '');
   perform pg_temp.chk('S02d 合計で入金を確かめられる（mark_group_paid）', pg_temp.paid(g) = 'paid', '');
-  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l5, 'letterpack_light'), pg_temp.it(l6, 'letterpack_plus')));
+  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l5, 'letterpack_light'), pg_temp.it(l6, 'yupack_cod')));
   perform pg_temp.chk('S02e 同じ箱の物に別の配送方法は付けられない', r like 'ERR %pantia:bad_ship%', r);
 
-  -- 着払い・クール便 ----------------------------------------------------------------------
+  -- 着払い・クール便（0035: ヤマトの2つは新しい購入で選べない・クール便の決まりはやめた）---------------------
   r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(l5, 'yamato_cool_cod')));
-  perform pg_temp.chk('S03 クール便でない商品は、クール ヤマト宅急便を選べない', r like 'ERR %pantia:bad_ship%', r);
-  r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(lc1, 'yamato_cool_cod'), pg_temp.it(lc2, 'yamato_cool_cod')));
-  perform pg_temp.chk('S03b クール便の商品が入った箱は、クール ヤマト宅急便（着払い ¥0）。同じ箱のクール便でない物も一緒に',
-    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 6000
-      and (select count(*) from public.orders o where o.group_id = (r::jsonb ->> 'group_id')::uuid and o.ship_method = 'yamato_cool_cod' and o.shipping_fee = 0) = 2, r);
+  perform pg_temp.chk('S03 クール ヤマト宅急便は、新しい購入では選べない', r like 'ERR %pantia:bad_ship%', r);
+  r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(lc1, 'letterpack_light'), pg_temp.it(lc2, 'letterpack_light')));
+  perform pg_temp.chk('S03b クール便の印の商品も、ほかの物と同じ箱でレターパックライトで買える（送料は箱に1回）',
+    r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 6000 + 430
+      and (select count(*) from public.orders o where o.group_id = (r::jsonb ->> 'group_id')::uuid and o.ship_method = 'letterpack_light') = 2, r);
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(lc3, 'yamato_cod')));
-  perform pg_temp.chk('S03c 着払い（ヤマト宅急便）は送料 ¥0', r not like 'ERR %' and (r::jsonb ->> 'total')::integer = 3000, r);
+  perform pg_temp.chk('S03c 着払い（ヤマト宅急便）は、新しい購入では選べない', r like 'ERR %pantia:bad_ship%', r);
   r := pg_temp.co2(b5, jsonb_build_array(pg_temp.it(lc4, 'letterpack_plus')));
-  perform pg_temp.chk('S03d クール便の商品はレターパックで送れない', r like 'ERR %pantia:bad_ship%', r);
-  r := pg_temp.co2(b5, jsonb_build_array(pg_temp.it(lc4, 'yamato_cool_cod')), pg_temp.po());
-  perform pg_temp.chk('S03e クール便の商品は郵便局留めにできない', r like 'ERR %pantia:bad_ship%', r);
-  r := pg_temp.co2(b5, jsonb_build_array(pg_temp.it(lc4, 'yamato_cool_cod', '{"anonymous":true}')));
-  perform pg_temp.chk('S03f クール便の商品は匿名配送にできない', r like 'ERR %pantia:bad_ship%', r);
+  perform pg_temp.chk('S03d レターパックプラスは、新しい購入では選べない', r like 'ERR %pantia:bad_ship%', r);
+  r := pg_temp.co2(b5, jsonb_build_array(pg_temp.itf(lc4, 'yupack_cod', 0, '{"anonymous":true}')));
+  perform pg_temp.chk('S03e クール便の印の商品も、代理配送（ゆうパック着払い）にできる。決済は 商品 ＋ 代理配送料',
+    r not like 'ERR %' and (select o.anonymous and o.anonymous_by = 'buyer' and o.shipping_fee = 0 and o.total = 3000 + o.anonymous_fee
+                              from public.orders o where o.id = pg_temp.oid(r, 0)), r);
+  r := pg_temp.co2(b4, jsonb_build_array(pg_temp.it(lc3, 'letterpack_light')), pg_temp.po());
+  perform pg_temp.chk('S03f クール便の印の商品も、郵便局留め（レターパックライト）にできる', r not like 'ERR %', r);
 
   -- 誤った配送方法・受け取り方 ------------------------------------------------------------------
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l6, 'sagawa')));
@@ -162,25 +171,25 @@ begin
   perform pg_temp.chk('S06a 郵便局留めで着払いゆうパックは選べない', r like 'ERR %pantia:bad_ship%', r);
   r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, null)), pg_temp.po());
   perform pg_temp.chk('S06b 郵便局留めは配送方法が要る', r like 'ERR %pantia:bad_ship%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || '{"post_office":"試験町"}');
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || '{"post_office":"試験町"}');
   perform pg_temp.chk('S06c 郵便局名は「〇〇郵便局」の形', r like 'ERR %pantia:bad_address%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || '{"post_office":""}');
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || '{"post_office":""}');
   perform pg_temp.chk('S06d 郵便局名は必須', r like 'ERR %pantia:bad_address%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || jsonb_build_object('post_office', repeat('局', 28) || '郵便局'));
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || jsonb_build_object('post_office', repeat('局', 28) || '郵便局'));
   perform pg_temp.chk('S06e 郵便局名は30字まで', r like 'ERR %pantia:bad_address%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || jsonb_build_object('post_office', '試験' || chr(10) || '郵便局'));
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || jsonb_build_object('post_office', '試験' || chr(10) || '郵便局'));
   perform pg_temp.chk('S06f 郵便局名に改行などは入れられない', r like 'ERR %pantia:bad_address%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || '{"phone":"12345"}');
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || '{"phone":"12345"}');
   perform pg_temp.chk('S06g 電話番号は任意だが、入れたら形を確かめる', r like 'ERR %pantia:bad_address%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || '{"name":""}');
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || '{"name":""}');
   perform pg_temp.chk('S06h 受取人の氏名は必須', r like 'ERR %pantia:bad_address%', r);
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po() || '{"postal":"12-34"}');
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po() || '{"postal":"12-34"}');
   perform pg_temp.chk('S06i 局の郵便番号は7桁', r like 'ERR %pantia:bad_address%', r);
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l7, 'yupack_cod')), pg_temp.addr() || '{"phone":""}');
   perform pg_temp.chk('S06j 自宅に届けるときは電話番号が要る（今までどおり）', r like 'ERR %pantia:bad_address%', r);
 
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_plus')), pg_temp.po());
-  perform pg_temp.chk('S07 郵便局留め・レターパックプラス・電話なしで注文できる', r not like 'ERR %', r);
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(l7, 'letterpack_light')), pg_temp.po());
+  perform pg_temp.chk('S07 郵便局留め・レターパックライト・電話なしで注文できる', r not like 'ERR %', r);
   o2 := pg_temp.oid(r, 0);
   perform pg_temp.chk('S07a 注文に受け取り方を写す（個人情報でない印）', (select o.delivery = 'post_office' from public.orders o where o.id = o2), '');
   perform pg_temp.chk('S07b 受取先（郵便局名・局の住所・受取人の氏名）を注文に結ぶ',
@@ -189,7 +198,7 @@ begin
   perform pg_temp.eq('S07c 入金前は、出品者に受取先を見せない', s1, 'authenticated',
     format('select count(*)::text from public.order_addresses where order_id = %L', o2), '0');
   perform pg_temp.eq('S07d 出品者は入金前でも配送方法と送料を読める', s1, 'authenticated',
-    format('select ship_method || %L || shipping_fee from public.orders where id = %L', '/', o2), 'letterpack_plus/600');
+    format('select ship_method || %L || shipping_fee from public.orders where id = %L', '/', o2), 'letterpack_light/430');
   perform pg_temp.chk('S07e 入金', pg_temp.paid((r::jsonb ->> 'group_id')::uuid) = 'paid', '');
   perform pg_temp.eq('S07f 入金のあと、出品者は郵便局の住所・郵便局名・受取人の氏名を読める', s1, 'authenticated',
     format('select delivery || %L || post_office || %L || name || %L || postal from public.order_addresses where order_id = %L', '/', '/', '/', o2),
@@ -201,22 +210,27 @@ begin
   perform pg_temp.ng('S07i 利用者は受取先を書き換えられない', b2, 'authenticated',
     format('update public.order_addresses set post_office = %L where order_id = %L', '別の郵便局', o2), 'permission denied');
 
-  -- 匿名配送 ---------------------------------------------------------------------------------
-  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l8, 'yupack_cod', '{"anonymous":true}')));
-  perform pg_temp.chk('S08 匿名配送は着払い（ゆうパック）を選べない', r like 'ERR %pantia:bad_ship%', r);
+  -- 代理配送（前の匿名配送）---------------------------------------------------------------------
   r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(l8, 'yamato_cod', '{"anonymous":true}')));
-  perform pg_temp.chk('S08b 匿名配送は着払い（ヤマト）を選べない', r like 'ERR %pantia:bad_ship%', r);
-  r := pg_temp.co2(b4, jsonb_build_array(pg_temp.it(l8, 'letterpack_light', '{"anonymous":true}')), pg_temp.po());
-  perform pg_temp.chk('S08c 匿名配送と郵便局留めは一緒に選べる（合計 = 商品 ＋ 匿名配送 ＋ 送料）',
-    r not like 'ERR %' and (select o.anonymous and o.total = 3000 + o.anonymous_fee + 430 from public.orders o where o.id = pg_temp.oid(r, 0)), r);
+  perform pg_temp.chk('S08b 代理配送でも、ヤマトは新しい購入では選べない', r like 'ERR %pantia:bad_ship%', r);
+  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(lw, 'yupack_cod', '{"anonymous":true}')));
+  perform pg_temp.chk('S08 代理配送でも着払い（ゆうパック）を選べる（0035）。送料 0・決済は 商品 ＋ 代理配送料',
+    r not like 'ERR %' and (select o.anonymous and o.shipping_fee = 0 and o.total = 3000 + o.anonymous_fee from public.orders o where o.id = pg_temp.oid(r, 0)), r);
+  r := pg_temp.co2(b4, jsonb_build_array(pg_temp.it(lb, 'letterpack_light', '{"anonymous":true}')), pg_temp.po());
+  perform pg_temp.chk('S08c0 画面に出した送料を送らない前の画面の、代理配送のライトの箱は断る（1枚分を見せて2枚分を取らない）',
+    r like 'ERR %pantia:bad_ship%', r);
+  r := pg_temp.co2(b4, jsonb_build_array(pg_temp.itf(l8, 'letterpack_light', 860, '{"anonymous":true}')), pg_temp.po());
+  perform pg_temp.chk('S08c 代理配送と郵便局留めは一緒に選べる（合計 = 商品 ＋ 代理配送料 ＋ ライト2枚分）',
+    r not like 'ERR %' and (select o.anonymous and o.total = 3000 + o.anonymous_fee + 860 and o.shipping_fee_operator = 430
+                              from public.orders o where o.id = pg_temp.oid(r, 0)), r);
   o3 := pg_temp.oid(r, 0);
   perform pg_temp.chk('S08d 入金', pg_temp.paid((r::jsonb ->> 'group_id')::uuid) = 'paid', '');
   perform pg_temp.eq('S08e 匿名配送なら、郵便局留めでも出品者に受取先を見せない（今までどおり）', s1, 'authenticated',
     format('select count(*)::text from public.order_addresses where order_id = %L', o3), '0');
-  r := pg_temp.co2(b5, jsonb_build_array(pg_temp.it(la, 'letterpack_plus', '{"anonymous":true}'), pg_temp.it(lb, 'yupack_cod')));
-  perform pg_temp.chk('S08f 同じ出品者でも、匿名配送の物とそうでない物は別の箱（送料もそれぞれ）',
+  r := pg_temp.co2(b5, jsonb_build_array(pg_temp.itf(la, 'letterpack_light', 860, '{"anonymous":true}'), pg_temp.it(lb, 'yupack_cod')));
+  perform pg_temp.chk('S08f 同じ出品者でも、代理配送の物とそうでない物は別の箱（送料もそれぞれ）',
     r not like 'ERR %' and (select o.shipment_id from public.orders o where o.id = pg_temp.oid(r, 0)) <> (select o.shipment_id from public.orders o where o.id = pg_temp.oid(r, 1))
-      and (r::jsonb ->> 'total')::integer = 6000 + 600 + (select o.anonymous_fee from public.orders o where o.id = pg_temp.oid(r, 0)), r);
+      and (r::jsonb ->> 'total')::integer = 6000 + 860 + (select o.anonymous_fee from public.orders o where o.id = pg_temp.oid(r, 0)), r);
 
   -- お金の決まりを表で守る ---------------------------------------------------------------------
   begin
@@ -240,7 +254,7 @@ begin
 
   -- 取り消しと送料 ---------------------------------------------------------------------------
   -- 同じ箱の2件（lx に送料、ly は ¥0）。lx を出品者が取り消すと、送料は ly へ移る
-  r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(lx, 'letterpack_plus'), pg_temp.it(ly, 'letterpack_plus')));
+  r := pg_temp.co2(b1, jsonb_build_array(pg_temp.it(lx, 'letterpack_light'), pg_temp.it(ly, 'letterpack_light')));
   g := (r::jsonb ->> 'group_id')::uuid; oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
   perform pg_temp.chk('S11 下ごしらえ（入金）', pg_temp.paid(g) = 'paid', r);
   select sum(total) into v_sum from public.orders where group_id = g;
@@ -250,17 +264,17 @@ begin
     (select o.status = 'cancelled' and o.needs_refund and o.shipping_fee = 0 and o.total = 3000 and o.seller_net = 3000 - v_fee
        from public.orders o where o.id = oa), pg_temp.money(oa));
   perform pg_temp.chk('S11d 同じ箱の残りの注文に送料が移り、合計・売上が足し直される',
-    (select o.shipping_fee = 600 and o.total = 3600 and o.seller_net = 3000 - v_fee + 600 from public.orders o where o.id = ob), pg_temp.money(ob));
+    (select o.shipping_fee = 430 and o.total = 3430 and o.seller_net = 3000 - v_fee + 430 from public.orders o where o.id = ob), pg_temp.money(ob));
   perform pg_temp.chk('S11e 購入全体の額は変わらない', (select sum(total) from public.orders where group_id = g) = v_sum, '');
   perform pg_temp.chk('S11f 送料を移したことを監査ログに残す',
     exists (select 1 from public.audit_logs a where a.action = 'order.shipping_moved' and a.target_id = oa::text
-              and (a.detail ->> 'to_order')::uuid = ob and (a.detail ->> 'shipping_fee')::integer = 600), '');
+              and (a.detail ->> 'to_order')::uuid = ob and (a.detail ->> 'shipping_fee')::integer = 430), '');
   perform pg_temp.ok('S11g 残りの注文も取り消す', s1, 'authenticated', format('select public.seller_cancel_order(%L, %L)', ob, '在庫の都合'));
   perform pg_temp.chk('S11h 箱の全部を取り消したら、送料も返金する（最後の注文が送料ごと返る）',
-    (select o.total = 3600 and o.shipping_fee = 600 and o.needs_refund from public.orders o where o.id = ob), pg_temp.money(ob));
+    (select o.total = 3430 and o.shipping_fee = 430 and o.needs_refund from public.orders o where o.id = ob), pg_temp.money(ob));
 
   -- 残りが取引完了なら、送料は取り消した注文と一緒に返す（完了した売上はあとから動かさない）
-  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(lz, 'letterpack_plus'), pg_temp.it(lp, 'letterpack_plus')));
+  r := pg_temp.co2(b2, jsonb_build_array(pg_temp.it(lz, 'letterpack_light'), pg_temp.it(lp, 'letterpack_light')));
   g := (r::jsonb ->> 'group_id')::uuid; oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
   perform pg_temp.chk('S12 下ごしらえ（入金・1件だけ完了）', pg_temp.paid(g) = 'paid', r);
   update public.orders set status = 'shipped', shipped_at = now(), carrier = 'japanpost', tracking_no = 'TEST-0001' where id in (oa, ob);
@@ -268,18 +282,18 @@ begin
   perform pg_temp.eq('S12b 運営が送料の付いた注文（発送済み）を取り消す', null, 'service_role',
     format('select (public.admin_cancel_order(%L, %L, %L) ->> %L)', adm, oa, '試験の取り消し', 'needs_refund'), 'true');
   perform pg_temp.chk('S12c 残りが完了済みなら、送料は取り消した注文と一緒に返金する',
-    (select o.total = 3600 and o.shipping_fee = 600 from public.orders o where o.id = oa)
+    (select o.total = 3430 and o.shipping_fee = 430 from public.orders o where o.id = oa)
       and (select o.total = 3000 and o.shipping_fee = 0 from public.orders o where o.id = ob), pg_temp.money(oa) || ' / ' || pg_temp.money(ob));
   perform pg_temp.chk('S12d 完了した注文の台帳は変わらない',
     (select sum(e.amount) from public.ledger_entries e where e.order_id = ob) = 3000 - v_fee, '');
 
   -- 入金前の取り消しは移さない
-  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(lq, 'letterpack_plus'), pg_temp.it(lr, 'letterpack_plus')));
+  r := pg_temp.co2(b3, jsonb_build_array(pg_temp.it(lq, 'letterpack_light'), pg_temp.it(lr, 'letterpack_light')));
   oa := pg_temp.oid(r, 0); ob := pg_temp.oid(r, 1);
   perform pg_temp.eq('S13 運営が入金前の注文（送料の付いた方）を取り消す', null, 'service_role',
     format('select (public.admin_cancel_order(%L, %L, %L) ->> %L)', adm, oa, '試験の取り消し', 'needs_refund'), 'false');
   perform pg_temp.chk('S13b 入金前の取り消しでは送料を移さない（mark_group_paid の照らし合わせが変わらないように）',
-    (select o.shipping_fee = 600 from public.orders o where o.id = oa) and (select o.shipping_fee = 0 from public.orders o where o.id = ob), '');
+    (select o.shipping_fee = 430 from public.orders o where o.id = oa) and (select o.shipping_fee = 0 from public.orders o where o.id = ob), '');
   r := pg_temp.val(b3, 'authenticated', format('select public.cancel_my_pending_group(%L)', (select group_id from public.orders where id = ob)));
   perform pg_temp.chk('S13c 購入者が購入ごと取り消せる（同じ処理の中で送料を移さない）',
     (select o.status = 'cancelled' from public.orders o where o.id = ob), r);
@@ -326,18 +340,19 @@ begin
     (select status from public.orders where id = opo) = 'completed'
       and exists (select 1 from public.ledger_entries e where e.order_id = opo and e.kind = 'sale'), '');
 
-  -- 集計: 出品者の売上は送料を含み、運営の手数料収入は運営の受け取りの送料を含む -----------------------
+  -- 集計: 出品者の売上は出品者の分の送料を含み、運営の手数料収入は運営の受け取りの送料（代理配送の再発送の分を含む）を含む ----
   -- 送料の行き先が運営の注文を1件作る（行き先を替えたときに集計が付いてくるか）
   update public.orders set shipping_fee_to = 'operator', seller_net = seller_net - shipping_fee where id = o2;
-  select coalesce(sum(o.subtotal + case when o.shipping_fee_to = 'operator' then 0 else o.shipping_fee end), 0)::text into v_want
+  select coalesce(sum(o.subtotal + case when o.shipping_fee_to = 'operator' then 0 else o.shipping_fee - o.shipping_fee_operator end), 0)::text into v_want
   from public.orders o where o.seller_id = s1 and o.paid_at is not null and o.status <> 'cancelled'
     and o.paid_at >= date_trunc('month', now() at time zone 'Asia/Tokyo') at time zone 'Asia/Tokyo';
   v_got := pg_temp.val(s1, 'authenticated', 'select public.seller_stats(''month'') ->> ''sales_month''');
-  perform pg_temp.chk('S16 出品者の今月の売上 = 小計 ＋ 出品者が受け取る送料', v_got = v_want, 'got ' || v_got || ' want ' || v_want);
+  perform pg_temp.chk('S16 出品者の今月の売上 = 小計 ＋ 出品者が受け取る送料（運営の分は入れない）', v_got = v_want, 'got ' || v_got || ' want ' || v_want);
   v_got := pg_temp.val(s1, 'authenticated',
     'select ((public.seller_stats(''month'') ->> ''net_month'')::int <= (public.seller_stats(''month'') ->> ''sales_month'')::int)::text');
   perform pg_temp.chk('S16b 手数料後は売上より大きく出ない', v_got = 'true', v_got);
-  select coalesce(sum(o.fee + o.anonymous_fee + case when o.shipping_fee_to = 'operator' then o.shipping_fee else 0 end), 0)::text into v_want
+  select coalesce(sum(o.fee + o.anonymous_fee + o.seller_charge
+                      + case when o.shipping_fee_to = 'operator' then o.shipping_fee else o.shipping_fee_operator end), 0)::text into v_want
   from public.orders o where o.paid_at is not null and o.status <> 'cancelled'
     and o.paid_at >= date_trunc('month', now() at time zone 'Asia/Tokyo') at time zone 'Asia/Tokyo';
   v_got := pg_temp.val(null, 'service_role', format('select public.admin_dashboard(%L) ->> %L', adm, 'fee_month'));
@@ -350,5 +365,5 @@ begin
   perform pg_temp.chk('S10 郵便局留めの受取先も、取引の終わりから90日で消える',
     not exists (select 1 from public.order_addresses a where a.order_id = o2), '');
   perform pg_temp.chk('S10b 注文の配送方法と送料は残る（お金の記録）',
-    (select o.ship_method = 'letterpack_plus' and o.shipping_fee = 600 from public.orders o where o.id = o2), '');
+    (select o.ship_method = 'letterpack_light' and o.shipping_fee = 430 from public.orders o where o.id = o2), '');
 end $t$;
