@@ -59,6 +59,12 @@ test("入口のつぶやきに写真と動画が直接出る。動画はその�
   await expect(v).toHaveAttribute("controls", "");
   await expect(v).toHaveAttribute("playsinline", "");
   expect(await v.evaluate((el: HTMLVideoElement) => el.muted && el.paused)).toBe(true);
+  // 正方形の枠にぴったり収まる（はみ出すと、下の再生バーが切れて押せない）
+  const frame = (await card(movie).locator(".home-post-media").boundingBox())!;
+  const vb = (await v.boundingBox())!;
+  expect(Math.abs(frame.width - frame.height), "枠が正方形").toBeLessThanOrEqual(1);
+  expect(Math.abs(vb.height - frame.height), "動画の高さが枠と同じ").toBeLessThanOrEqual(1);
+  expect(Math.abs(vb.width - frame.width), "動画の幅が枠と同じ").toBeLessThanOrEqual(1);
   // 動画の上はカード全体のリンクに隠れない（押すと再生できる）
   await v.scrollIntoViewIfNeeded();
   const onTop = await v.evaluate((el) => {
