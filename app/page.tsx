@@ -22,6 +22,7 @@ import { avatarImage } from "@/lib/storage";
 import { CATEGORIES } from "@/lib/labels";
 import { displayName, excerpt, num, presenceView, relTime, san, yen } from "@/lib/format";
 import HomeItemCard from "@/components/catalogue/HomeItemCard";
+import HomePostMedia from "@/components/posts/HomePostMedia";
 import { payMethods } from "@/components/static/facts";
 import { payNamesText } from "@/lib/pay-text";
 import { getSettings } from "@/lib/settings";
@@ -245,6 +246,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                     <Link href={`/tweets/${p.id}`} className="tweet-text cat-stretch">
                       {excerpt(p.body, 80) || (p.videoPath ? "🎬 動画を投稿しました" : p.imagePaths.length > 0 ? "📷 写真を投稿しました" : "")}
                     </Link>
+                    <HomePostMedia imagePaths={p.imagePaths} videoPath={p.videoPath} posterPath={p.posterPath} />
                     <div className="tweet-foot">
                       <div className="tweet-actions">
                         <span className="tweet-act">♡ {num(p.likeCount)}</span>
