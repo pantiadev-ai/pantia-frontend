@@ -22,7 +22,7 @@ import {
 } from "@/lib/adapters/payment";
 import { actionViewer, ActionError, assertKyc, runAction, type ActionResult } from "@/lib/auth";
 import { parsePlaceInput, type PlaceOrderInput } from "@/lib/checkout-input";
-import { dbCode, throwDb } from "@/lib/db-errors";
+import { dbCode, dbMessage, throwDb } from "@/lib/db-errors";
 import { expireStaleOrders } from "@/lib/order-sweep";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
@@ -85,6 +85,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     }
     // 「代理配送で送る」の出品で、出品者の入金額が 0 円を下回る物（DB が商品の名前を detail に入れる）。どの商品かを書く（6回目の再点検 P2）
     if (dbCode(error) === "proxy_net") throw new ActionError(proxyNetText(error?.details));
+    // 画像・動画だけの画面を開いたあとに、出品者がカテゴリを物に替えた。この画面にお届け先の欄は無いので、読み込み直しを案内する（0042）
+    if (!address && dbCode(error) === "bad_address") throw new ActionError(dbMessage({ message: "pantia:ship_changed" }));
     throwDb(error, "注文を作れませんでした。時間をおいて、もう一度お試しください。");
     const created = data as { group_id?: unknown; total?: unknown } | null;
     if (!created || !isUuid(created.group_id) || typeof created.total !== "number") {

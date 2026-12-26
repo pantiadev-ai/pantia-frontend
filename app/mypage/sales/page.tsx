@@ -21,7 +21,7 @@ export const metadata: Metadata = { title: "売上", robots: { index: false, fol
 const TABS = [
   { value: "all", label: "すべて" },
   { value: "open", label: "対応が必要" },
-  { value: "shipped", label: "発送済み" },
+  { value: "shipped", label: "発送・送付済み" },
   { value: "completed", label: "取引完了" },
   { value: "cancelled", label: "キャンセル" },
 ] as const;
@@ -110,7 +110,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
         {pending && (
           <div style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 12px", lineHeight: 1.6 }}>
             <div style={{ fontWeight: 700 }}>
-              受け取り待ち（発送済み）{yen(pending.amount)}
+              受け取り待ち（発送・送付済み）{yen(pending.amount)}
               {pending.count > 0 && `（${num(pending.count)}件）`}
             </div>
             <div style={{ fontSize: 11, fontWeight: 500 }}>※ {pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"), (shippedRes.data ?? []).some((o) => o.anonymous))}</div>

@@ -52,6 +52,7 @@ begin
 end;
 $$;
 revoke all on function public.listings_media() from public, anon, authenticated;
+drop trigger if exists listings_media on public.listings;
 create trigger listings_media before insert or update on public.listings
   for each row execute function public.listings_media();
 

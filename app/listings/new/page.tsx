@@ -12,6 +12,8 @@ import { feeRateFor } from "@/lib/fee-rate";
 import { displayName } from "@/lib/format";
 import { SHIP_ESTIMATES } from "@/lib/labels";
 import { getSettings } from "@/lib/settings";
+import { getMyShop } from "@/lib/shop";
+import { SHOP_LIST_FROM_CAST, shopNavOff } from "@/lib/shop-labels";
 
 export const metadata: Metadata = { title: "商品を出品する", robots: { index: false, follow: false } };
 
@@ -52,6 +54,8 @@ export default async function NewListingPage() {
     paid_options: [],
   };
 
+  const shopHold = viewer.kycStatus !== "approved" && shopNavOff("kyc", await getMyShop()) ? SHOP_LIST_FROM_CAST : null;
+
   return (
     <div className="pg-item-form">
       <SiteHeader variant="form" />
@@ -70,6 +74,7 @@ export default async function NewListingPage() {
         initial={initial}
         initialImages={[]}
         kycOk={viewer.kycStatus === "approved"}
+        publishHold={shopHold}
         feeRate={feeRateFor(me?.is_shop, settings)}
         anonymousFee={settings.anonymousFee}
         videoFee={settings.videoFee}

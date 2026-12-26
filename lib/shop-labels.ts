@@ -87,3 +87,6 @@ export function shopSalesTotal(rows: readonly ShopSaleSum[]): ShopSaleSum {
   }
   return t;
 }
+
+/** 店のアカウント自身の出品の画面に出す案内（「本人確認」を押せなくしたので、/kyc へは誘導しない） */
+export const SHOP_LIST_FROM_CAST = "店舗の出品は「店舗の管理」でキャラを選び、キャラの画面から行ってください。";

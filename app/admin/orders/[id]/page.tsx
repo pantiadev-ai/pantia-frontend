@@ -1,6 +1,7 @@
 /* 注文の詳細（管理画面）。金額の内訳・決済・配送・流れと、運営によるキャンセル（→ 返金）。
    送り先の住所は管理画面でも出さない（要るときは出品者・購入者に聞く）。受け取り方（自宅など・郵便局留め）だけは出す（0030）。 */
 import type { Metadata } from "next";
+import { isMedia } from "@/lib/media-category";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import ActionButton from "@/components/admin/ActionButton";
@@ -63,7 +64,9 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
       .limit(20),
   ]);
   // 受け取り方は注文の写しを読む（住所・氏名・電話は読まない。お届け先が消えたあとも残る）
-  const deliveryLabel = o.delivery === "post_office" ? "郵便局留め" : "自宅など";
+  // 画像・動画は発送が無い（0042）
+  const media = isMedia(o.category);
+  const deliveryLabel = media ? "取引のメッセージ（配送なし）" : o.delivery === "post_office" ? "郵便局留め" : "自宅など";
   if (boxRes.error) console.error("[admin] order box", boxRes.error.message);
   // 読めなかったときは null（空の箱として「運営の負担」と見せない。5回目の再点検 P1）
   const box = boxRes.error ? null : (boxRes.data ?? []);
@@ -87,8 +90,8 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
   const steps: [string, string | null][] = [
     ["注文", o.created_at],
     ["支払い", o.paid_at],
-    ["発送準備", o.preparing_at],
-    ["発送", o.shipped_at],
+    ...(media ? [] : ([["発送準備", o.preparing_at]] as [string, string | null][])),
+    [media ? "画像・動画の送付" : "発送", o.shipped_at],
     [o.auto_completed ? "取引完了（自動）" : "取引完了", o.completed_at],
     ["キャンセル", o.cancelled_at],
     ["返金", o.refunded_at],
@@ -109,7 +112,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
       )}
 
       <div className="dual-grid">
-        <Card icon="🛍" title={`${orderNo(o.order_no)} ${o.title}`} right={<Badge b={orderBadge(o.status)} />}>
+        <Card icon="🛍" title={`${orderNo(o.order_no)} ${o.title}`} right={<Badge b={orderBadge(o.status, o.category)} />}>
           {img && <img src={img} alt="" width={96} height={96} referrerPolicy="no-referrer" style={{ borderRadius: 10, objectFit: "cover", marginBottom: 12 }} />}
           <Dl
             rows={[

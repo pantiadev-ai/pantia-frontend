@@ -86,7 +86,9 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   return Promise.all(
     rows.map(async (r): Promise<CartLine> => {
       const l = byId.get(r.listing_id);
-      const options = toOptions(r.options);
+      const stored = toOptions(r.options);
+      // カートに入れたあとに画像・動画へ替わった商品は、着用日数を出さない（0042）
+      const options = isMedia(l?.category) ? { ...stored, worn_days: undefined } : stored;
       const base: CartLine = {
         listingId: r.listing_id,
         title: l?.title ?? "見られなくなった商品",

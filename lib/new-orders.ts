@@ -50,7 +50,7 @@ export function parseNewOrders(data: unknown): NewOrders {
 
 const STATUS: Record<string, { cls: string; label: string }> = {
   pending: { cls: "badge-pending", label: "振込の入金待ち" },
-  paid: { cls: "badge-new", label: "入金済み・発送待ち" },
+  paid: { cls: "badge-new", label: "入金済み・発送（送付）待ち" },
   preparing: { cls: "badge-ship", label: "発送の準備中" },
 };
 

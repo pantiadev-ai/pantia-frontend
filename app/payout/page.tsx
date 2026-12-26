@@ -125,7 +125,7 @@ export default async function PayoutPage() {
         {pending && pending.amount > 0 && (
           <div style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 12px", lineHeight: 1.6 }}>
             <strong>
-              受け取り待ち（発送済み）{yen(pending.amount)}（{num(pending.count)}件）
+              受け取り待ち（発送・送付済み）{yen(pending.amount)}（{num(pending.count)}件）
             </strong>
             ：{pendingSalesNote(settings.autoCompleteDays, pending.earliest, (shippedRes.data ?? []).some((o) => o.delivery === "post_office"), (shippedRes.data ?? []).some((o) => o.anonymous))}
           </div>

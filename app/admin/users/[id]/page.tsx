@@ -91,7 +91,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     service.from("kyc_applications").select("id, app_no, status, reject_reason, created_at, decided_at").eq("user_id", id).order("created_at", { ascending: false }).limit(10),
     service
       .from("orders")
-      .select("id, order_no, title, total, status, seller_id, buyer_id, created_at")
+      .select("id, order_no, title, category, total, status, seller_id, buyer_id, created_at")
       .or(`seller_id.eq.${id},buyer_id.eq.${id}`)
       .order("created_at", { ascending: false })
       .limit(10),
@@ -603,7 +603,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                       {o.seller_id === id ? "売った" : "買った"}・{yen(o.total)}・{dateJst(o.created_at)}
                     </div>
                   </div>
-                  <Badge b={orderBadge(o.status)} />
+                  <Badge b={orderBadge(o.status, o.category)} />
                 </div>
               ))}
             </div>

@@ -108,7 +108,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
 
   const service = createServiceClient();
   const cols =
-    "id, order_no, title, total, base_price, subtotal, fee, fee_rate, seller_net, anonymous, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, ship_method, anonymous_fee, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
+    "id, order_no, title, category, total, base_price, subtotal, fee, fee_rate, seller_net, anonymous, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, seller_charge, ship_method, anonymous_fee, status, payment_method, seller_id, buyer_id, created_at, cancelled_at, cancel_reason";
   let query = service.from("orders").select(cols, { count: "exact" });
   if (status) query = query.eq("status", status);
   if (method) query = query.eq("payment_method", method);
@@ -370,7 +370,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     </td>
                     <td className="adm-muted">{dateTimeJst(o.created_at)}</td>
                     <td>
-                      <Badge b={orderBadge(o.status)} />
+                      <Badge b={orderBadge(o.status, o.category)} />
                     </td>
                     <td>
                       <div className="adm-actions">
