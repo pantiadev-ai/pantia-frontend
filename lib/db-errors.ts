@@ -1,8 +1,10 @@
 /* DB の関数が投げる「pantia:〇〇」を、画面に出す日本語に直す。
    知らないエラーは中身を出さない（28 §Q2。テーブル名・制約名を利用者に見せない）。 */
 import { ActionError } from "@/lib/auth";
+import { POST_URL_ERROR } from "@/lib/post-url";
 
 const MESSAGES: Record<string, string> = {
+  post_url: POST_URL_ERROR,
   bad_state: "今の状態ではこの操作はできません。画面を読み込み直してください。",
   not_found: "見つかりませんでした。画面を読み込み直してください。",
   unavailable: "この商品は今は購入できません。",

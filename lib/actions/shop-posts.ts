@@ -1,7 +1,7 @@
 "use server";
 /* 店舗がキャラとしてつぶやく・消す（店舗プラン・0037。動画は 0040 の第2段で足した）。
    投稿欄は F（0038）の PostComposer に、送り先 components/shop/shop-post-api.ts（SHOP_POST_API）を渡して使う。
-   本文・画像・動画の確かめは、出品者本人・管理画面のキャラと同じ lib/post-input.ts（cleanBody・cleanImages・cleanVideo）。
+   本文・画像・動画の確かめは、出品者本人・管理画面のキャラと同じ lib/post-input.ts（cleanPostBody・cleanImages・cleanVideo）。
    動画の上げと確かめは lib/post-video-server.ts（置き場はキャラのフォルダ <キャラの id>/ だけ）。
 
    ▼守り
@@ -14,7 +14,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
-import { IMAGE_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo } from "@/lib/post-input";
+import { IMAGE_MAX, cleanImages, cleanPostBody, cleanVideo } from "@/lib/post-input";
 import { discardVideo, dropUnusedPostMedia, signVideoUpload, verifyVideoUpload } from "@/lib/post-video-server";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
@@ -67,7 +67,7 @@ export async function createCastPost(input: unknown, actAs?: string): Promise<Ac
     const { who } = await castOf(actAs);
     const parsed = schema.safeParse(input);
     if (!parsed.success) throw new ActionError("入力の形が違います。");
-    const body = cleanBody(parsed.data.body, POST_MAX, "本文");
+    const body = cleanPostBody(parsed.data.body);
     const imagePaths = cleanImages(parsed.data.imagePaths, who.sellerId);
     const media = cleanVideo(parsed.data.videoPath, parsed.data.posterPath, imagePaths, who.sellerId);
     await limit(RULES.postUser, who.sellerId);

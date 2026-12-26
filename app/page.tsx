@@ -7,6 +7,8 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import { getViewer, type Viewer } from "@/lib/auth";
+import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 import {
   authorsOf,
   countPublicSellers,
@@ -57,7 +59,8 @@ function Avatar({ path, name, className }: { path: string | null; name: string |
 }
 
 /* ── 登録の2枚のカード。ログイン中は役割に合わせた行き先にする ── */
-function Hero({ viewer }: { viewer: Viewer | null }) {
+/** asShop: 使える店舗（承認済み）。店のアカウントには本人確認を求めない */
+function Hero({ viewer, asShop }: { viewer: Viewer | null; asShop: boolean }) {
   const shirt = (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z" />
@@ -99,7 +102,7 @@ function Hero({ viewer }: { viewer: Viewer | null }) {
   } else {
     title = `ようこそ、${san(viewer.nickname || "ゲスト")}`;
     sub =
-      viewer.kycStatus === "approved" ? (
+      viewer.kycStatus === "approved" || asShop ? (
         viewer.role === "seller" ? (
           "新しい商品を出品して、ファンに届けましょう"
         ) : (
@@ -192,7 +195,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       <SiteHeader variant="index" search={{ action: "/items", placeholder: "商品・出品者を検索" }} />
 
       <main className="container">
-        <Hero viewer={viewer} />
+        <Hero viewer={viewer} asShop={viewer?.role === "seller" && shopNavOff("kyc", await getMyShop())} />
 
         {/* 数字の帯 */}
         <div className="stats-bar">

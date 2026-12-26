@@ -11,6 +11,7 @@ import { consentState } from "@/lib/message-consent";
 import MypageShell from "@/components/mypage/MypageShell";
 import { getMyProfile } from "@/components/mypage/data";
 import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 import { BlockButton } from "@/components/ToggleButtons";
 import EmailForm from "@/components/account/EmailForm";
 import PasswordForm from "@/components/account/PasswordForm";
@@ -122,7 +123,7 @@ export default async function SettingsPage() {
           <div className={`kyc-status${kyc.cls}`}>
             {kyc.icon} {KYC_STATUS[viewer.kycStatus] ?? "未提出"}
           </div>
-          {viewer.kycStatus !== "approved" && (
+          {viewer.kycStatus !== "approved" && !shopNavOff("kyc", shop) && (
             <Link className="setting-btn" href="/kyc">
               {viewer.kycStatus === "pending" ? "状況を見る" : "手続きへ"}
             </Link>

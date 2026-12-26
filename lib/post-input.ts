@@ -3,6 +3,7 @@
 import "server-only";
 import { ActionError } from "@/lib/auth";
 import { readVideoInput } from "@/lib/post-video-fields";
+import { POST_URL_ERROR, containsUrl } from "@/lib/post-url";
 import { VIDEO_PATH_RE } from "@/lib/storage";
 
 /** DB の上限と同じ（posts.body は140字、post_comments.body は200字） */
@@ -16,6 +17,14 @@ export function cleanBody(raw: string, max: number, what: string): string {
   if (!body) throw new ActionError(`${what}を入力してください。`);
   if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(body)) throw new ActionError("使えない文字が含まれています。");
   if (Array.from(body).length > max) throw new ActionError(`${what}は${max}字までです。`);
+  return body;
+}
+
+/** つぶやきの本文。cleanBody に加えて、URL が入っていれば断る（DB の posts_url_guard と同じ決まり）。
+    before（直す前の本文）を渡すと、本文が変わらないときは見ない（前からある URL 入りの投稿の、写真や商品だけの変更を止めない） */
+export function cleanPostBody(raw: string, before?: string): string {
+  const body = cleanBody(raw, POST_MAX, "本文");
+  if (body !== before && containsUrl(body)) throw new ActionError(POST_URL_ERROR);
   return body;
 }
 

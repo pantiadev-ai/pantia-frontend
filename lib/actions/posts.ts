@@ -11,7 +11,7 @@ import { actionViewer, ActionError, assertKyc, runAction, type ActionResult, typ
 import { dbCode, throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
-import { COMMENT_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo, IMAGE_MAX } from "@/lib/post-input";
+import { COMMENT_MAX, cleanBody, cleanImages, cleanPostBody, cleanVideo, IMAGE_MAX } from "@/lib/post-input";
 import { readVideoInput, videoColumns } from "@/lib/post-video-fields";
 import { dropUnusedPostMedia } from "@/lib/post-video-server";
 import { isUuid } from "@/lib/search";
@@ -80,7 +80,7 @@ export async function createPost(input: PostInput): Promise<ActionResult<{ id: s
     assertKyc(v);
     const parsed = postSchema.safeParse(input);
     if (!parsed.success) throw new ActionError("入力の形が違います。");
-    const body = cleanBody(parsed.data.body, POST_MAX, "本文");
+    const body = cleanPostBody(parsed.data.body);
     const imagePaths = cleanImages(parsed.data.imagePaths, v.id);
     const media = cleanVideo(parsed.data.videoPath, parsed.data.posterPath, imagePaths, v.id);
     await limit(RULES.postUser, v.id);
@@ -109,20 +109,20 @@ export async function updatePost(postId: string, input: PostInput): Promise<Acti
     const id = mustUuid(postId);
     const parsed = postSchema.safeParse(input);
     if (!parsed.success) throw new ActionError("入力の形が違います。");
-    const body = cleanBody(parsed.data.body, POST_MAX, "本文");
     const imagePaths = cleanImages(parsed.data.imagePaths, v.id);
     await limit(RULES.postUser, v.id);
 
     const supabase = await createClient();
     const { data: before, error: readErr } = await supabase
       .from("posts")
-      .select("id, image_paths, status, video_path, video_poster_path")
+      .select("id, body, image_paths, status, video_path, video_poster_path")
       .eq("id", id)
       .eq("author_id", v.id)
       .maybeSingle();
     throwDb(readErr);
     if (!before) throw new ActionError("見つかりませんでした。");
     if (before.status === "hidden") throw new ActionError("この投稿は運営により非表示になっているため、編集できません。");
+    const body = cleanPostBody(parsed.data.body, before.body);
     // 動画を送ってこない呼び手（videoPath を省いた）のときは、動画の列を更新に入れない（読んだあとに別の更新で付いた動画を、古い値で上書きしない）。
     // 空文字は入力の誤り（外すときは null を送る）
     const sent = readVideoInput(parsed.data.videoPath, parsed.data.posterPath);

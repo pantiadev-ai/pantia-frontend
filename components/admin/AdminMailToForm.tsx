@@ -51,7 +51,7 @@ export default function AdminMailToForm({ initial }: { initial: string }) {
     >
       <div className="adm-form">
         <p className="adm-hint" style={{ margin: 0 }}>
-          年齢確認（本人確認）の申請が届いたときに、この宛先へ知らせのメールを送ります。本文に書くのは、申請番号・ニックネーム・申請の日時・管理画面の申請のページだけです（生年月日や書類は書きません）。同じ種類の知らせは1時間に1通までにまとめて送ります。
+          年齢確認（本人確認）の申請・店舗の申込み・保留になったメッセージがあったときに、この宛先へ知らせのメールを送ります。本文に書くのは、番号・名前（ニックネーム）・日時・管理画面のページだけです（生年月日や書類、メッセージの中身は書きません）。同じ種類の知らせは1時間に1通までにまとめて送ります。
         </p>
         <div>
           <label className="adm-label" htmlFor="set-admin-mail-to">

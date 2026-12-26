@@ -9,6 +9,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import ImageUploader, { type UploadedImage } from "@/components/ImageUploader";
 import { FormMessage, useAction } from "@/components/useAction";
+import { POST_URL_ERROR, containsUrl } from "@/lib/post-url";
 import { SELLER_API, type PostComposerApi } from "./composer-api";
 import VideoPicker, { type PostVideoValue } from "./VideoPicker";
 
@@ -49,6 +50,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
   const count = Array.from(text).length;
   const empty = text.trim() === "";
   const over = count > MAX;
+  const hasUrl = containsUrl(text);
 
   function addHashtag() {
     setText((t) => (t === "" || /\s$/.test(t) ? `${t}#` : `${t} #`));
@@ -56,7 +58,7 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
   }
 
   function submit() {
-    if (empty || over || pending || videoBusy || imageBusy) return;
+    if (empty || over || hasUrl || pending || videoBusy || imageBusy) return;
     run(
       () =>
         api.create(
@@ -194,12 +196,12 @@ export default function PostComposer({ listings, className, api = SELLER_API, ac
           <span className={`comp-count${over ? " over" : count > WARN ? " warn" : ""}`} aria-live="polite">
             {count}/{MAX}
           </span>
-          <button type="button" className="btn-post" onClick={submit} disabled={empty || over || pending || videoBusy || imageBusy}>
+          <button type="button" className="btn-post" onClick={submit} disabled={empty || over || hasUrl || pending || videoBusy || imageBusy}>
             {pending ? "送信中…" : "つぶやく"}
           </button>
         </div>
       </div>
-      <FormMessage error={error} message={message} />
+      <FormMessage error={hasUrl ? POST_URL_ERROR : error} message={message} />
     </div>
   );
 }

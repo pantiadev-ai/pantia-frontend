@@ -1,6 +1,7 @@
 /* マイページの枠（見本 mypage.html の上の帯＋左のメニュー＋中身＋下の帯）。役割（出品者・購入者）でメニューを替える。
    /mypage/*・/settings・/kyc・/notifications・/payout・/orders で共通に使う。
    本人確認が済んでいなければ、上に /kyc への帯を出す。
+   使える店舗（承認済み）には「つぶやく」「本人確認」を灰色にして押せなくし、/kyc への帯と札も出さない（shopNavOff）。
    中身（children）はここで見本の <div className="panel show"> に入れる（縦に並べて間を空ける）。 */
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -15,6 +16,7 @@ import { avatarImage } from "@/lib/storage";
 import { num, ratingAvg } from "@/lib/format";
 import { getMyProfile, getOpenOrderCount } from "./data";
 import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 
 export type MypageTab =
   | "dashboard"
@@ -130,7 +132,7 @@ export default async function MypageShell({ active, children }: MypageShellProps
   return (
     <div className="pg-mypage">
       <SiteHeader variant="mypage" active="mypage" />
-      {active !== "kyc" && <KycBand v={viewer} />}
+      {active !== "kyc" && !shopNavOff("kyc", shop) && <KycBand v={viewer} />}
 
       {/* スマホでは、/mypage の表紙だけプロフィールとメニューを出し、ほかの画面は「‹ マイページ」と中身だけにする（is-sub）。
           前は、どの画面でも上に同じプロフィールとメニューが出て、押しても同じ所に来たように見えた（2026-11-03 に運営から指摘） */}
@@ -177,6 +179,8 @@ export default async function MypageShell({ active, children }: MypageShellProps
             )}
             {viewer.kycStatus === "approved" ? (
               <div className="kyc-badge">✅ 本人確認済み</div>
+            ) : shopNavOff("kyc", shop) ? (
+              <div className="kyc-badge">🏪 承認済みの店舗</div>
             ) : viewer.kycStatus === "pending" ? (
               <div className="kyc-badge mp-kyc-badge-wait">⏳ 本人確認の確認中</div>
             ) : (
@@ -187,17 +191,23 @@ export default async function MypageShell({ active, children }: MypageShellProps
           </div>
 
           <nav className="side-nav" aria-label="マイページのメニュー">
-            {items.map((it) => (
-              <Link
-                key={it.tab}
-                href={it.href}
-                className={`side-nav-item${active === it.tab ? " active" : ""}`}
-                aria-current={active === it.tab ? "page" : undefined}
-              >
-                <span className="side-nav-icon">{it.icon}</span> {it.label}
-                {it.badge ? <span className="side-nav-badge">{it.badge > 99 ? "99+" : it.badge}</span> : null}
-              </Link>
-            ))}
+            {items.map((it) =>
+              shopNavOff(it.tab, shop) ? (
+                <span key={it.tab} className="side-nav-item mp-nav-off" role="link" aria-disabled="true" title="店舗のアカウントでは使いません">
+                  <span className="side-nav-icon">{it.icon}</span> {it.label}
+                </span>
+              ) : (
+                <Link
+                  key={it.tab}
+                  href={it.href}
+                  className={`side-nav-item${active === it.tab ? " active" : ""}`}
+                  aria-current={active === it.tab ? "page" : undefined}
+                >
+                  <span className="side-nav-icon">{it.icon}</span> {it.label}
+                  {it.badge ? <span className="side-nav-badge">{it.badge > 99 ? "99+" : it.badge}</span> : null}
+                </Link>
+              ),
+            )}
           </nav>
         </aside>
 

@@ -8,6 +8,7 @@ import Link from "next/link";
 import ImageUploader, { type UploadedImage } from "@/components/ImageUploader";
 import { FormMessage, useAction } from "@/components/useAction";
 import { deletePost, setPinned, updatePost } from "@/lib/actions/posts";
+import { POST_URL_ERROR, containsUrl } from "@/lib/post-url";
 import { SELLER_API } from "./composer-api";
 import PostVideo from "./PostVideo";
 import VideoPicker, { type PostVideoValue } from "./VideoPicker";
@@ -61,6 +62,8 @@ export default function MyPostItem({
 
   const count = Array.from(text).length;
   const over = count > MAX;
+  // 前からある URL 入りのつぶやきは、本文を変えなければ保存できる（DB の posts_url_guard と同じ）
+  const hasUrl = editing && text.trim() !== post.body && containsUrl(text);
   // 今の紐づけ先が選べる一覧に無い（売り切れ・非公開など）ときも、選び直さなければそのまま残す
   const options =
     post.listingId && !listings.some((l) => l.id === post.listingId)
@@ -68,7 +71,7 @@ export default function MyPostItem({
       : listings;
 
   function save() {
-    if (text.trim() === "" || over || videoBusy || imageBusy) return;
+    if (text.trim() === "" || over || hasUrl || videoBusy || imageBusy) return;
     run(
       () =>
         updatePost(post.id, {
@@ -163,7 +166,7 @@ export default function MyPostItem({
             <button type="button" className="tweet-act-btn" onClick={cancel} disabled={pending}>
               やめる
             </button>
-            <button type="button" className="pt-btn primary" onClick={save} disabled={pending || videoBusy || imageBusy || over || text.trim() === ""}>
+            <button type="button" className="pt-btn primary" onClick={save} disabled={pending || videoBusy || imageBusy || over || hasUrl || text.trim() === ""}>
               {pending ? "保存中…" : "保存する"}
             </button>
           </div>
@@ -187,7 +190,7 @@ export default function MyPostItem({
         </>
       )}
 
-      <FormMessage error={error} message={message} />
+      <FormMessage error={hasUrl ? POST_URL_ERROR : error} message={message} />
 
       <div className="pp-log-foot">
         <span>♡ {post.likeCount}</span>
