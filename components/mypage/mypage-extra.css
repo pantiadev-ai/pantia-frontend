@@ -47,6 +47,10 @@
 .pg-mypage .kyc-badge.mp-kyc-badge-wait { background: var(--secondary-light); color: var(--secondary); }
 .pg-mypage .kyc-badge.mp-kyc-badge-warn { background: var(--yellow); color: var(--yellow2); text-decoration: none; }
 .pg-mypage .side-nav-item { text-decoration: none; }
+/* 店舗のアカウントでは使わない項目（つぶやく・本人確認）。灰色で押せない。文字は読める濃さ（白地で 4.5:1 以上） */
+.pg-mypage .side-nav-item.mp-nav-off,
+.pg-mypage .side-nav-item.mp-nav-off:hover { background: #ECEAEC; color: #6A666A; cursor: not-allowed; }
+.pg-mypage .mp-nav-off .side-nav-icon { filter: grayscale(1); opacity: 0.6; }
 /* 左のメニューは <nav> なので、見本では上のヘッダー用だった `.pg-mypage nav`（横に並べる）と `nav a`（丸い札・折り返さない）がかかり、
    3つ目から先が枠の外に出て見えなかった（2026-10-30 に運営から指摘）。見本（div.side-nav）どおり縦に並べ直す */
 .pg-mypage nav.side-nav { display: block; }

@@ -14,7 +14,7 @@ import {
   shopStatusLabel,
   todayJst,
 } from "../../lib/shop-rules.ts";
-import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE } from "../../lib/shop-labels.ts";
+import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE, shopNavOff } from "../../lib/shop-labels.ts";
 
 const apply = {
   name: "テスト店",
@@ -109,4 +109,15 @@ test("キャラの上限の幅は 1〜10人（DB の shops.cast_limit の check 
   assert.equal(CAST_LIMIT_MIN, 1);
   assert.equal(CAST_LIMIT_MAX, 10);
   assert.equal(CAST_LIMIT_RANGE, "1〜10人");
+});
+
+test("マイページのメニュー: 使える店舗だけ「つぶやく」「本人確認」を押せなくする", () => {
+  for (const tab of ["tweets", "kyc"]) {
+    assert.equal(shopNavOff(tab, { ok: true }), true, tab);
+    assert.equal(shopNavOff(tab, { ok: false }), false, `${tab}（申込み中・却下・取り消し）`);
+    assert.equal(shopNavOff(tab, null), false, `${tab}（店舗でない人）`);
+  }
+  for (const tab of ["dashboard", "shop", "items", "sales", "payout", "messages", "orders", "profile", "settings", "notifications"]) {
+    assert.equal(shopNavOff(tab, { ok: true }), false, tab);
+  }
 });

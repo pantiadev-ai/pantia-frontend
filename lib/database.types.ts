@@ -2650,6 +2650,7 @@ export type Database = {
       }
       cleanup_retention: { Args: never; Returns: Json }
       complete_order: { Args: { p_order: string }; Returns: undefined }
+      contains_url: { Args: { p_text: string }; Returns: boolean }
       create_checkout: {
         Args: {
           p_address: Json

@@ -70,7 +70,9 @@ with
     -- 0027 週間ランキングの固定
     ('admin_pin_ranking'), ('admin_unpin_ranking'),
     -- 0039 運営あての知らせのメール
-    ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail')
+    ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail'),
+    -- 0041 保留のメッセージの知らせ・つぶやきの URL
+    ('contains_url'), ('messages_held_admin_mail'), ('posts_url_guard')
   ),
   new_buckets(id) as (values
     ('avatars'), ('chat-images'), ('kyc-documents'), ('listing-images'), ('post-images')
@@ -1021,4 +1023,17 @@ select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast
     case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'payouts' and column_name = 'shop_name')
          then 'select count(*)::text || '' 件'' as c from public.payouts where shop_name is not null'
          else 'select ''0040 が未適用'' as c' end, false, true, '')))[1]::text, '?')
+union all
+select 49, '保留のメッセージの知らせ・つぶやきの URL を断る（0041）',
+  case when to_regprocedure('public.contains_url(text)') is null
+         or to_regprocedure('public.messages_held_admin_mail()') is null
+         or to_regprocedure('public.posts_url_guard()') is null then 'NG'
+       when (select count(*) from pg_trigger t where not t.tgisinternal and t.tgenabled = 'O' and (
+               (t.tgrelid = 'public.messages'::regclass and t.tgname in ('messages_held_admin_mail_ins', 'messages_held_admin_mail_upd'))
+               or (t.tgrelid = 'public.posts'::regclass and t.tgname = 'posts_url_guard'))) <> 3
+         or has_function_privilege('anon', to_regprocedure('public.contains_url(text)'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.contains_url(text)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.messages_held_admin_mail()'), 'EXECUTE') then 'NG'
+       else 'OK' end,
+  'trigger 3本（messages 2・posts 1）と関数の権限'
 order by no;

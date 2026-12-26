@@ -11,6 +11,7 @@ import Avatar from "@/components/posts/Avatar";
 import PostCard from "@/components/posts/PostCard";
 import PostComposer from "@/components/posts/PostComposer";
 import PostKycGuide from "@/components/posts/PostKycGuide";
+import PostShopGuide from "@/components/posts/PostShopGuide";
 import { PAGE_SIZE, POST_COLUMNS, daysAgoIso, enrichPosts, loadRecommendedSellers, loadTrendTags, pageOf, type Supa } from "@/components/posts/data";
 import { requireViewer } from "@/lib/auth";
 import { displayName, presenceView, ratingAvg, san, yen } from "@/lib/format";
@@ -18,6 +19,8 @@ import { getSettings } from "@/lib/settings";
 import { CATEGORIES } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
 import { avatarImage, listingImage } from "@/lib/storage";
+import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "タイムライン" };
@@ -61,7 +64,8 @@ export default async function TimelinePage({ searchParams }: PageProps<"/timelin
   const tab: Tab = tabRaw === "items" ? "items" : tabRaw === "sellers" ? "sellers" : "posts";
   const page = pageOf(one(sp.page));
   const supabase = await createClient();
-  const canPost = viewer.role === "seller" && viewer.kycStatus === "approved";
+  const asShop = viewer.role === "seller" && shopNavOff("tweets", await getMyShop());
+  const canPost = !asShop && viewer.role === "seller" && viewer.kycStatus === "approved";
 
   const [followsRes, favRes, likeRes, recommended, trends, composerListings] = await Promise.all([
     supabase
@@ -228,7 +232,8 @@ export default async function TimelinePage({ searchParams }: PageProps<"/timelin
           )}
 
           {tab === "posts" && canPost && <PostComposer listings={composerListings} />}
-          {tab === "posts" && !canPost && viewer.role === "seller" && <PostKycGuide status={viewer.kycStatus} className="pp-kyc-card" />}
+          {tab === "posts" && asShop && <PostShopGuide className="pp-kyc-card" />}
+          {tab === "posts" && !canPost && !asShop && viewer.role === "seller" && <PostKycGuide status={viewer.kycStatus} className="pp-kyc-card" />}
 
           {noFollow ? (
             <div className="tl-panel show">

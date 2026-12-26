@@ -1,5 +1,5 @@
 /* /mypage/tweets 自分のつぶやきの管理（見本 mypage.html の panel-tweet）。出品者だけ。
-   上に投稿欄（本人確認済みのとき）、下に自分の投稿の一覧（固定・編集・削除）。
+   上に投稿欄（本人確認済みのとき。使える店舗にはキャラでつぶやく案内）、下に自分の投稿の一覧（固定・編集・削除）。
    自分の投稿は状態（確認中・非表示）に関係なく RLS で読める。閲覧数は作らない（CONVENTIONS §5）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -9,10 +9,13 @@ import MypageShell from "@/components/mypage/MypageShell";
 import MyPostItem, { type MyPost } from "@/components/posts/MyPostItem";
 import PostComposer from "@/components/posts/PostComposer";
 import PostKycGuide from "@/components/posts/PostKycGuide";
+import PostShopGuide from "@/components/posts/PostShopGuide";
 import { PAGE_SIZE, pageOf } from "@/components/posts/data";
 import { requireViewer } from "@/lib/auth";
 import { dateTimeJst } from "@/lib/format";
 import { postImage, postVideo } from "@/lib/storage";
+import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "つぶやきの管理" };
@@ -50,6 +53,7 @@ export default async function MypageTweetsPage({ searchParams }: PageProps<"/myp
   const sp = (await searchParams) as Sp;
   const page = pageOf(one(sp.page));
   const canPost = viewer.kycStatus === "approved";
+  const asShop = shopNavOff("tweets", await getMyShop());
   const supabase = await createClient();
 
   const from = (page - 1) * PAGE_SIZE;
@@ -113,7 +117,7 @@ export default async function MypageTweetsPage({ searchParams }: PageProps<"/myp
         <div style={{ ...TITLE_STYLE, marginBottom: 14 }}>
           <span className="icon-pill">✏️</span> 新しいつぶやき
         </div>
-        {canPost ? <PostComposer listings={listings} className="pp-in-card" /> : <PostKycGuide status={viewer.kycStatus} />}
+        {asShop ? <PostShopGuide /> : canPost ? <PostComposer listings={listings} className="pp-in-card" /> : <PostKycGuide status={viewer.kycStatus} />}
       </div>
 
       {/* 過去のつぶやき一覧 */}

@@ -12,6 +12,7 @@ import Avatar from "@/components/posts/Avatar";
 import PostCard from "@/components/posts/PostCard";
 import PostComposer from "@/components/posts/PostComposer";
 import PostKycGuide from "@/components/posts/PostKycGuide";
+import PostShopGuide from "@/components/posts/PostShopGuide";
 import {
   PAGE_SIZE,
   POST_COLUMNS,
@@ -28,6 +29,8 @@ import { getSettings } from "@/lib/settings";
 import { CATEGORIES } from "@/lib/labels";
 import { escapeLike, safeSearch } from "@/lib/search";
 import { listingImage } from "@/lib/storage";
+import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -60,7 +63,8 @@ export default async function TweetsPage({ searchParams }: PageProps<"/tweets">)
   // ログイン中の表示は、運営の設定で隠しているあいだ出さない（改修リスト 行9）
   const pv = presenceView(settings.showPresence);
   const supabase = await createClient();
-  const canPost = viewer?.role === "seller" && viewer.kycStatus === "approved";
+  const asShop = viewer?.role === "seller" && shopNavOff("tweets", await getMyShop());
+  const canPost = !asShop && viewer?.role === "seller" && viewer.kycStatus === "approved";
 
   let query = supabase.from("posts").select(POST_COLUMNS).eq("status", "visible");
   if (q) query = query.ilike("body", `%${escapeLike(q)}%`);
@@ -100,6 +104,8 @@ export default async function TweetsPage({ searchParams }: PageProps<"/tweets">)
         <div className="feed fade-in">
           {canPost ? (
             <PostComposer listings={myListings.data ?? []} />
+          ) : asShop ? (
+            <PostShopGuide className="pp-kyc-card" />
           ) : viewer?.role === "seller" ? (
             <PostKycGuide status={viewer.kycStatus} className="pp-kyc-card" />
           ) : null}
