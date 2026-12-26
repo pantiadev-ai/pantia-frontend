@@ -18,7 +18,7 @@ import type { ActionResult } from "@/lib/action-result";
 import { saveListing, type ListingInput, type ListingIntent } from "@/lib/actions/listings";
 import ListingPreview from "@/components/listings/ListingPreview";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES } from "@/lib/labels";
-import { MEDIA_DELIVERY_NOTE, MEDIA_MASK_NOTES, MEDIA_MASK_TITLE, MEDIA_VIDEO_NOTE, isMedia, withoutGoods } from "@/lib/media-category";
+import { MEDIA_DELIVERY_NOTE, MEDIA_MASK_NOTES, MEDIA_VIDEO_NOTE, PHOTO_MASK_TEXT, PHOTO_MASK_TITLE, isMedia, withoutGoods } from "@/lib/media-category";
 import {
   PAID_OPTION_MAX,
   PAID_OPTION_NAME_MAX,
@@ -485,18 +485,24 @@ export default function ListingForm({
             <div className="img-note">
               ⚠️ 顔・個人情報が映り込まないようご注意ください。写真のEXIF情報（位置情報）は自動で削除されます。最大5枚まで。
             </div>
-            {media && (
-              <div className="lf-mask-note" role="note" data-testid="media-mask-note">
-                <strong>🔞 {MEDIA_MASK_TITLE}</strong>
-                <ul>
-                  {MEDIA_MASK_NOTES.map((t) => (
-                    <li key={t}>{t}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
             <div className="img-note">
               📐 一覧や検索では、1枚目の写真の上下・左右の端が切れて表示されます。大事な所は写真の真ん中に入れてください（商品ページでは切れずに全体が出ます）。
+            </div>
+            <div className="lf-mask-note" role="note" data-testid="photo-mask-note">
+              <span className="lf-mask-icon" aria-hidden="true">
+                ⚠
+              </span>
+              <div>
+                <strong>{PHOTO_MASK_TITLE}</strong>
+                <p>{PHOTO_MASK_TEXT}</p>
+                {media && (
+                  <ul data-testid="media-mask-note">
+                    {MEDIA_MASK_NOTES.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
 
