@@ -18,7 +18,7 @@ import type { ActionResult } from "@/lib/action-result";
 import { saveListing, type ListingInput, type ListingIntent } from "@/lib/actions/listings";
 import ListingPreview from "@/components/listings/ListingPreview";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES } from "@/lib/labels";
-import { MEDIA_DELIVERY_NOTE, MEDIA_MASK_NOTES, MEDIA_MASK_TITLE, isMedia, withoutGoods } from "@/lib/media-category";
+import { MEDIA_DELIVERY_NOTE, MEDIA_MASK_NOTES, MEDIA_MASK_TITLE, MEDIA_VIDEO_NOTE, isMedia, withoutGoods } from "@/lib/media-category";
 import {
   PAID_OPTION_MAX,
   PAID_OPTION_NAME_MAX,
@@ -926,6 +926,12 @@ export default function ListingForm({
               <span className="icon-pill">{media ? "💬" : "🚚"}</span> {media ? "お渡しの設定" : "発送・配送設定"}
             </div>
 
+            {media && (
+              <div className="form-hint" data-testid="media-delivery-hint">
+                {MEDIA_DELIVERY_NOTE}
+                <br />※ {MEDIA_VIDEO_NOTE}
+              </div>
+            )}
             {toggles.filter((t) => !media || t.key !== "same_day").map((t) => (
               <div className="toggle-row" key={t.key}>
                 <div className="toggle-info">

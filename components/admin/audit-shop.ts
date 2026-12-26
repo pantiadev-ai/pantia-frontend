@@ -62,6 +62,8 @@ export function describeShopAudit<T>(action: string, d: Record<string, unknown>,
       return v("📦", "blue", "店舗", `${by}キャラの注文 #${str(d.order_no)} を発送の準備にしました`);
     case "shop.order_ship":
       return v("🚚", "green", "店舗", `${by}キャラの注文 #${str(d.order_no)} を発送しました`);
+    case "shop.order_deliver":
+      return v("🎞", "green", "店舗", `${by}キャラの注文 #${str(d.order_no)} の画像・動画を送ったと連絡しました`);
     default:
       return null;
   }

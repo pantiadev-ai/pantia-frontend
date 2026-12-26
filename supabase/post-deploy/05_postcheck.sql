@@ -1036,4 +1036,21 @@ select 49, '保留のメッセージの知らせ・つぶやきの URL を断る
          or has_function_privilege('authenticated', to_regprocedure('public.messages_held_admin_mail()'), 'EXECUTE') then 'NG'
        else 'OK' end,
   'trigger 3本（messages 2・posts 1）と関数の権限'
+union all
+select 50, 'カテゴリ「画像・動画」（0042）',
+  case when to_regprocedure('public.deliver_media_order(uuid)') is null
+         or to_regprocedure('public.listings_media()') is null then 'NG'
+       when not exists (select 1 from pg_trigger t where t.tgrelid = 'public.listings'::regclass and t.tgname = 'listings_media' and t.tgenabled = 'O')
+         or (select count(*) from pg_constraint c where c.conrelid = 'public.listings'::regclass and c.convalidated
+               and c.conname in ('listings_category_check', 'listings_complete') and pg_get_constraintdef(c.oid) like '%media%') <> 2
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.create_checkout(uuid,jsonb,text,jsonb)')) not like '%v_phys%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.prepare_order(uuid)')) not like '%<> ''media''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) not like '%<> ''media''%'
+         or not (select prosecdef from pg_proc where oid = to_regprocedure('public.deliver_media_order(uuid)'))
+         or not coalesce((select 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure('public.deliver_media_order(uuid)')), false)
+         or has_function_privilege('anon', to_regprocedure('public.deliver_media_order(uuid)'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.deliver_media_order(uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.listings_media()'), 'EXECUTE') then 'NG'
+       else 'OK' end,
+  '画像・動画の出品: ' || (select count(*)::text from public.listings where category = 'media') || ' 件'
 order by no;

@@ -184,6 +184,12 @@ export default async function TermsPage() {
             <Rule kind="ok">
               <strong>出品可能：</strong>自分が所持・使用した衣類・アクセサリー等（状態を正確に記載のうえ）
             </Rule>
+            <Rule kind="ok">
+              <strong>出品可能：</strong>自分自身を写した画像・動画（カテゴリ「画像・動画」。配送はなく、取引のメッセージでお渡しします）
+            </Rule>
+            <Rule kind="ng">
+              <strong>出品不可：</strong>乳首や女性器の露出がある出品画像（アイコンやモザイクで隠してください）
+            </Rule>
             <Rule kind="ng">
               <strong>出品不可：</strong>他人の物品・本人以外が着用したもの
             </Rule>

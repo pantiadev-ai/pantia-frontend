@@ -121,6 +121,12 @@ export default async function HelpPage() {
               で写真・説明・価格を入れます。下書きは本人確認の前でも保存できますが、公開できるのは本人確認が済んでからです。
             </p>
           </Q>
+          <Q q="画像・動画を出品するには？">
+            <p>
+              カテゴリで「画像・動画」を選びます。着用日数と配送の設定は要りません。乳首や女性器の露出がある出品画像は、アイコンやモザイクで隠してから載せてください。
+            </p>
+            <p>売れたら、取引のメッセージで購入者に送り、注文のページで「画像・動画を送ったことを連絡する」を押します。送料と{PROXY_NAME}はありません。</p>
+          </Q>
           <Q q="オプションの料金は？">
             <p>
               着用日数の延長は1日{yen(s.extendFeePerDay)}、動画は{yen(s.videoFee)}、写真・手紙は無料です。{PROXY_NAME}の{PROXY_FEE_NAME}は{proxyFeeYen(s.anonymousFee)}です（{ANONYMOUS_FEE_PER_BOX_SHORT}）。{PROXY_FEE_NAME}は運営が受け取り、売上には入りません。

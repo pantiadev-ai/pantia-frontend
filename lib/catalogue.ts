@@ -15,6 +15,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import type { ListingCard, Quote } from "@/components/catalogue/types";
 import { toPaidOptions, type PaidOption } from "@/lib/paid-options";
 import { shownProfileOptions, type ListingOptionFlags } from "@/lib/listing-options";
+import { CATEGORIES } from "@/lib/labels";
 
 /* ───────── jsonb を読む小さな道具 ───────── */
 

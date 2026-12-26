@@ -13,7 +13,7 @@ export default async function BuyerHome({ viewer }: { viewer: Viewer }) {
   const [ordersRes, favorites, following] = await Promise.all([
     supabase
       .from("orders")
-      .select("id, title, image_path, total, status, created_at, seller_id")
+      .select("id, title, category, image_path, total, status, created_at, seller_id")
       .eq("buyer_id", viewer.id)
       .order("created_at", { ascending: false })
       .limit(5),
@@ -51,6 +51,7 @@ export default async function BuyerHome({ viewer }: { viewer: Viewer }) {
                 imagePath={o.image_path}
                 price={o.total}
                 status={o.status}
+                category={o.category}
                 createdAt={o.created_at}
                 who={displayName(sellers.get(o.seller_id))}
               />

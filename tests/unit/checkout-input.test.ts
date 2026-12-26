@@ -42,17 +42,17 @@ function messageOf(r: ReturnType<typeof parsePlaceInput>): string {
 
 test("全角の数字・ハイフンの郵便番号と電話番号も通り、半角の形にそろう", () => {
   const d = okOf(parsePlaceInput(input({ postal: "９８１－１１０４", phone: "０９０ー１２３４ー５６７８" })));
-  assert.equal(d.address.postal, "981-1104");
-  assert.equal(d.address.phone, "09012345678");
+  assert.equal(d.address!.postal, "981-1104");
+  assert.equal(d.address!.phone, "09012345678");
 });
 
 test("ハイフンなしの7桁は 123-4567 の形にそろう", () => {
-  assert.equal(okOf(parsePlaceInput(input({ postal: "9811104" }))).address.postal, "981-1104");
+  assert.equal(okOf(parsePlaceInput(input({ postal: "9811104" }))).address!.postal, "981-1104");
 });
 
 test("前の決まりで通っていた電話番号の書き方（点・空白で区切る）は、そのまま通る", () => {
-  assert.equal(okOf(parsePlaceInput(input({ phone: "090.1234.5678" }))).address.phone, "09012345678");
-  assert.equal(okOf(parsePlaceInput(input({ phone: "03 1234 5678" }))).address.phone, "0312345678");
+  assert.equal(okOf(parsePlaceInput(input({ phone: "090.1234.5678" }))).address!.phone, "09012345678");
+  assert.equal(okOf(parsePlaceInput(input({ phone: "03 1234 5678" }))).address!.phone, "0312345678");
 });
 
 test("郵便番号が6桁なら、郵便番号の欄だと分かる文を返す", () => {
@@ -172,21 +172,21 @@ test("買わない物の配送方法が混ざっていたら止める", () => {
 test("受け取り方を書かないお届け先は、自宅などに届ける（今までの画面と同じ）", () => {
   const d = okOf(parsePlaceInput(input({})));
   assert.equal(d.ships[ID], "letterpack_light");
-  assert.equal(d.address.delivery, "home");
-  assert.equal(d.address.postOffice, "");
+  assert.equal(d.address!.delivery, "home");
+  assert.equal(d.address!.postOffice, "");
 });
 
 test("郵便局留めは電話番号なしで通り、郵便局名の末尾の「留」を落とす", () => {
   const d = okOf(parsePlaceInput(poInput({ postOffice: "試験郵便局留" })));
-  assert.equal(d.address.delivery, "post_office");
-  assert.equal(d.address.postOffice, "試験郵便局");
-  assert.equal(d.address.phone, "");
-  assert.equal(d.address.address2, "");
-  assert.equal(d.address.postal, "160-0023");
+  assert.equal(d.address!.delivery, "post_office");
+  assert.equal(d.address!.postOffice, "試験郵便局");
+  assert.equal(d.address!.phone, "");
+  assert.equal(d.address!.address2, "");
+  assert.equal(d.address!.postal, "160-0023");
 });
 
 test("郵便局留めでも、電話番号を入れたら形を確かめる", () => {
-  assert.equal(okOf(parsePlaceInput(poInput({ phone: "090-1234-5678" }))).address.phone, "09012345678");
+  assert.equal(okOf(parsePlaceInput(poInput({ phone: "090-1234-5678" }))).address!.phone, "09012345678");
   assert.equal(messageOf(parsePlaceInput(poInput({ phone: "12345" }))), "電話番号は 0 から始まる10〜11桁で入れてください（任意）。");
 });
 
@@ -221,4 +221,31 @@ test("カートの配送の選び直しは、真偽の値だけを受ける（�
   assert.equal(cartProxyChoice(true), true);
   assert.equal(cartProxyChoice(false), false);
   for (const bad of ["false", "true", null, undefined, 0, 1, {}]) assert.equal(cartProxyChoice(bad), null, String(bad));
+});
+
+/* 画像・動画（0042）: 配送方法・送料・お届け先が無い */
+const media = (extra: Record<string, unknown> = {}) => ({
+  listingIds: [ID],
+  method: "transfer",
+  ships: {},
+  shipFees: {},
+  proxies: { [ID]: "media" },
+  shownTotal: 1000,
+  ...extra,
+});
+
+test("画像・動画だけの購入は、お届け先と配送方法なしで通る", () => {
+  assert.equal(okOf(parsePlaceInput(media())).address, undefined);
+});
+
+test("画像・動画に配送方法か送料が付いていれば断る", () => {
+  assert.equal(messageOf(parsePlaceInput(media({ ships: { [ID]: "yupack_cod" } }))), "配送方法を選んでください。");
+  assert.equal(messageOf(parsePlaceInput(media({ shipFees: { [ID]: 0 } }))), "配送方法を選んでください。");
+});
+
+test("物が1つでもあれば、お届け先と配送方法が要る", () => {
+  const mixed = { listingIds: [ID, ID2], proxies: { [ID]: "media", [ID2]: "none" }, ships: { [ID2]: "yupack_cod" }, shipFees: { [ID2]: 0 } };
+  assert.equal(messageOf(parsePlaceInput(media(mixed))), "お届け先を確かめてください。");
+  okOf(parsePlaceInput(media({ ...mixed, address: ADDRESS })));
+  assert.equal(messageOf(parsePlaceInput(media({ ...mixed, address: ADDRESS, ships: {} }))), "配送方法を選んでください。");
 });

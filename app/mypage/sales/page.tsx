@@ -42,7 +42,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
   let ordersQuery = supabase
     .from("orders")
     .select(
-      "id, title, image_path, total, status, created_at, buyer_id, base_price, subtotal, anonymous, anonymous_fee, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, ship_method",
+      "id, title, category, image_path, total, status, created_at, buyer_id, base_price, subtotal, anonymous, anonymous_fee, anonymous_by, shipping_fee, shipping_fee_operator, shipping_fee_to, ship_method",
     )
     .eq("seller_id", viewer.id);
   if (tab === "open") ordersQuery = ordersQuery.in("status", ["paid", "preparing"]);
@@ -161,6 +161,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/mypage/sal
                 imagePath={o.image_path}
                 price={o.total}
                 status={o.status}
+                category={o.category}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}
                 detail={detailOf(o)}

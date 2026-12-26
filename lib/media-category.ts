@@ -12,6 +12,9 @@ export function isMedia(category: string | null | undefined): boolean {
 export const MEDIA_DELIVERY = "取引のメッセージでお渡し";
 export const MEDIA_DELIVERY_NOTE = "お支払いの確認後に、出品者が取引のメッセージでお渡しします。配送はないため、送料と代理配送はありません。";
 
+/** 取引のメッセージは画像（1通4枚）だけで、動画のファイルは送れない。出品者が売ってから困らないように、出品の画面で知らせる */
+export const MEDIA_VIDEO_NOTE = "取引のメッセージで送れるのは画像です（1通に4枚まで）。動画のファイルはまだ送れないため、今は画像の商品を出品してください。";
+
 /** 出品画像の注意（㊶） */
 export const MEDIA_MASK_TITLE = "乳首・女性器が見える画像は、そのまま載せられません";
 export const MEDIA_MASK_NOTES = [

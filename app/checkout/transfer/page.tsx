@@ -55,7 +55,7 @@ export default async function TransferPage({ searchParams }: PageProps<"/checkou
         <h1 className="page-title">お振込のご案内</h1>
         {transfer.confirmed_at ? (
           <p className="notice ok">
-            お振込を確認しました。出品者が発送の準備をします。<Link href={`/orders?group=${group}`}>注文を見る</Link>
+            お振込を確認しました。出品者が商品の準備をします。<Link href={`/orders?group=${group}`}>注文を見る</Link>
           </p>
         ) : !waiting ? (
           <p className="notice warn">
@@ -106,7 +106,7 @@ export default async function TransferPage({ searchParams }: PageProps<"/checkou
               <li>振込名義の先頭に、必ず「{transfer.code}」を入れてください。番号が無いと、どの注文のお振込か分かりません。</li>
               <li>金額はちょうどでお振り込みください。振込手数料はご負担ください。</li>
               <li>期限までにお振込が確認できないと、注文は自動で取り消されます。</li>
-              <li>入金を確かめるまで、商品は発送されません。</li>
+              <li>入金を確かめるまで、商品は発送されません（画像・動画も届きません）。</li>
             </ul>
           </div>
         )}

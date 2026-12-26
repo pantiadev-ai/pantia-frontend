@@ -27,6 +27,7 @@ const DEFS = [
   { key: "order.new_pending", kind: "order", title: "新しい注文が入りました（入金待ち）", to: "売手", when: "銀行振込の注文が入ったとき（入金の確認の前。発送しないよう本文に書く。リンクは注文のページで、選ばれたオプションと金額の内訳が見える）" },
   { key: "order.preparing", kind: "order", title: "発送の準備に入りました", to: "購入者", when: "売手が発送の準備に入ったとき" },
   { key: "order.shipped", kind: "order", title: "商品が発送されました", to: "購入者", when: "売手が発送の連絡をしたとき" },
+  { key: "order.media_delivered", kind: "order", title: "画像・動画が送られました", to: "購入者", when: "売手が、画像・動画を取引のメッセージで送ったと連絡したとき" },
   { key: "order.proxy_reshipped", kind: "order", title: "運営から商品を発送しました", to: "購入者", when: "代理配送の注文を、運営が中身を確かめて購入者へ発送したとき（追跡番号は画面のお知らせと注文のページで見る）" },
   { key: "order.completed", kind: "order", title: "取引が完了しました", to: "売手", when: "取引が完了して、売上が残高に入ったとき" },
   { key: "order.auto_completed", kind: "order", title: "取引が自動で完了しました", to: "購入者", when: "発送から日数が過ぎて、取引が自動で完了したとき" },

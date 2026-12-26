@@ -19,7 +19,7 @@ import { BlockButton } from "@/components/ToggleButtons";
 import { requireViewer } from "@/lib/auth";
 import { dateJst, num, orderNo, presenceView, ratingAvg, yen } from "@/lib/format";
 import { getSettings } from "@/lib/settings";
-import { ORDER_STATUS } from "@/lib/labels";
+import { ORDER_STATUS, orderStatusLabel } from "@/lib/labels";
 import { consentState } from "@/lib/message-consent";
 import { isUuid } from "@/lib/search";
 import { avatarImage, listingImage } from "@/lib/storage";
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-type OrderRow = { id: string; order_no: number; title: string; image_path: string | null; total: number; status: string; created_at: string };
+type OrderRow = { id: string; order_no: number; title: string; category: string | null; image_path: string | null; total: number; status: string; created_at: string };
 
 function OrderLinks({ orders }: { orders: OrderRow[] }) {
   return (
@@ -50,7 +50,7 @@ function OrderLinks({ orders }: { orders: OrderRow[] }) {
                 {orderNo(o.order_no)} ・ {yen(o.total)} ・ {dateJst(o.created_at)}
               </div>
             </div>
-            <span className={`ob-status ${st.tone}`}>{st.label}</span>
+            <span className={`ob-status ${st.tone}`}>{orderStatusLabel(o.status, o.category)}</span>
           </Link>
         );
       })}
@@ -95,7 +95,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
     loadMessages(supabase, tid),
     supabase
       .from("orders")
-      .select("id, order_no, title, image_path, total, status, created_at")
+      .select("id, order_no, title, category, image_path, total, status, created_at")
       .eq("seller_id", t.seller_id)
       .eq("buyer_id", t.buyer_id)
       .order("created_at", { ascending: false })

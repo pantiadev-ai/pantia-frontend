@@ -1,5 +1,7 @@
 /* DB の値（英字）と、画面に出す日本語の対応。値の一覧は supabase/migrations の check 制約と同じにする。 */
 
+import { isMedia } from "./media-category.ts";
+
 export const CATEGORIES = [
   { value: "panty", label: "パンティ", icon: "🩲" },
   { value: "bra", label: "ブラジャー", icon: "👙" },
@@ -97,6 +99,11 @@ export const ORDER_STATUS: Record<string, { label: string; tone: "pending" | "ne
   completed: { label: "取引完了", tone: "done" },
   cancelled: { label: "キャンセル", tone: "cancel" },
 };
+/** 注文の状態の名前。画像・動画は発送が無いので「発送済み」を「送付済み」と出す（知らない状態は値のまま） */
+export function orderStatusLabel(status: string, category?: string | null): string {
+  if (status === "shipped" && isMedia(category)) return "送付済み";
+  return ORDER_STATUS[status]?.label ?? status;
+}
 
 export const LISTING_STATUS: Record<string, string> = {
   draft: "下書き",
