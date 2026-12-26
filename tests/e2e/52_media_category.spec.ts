@@ -47,7 +47,8 @@ test("画像・動画は代理配送と送料が出ず、お届け先なしで�
   await page.getByRole("button", { name: "🛍 カートに入れる" }).click();
   await expect(page.getByRole("status").filter({ hasText: "カートに入れました。" })).toBeVisible();
 
-  await page.goto("/checkout");
+  await page.goto("/cart");
+  await page.getByRole("button", { name: "購入手続きへ" }).click();
   await expect(page.getByTestId("checkout-media")).toBeVisible();
   await expect(page.getByTestId("checkout-shipping")).toHaveCount(0);
   await expect(page.getByTestId("checkout-proxy")).toHaveCount(0);
