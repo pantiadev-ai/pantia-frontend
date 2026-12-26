@@ -6,6 +6,7 @@ export const CATEGORIES = [
   { value: "set", label: "B&Pセット", icon: "💞" },
   { value: "fluid", label: "体液系", icon: "🧴" },
   { value: "clothes", label: "衣類系", icon: "👗" },
+  { value: "media", label: "画像・動画", icon: "🎞" },
   { value: "other", label: "その他", icon: "✨" },
 ] as const;
 export type Category = (typeof CATEGORIES)[number]["value"];

@@ -100,7 +100,7 @@ function numMap(v: unknown): Record<string, number> {
 export async function searchListings(input: SearchInput): Promise<SearchResult> {
   const p: Record<string, Json> = {};
   if (input.q) p.q = input.q.slice(0, 50);
-  if (input.categories?.length) p.categories = input.categories.slice(0, 6);
+  if (input.categories?.length) p.categories = input.categories.slice(0, CATEGORIES.length);
   if (input.priceMin != null) p.price_min = Math.max(0, Math.floor(input.priceMin));
   if (input.priceMax != null) p.price_max = Math.max(0, Math.floor(input.priceMax));
   if (input.worn?.length) p.worn = input.worn.slice(0, 5);

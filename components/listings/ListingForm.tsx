@@ -18,6 +18,7 @@ import type { ActionResult } from "@/lib/action-result";
 import { saveListing, type ListingInput, type ListingIntent } from "@/lib/actions/listings";
 import ListingPreview from "@/components/listings/ListingPreview";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES } from "@/lib/labels";
+import { MEDIA_DELIVERY_NOTE, MEDIA_MASK_NOTES, MEDIA_MASK_TITLE, isMedia, withoutGoods } from "@/lib/media-category";
 import {
   PAID_OPTION_MAX,
   PAID_OPTION_NAME_MAX,
@@ -108,7 +109,10 @@ export default function ListingForm({
   const { pending, error, message, run, setError } = useAction();
   const [id, setId] = useState<string | null>(listingId);
   const [status, setStatus] = useState<ListingFormStatus | null>(initialStatus);
-  const [f, setF] = useState<ListingFormValues>(initial);
+  const [values, setF] = useState<ListingFormValues>(initial);
+  // 画像・動画では物の発送の欄を使わない。入れた値は values に残すので、カテゴリを戻せばそのまま戻る
+  const f = withoutGoods(values);
+  const media = isMedia(f.category);
   const [images, setImages] = useState<UploadedImage[]>(initialImages);
   const [priceText, setPriceText] = useState(initial.price == null ? "" : String(initial.price));
   const [done, setDone] = useState<null | "published">(null);
@@ -208,7 +212,7 @@ export default function ListingForm({
     f.title.trim() !== "" &&
     f.description.trim() !== "" &&
     f.category !== null &&
-    f.worn_days !== null &&
+    (media || f.worn_days !== null) &&
     priceOk(price);
 
   // 延長できる最大の日数は、着用日数より後ろの日だけ選べる
@@ -258,7 +262,7 @@ export default function ListingForm({
     if (images.length < 1) m.push("写真（1枚以上）");
     if (!f.title.trim()) m.push("タイトル");
     if (!f.category) m.push("カテゴリ");
-    if (f.worn_days === null) m.push("着用日数");
+    if (!media && f.worn_days === null) m.push("着用日数");
     if (!f.description.trim()) m.push("商品説明");
     if (price === null) m.push("販売価格");
     return m;
@@ -361,6 +365,7 @@ export default function ListingForm({
     { key: "opt_extend", label: `📅 着用日数延長（+${yen(extendFeePerDay)}/日）` },
     { key: "request_only", label: "🔒 リクエスト専用" },
   ];
+  const paidChoices = media ? paidOptions.filter((o) => o.key === "request_only") : paidOptions;
   const toggles: { key: BoolKey; name: string; desc: string }[] = [
     { key: "same_day", name: "⚡ 即日発送対応", desc: "購入後24時間以内に発送できる場合はONにしてください" },
     { key: "pre_message_ok", name: "💬 購入前メッセージ可", desc: "購入前に購入者からメッセージを受け付けます" },
@@ -480,6 +485,16 @@ export default function ListingForm({
             <div className="img-note">
               ⚠️ 顔・個人情報が映り込まないようご注意ください。写真のEXIF情報（位置情報）は自動で削除されます。最大5枚まで。
             </div>
+            {media && (
+              <div className="lf-mask-note" role="note" data-testid="media-mask-note">
+                <strong>🔞 {MEDIA_MASK_TITLE}</strong>
+                <ul>
+                  {MEDIA_MASK_NOTES.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="img-note">
               📐 一覧や検索では、1枚目の写真の上下・左右の端が切れて表示されます。大事な所は写真の真ん中に入れてください（商品ページでは切れずに全体が出ます）。
             </div>
@@ -500,7 +515,7 @@ export default function ListingForm({
                   id="lf-title"
                   className="form-input"
                   type="text"
-                  placeholder="例：コットンショーツ 2日着用 着用写真付き"
+                  placeholder={media ? "例：部屋着の写真セット 10枚" : "例：コットンショーツ 2日着用 着用写真付き"}
                   maxLength={40}
                   value={f.title}
                   onChange={(e) => set("title", e.target.value.replace(/[\r\n\t]/g, " "))}
@@ -532,91 +547,100 @@ export default function ListingForm({
                     </option>
                   ))}
                 </select>
+                {media && (
+                  <div className="form-hint" data-testid="media-category-hint">
+                    着用日数・配送の設定は要りません。乳首・女性器が見える出品画像は、アイコンやモザイクで隠してください。
+                  </div>
+                )}
               </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="lf-days">
-                  着用日数 <span className="req">必須</span>
-                </label>
-                <select
-                  id="lf-days"
-                  className="form-select"
-                  value={f.worn_days ?? ""}
-                  onChange={(e) => {
-                    const d = e.target.value ? Number(e.target.value) : null;
-                    setF((cur) => ({
-                      ...cur,
-                      worn_days: d,
-                      // 延長の上限が着用日数以下になったら、選び直してもらう
-                      max_worn_days: cur.max_worn_days !== null && d !== null && cur.max_worn_days <= d ? null : cur.max_worn_days,
-                    }));
-                  }}
-                >
-                  <option value="">選択してください</option>
-                  {WORN_DAYS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}日
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {!media && (
+                <div className="form-group">
+                  <label className="form-label" htmlFor="lf-days">
+                    着用日数 <span className="req">必須</span>
+                  </label>
+                  <select
+                    id="lf-days"
+                    className="form-select"
+                    value={f.worn_days ?? ""}
+                    onChange={(e) => {
+                      const d = e.target.value ? Number(e.target.value) : null;
+                      setF((cur) => ({
+                        ...cur,
+                        worn_days: d,
+                        // 延長の上限が着用日数以下になったら、選び直してもらう
+                        max_worn_days: cur.max_worn_days !== null && d !== null && cur.max_worn_days <= d ? null : cur.max_worn_days,
+                      }));
+                    }}
+                  >
+                    <option value="">選択してください</option>
+                    {WORN_DAYS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}日
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
-            <div className="form-row cols3">
-              <div className="form-group">
-                <label className="form-label" htmlFor="lf-material">
-                  素材
-                </label>
-                <select
-                  id="lf-material"
-                  className="form-select"
-                  value={f.material ?? ""}
-                  onChange={(e) => set("material", MATERIALS.find((x) => x.value === e.target.value)?.value ?? null)}
-                >
-                  <option value="">未選択</option>
-                  {MATERIALS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+            {!media && (
+              <div className="form-row cols3">
+                <div className="form-group">
+                  <label className="form-label" htmlFor="lf-material">
+                    素材
+                  </label>
+                  <select
+                    id="lf-material"
+                    className="form-select"
+                    value={f.material ?? ""}
+                    onChange={(e) => set("material", MATERIALS.find((x) => x.value === e.target.value)?.value ?? null)}
+                  >
+                    <option value="">未選択</option>
+                    {MATERIALS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="lf-color">
+                    カラー
+                  </label>
+                  <select
+                    id="lf-color"
+                    className="form-select"
+                    value={f.color ?? ""}
+                    onChange={(e) => set("color", COLORS.find((x) => x.value === e.target.value)?.value ?? null)}
+                  >
+                    <option value="">未選択</option>
+                    {COLORS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="lf-size">
+                    サイズ
+                  </label>
+                  <select
+                    id="lf-size"
+                    className="form-select"
+                    value={f.size ?? ""}
+                    onChange={(e) => set("size", SIZES.find((x) => x.value === e.target.value)?.value ?? null)}
+                  >
+                    <option value="">未選択</option>
+                    {SIZES.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="lf-color">
-                  カラー
-                </label>
-                <select
-                  id="lf-color"
-                  className="form-select"
-                  value={f.color ?? ""}
-                  onChange={(e) => set("color", COLORS.find((x) => x.value === e.target.value)?.value ?? null)}
-                >
-                  <option value="">未選択</option>
-                  {COLORS.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="lf-size">
-                  サイズ
-                </label>
-                <select
-                  id="lf-size"
-                  className="form-select"
-                  value={f.size ?? ""}
-                  onChange={(e) => set("size", SIZES.find((x) => x.value === e.target.value)?.value ?? null)}
-                >
-                  <option value="">未選択</option>
-                  {SIZES.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            )}
 
             <div className="form-row">
               <div className="form-group">
@@ -676,7 +700,7 @@ export default function ListingForm({
                   <option value="single">1点のみ</option>
                   <option value="multiple">複数対応可</option>
                 </select>
-                <div className="form-hint">使用済み品は基本1点のみ推奨</div>
+                <div className="form-hint">{media ? "同じ画像・動画を何人にも売るときは「複数対応可」" : "使用済み品は基本1点のみ推奨"}</div>
               </div>
             </div>
 
@@ -714,19 +738,21 @@ export default function ListingForm({
               )}
               <hr className="pp-divider" />
               <div className="pp-row">
-                <span style={{ fontWeight: 600 }}>あなたの受け取り額（ゆうパック着払い）</span>
+                <span style={{ fontWeight: 600 }}>{media ? "あなたの受け取り額" : "あなたの受け取り額（ゆうパック着払い）"}</span>
                 <span className="pp-total">{estimate ? rangeText(estimate.net) : "¥ ---"}</span>
               </div>
-              <div className="pp-row lf-pp-light">
-                <span>
-                  レターパックライトのとき
-                  <span className="lf-pp-note">
-                    （送料 +{yen(LIGHT_FEE)}
-                    {f.anonymous_only ? `・運営がお届け先へ送る1枚分 -${yen(LIGHT_FEE)}` : ""}）
+              {!media && (
+                <div className="pp-row lf-pp-light">
+                  <span>
+                    レターパックライトのとき
+                    <span className="lf-pp-note">
+                      （送料 +{yen(LIGHT_FEE)}
+                      {f.anonymous_only ? `・運営がお届け先へ送る1枚分 -${yen(LIGHT_FEE)}` : ""}）
+                    </span>
                   </span>
-                </span>
-                <span className="lf-pp-light-total">{estimate ? rangeText(estimate.netLight) : "¥ ---"}</span>
-              </div>
+                  <span className="lf-pp-light-total">{estimate ? rangeText(estimate.netLight) : "¥ ---"}</span>
+                </div>
+              )}
             </div>
             <div className="form-hint" style={{ marginTop: 8 }}>
               {estimate && estimate.lines.length > 0
@@ -734,7 +760,7 @@ export default function ListingForm({
                 : "※ 見込みの額です。下の「対応オプション」で有料オプションをつけると、ここに足されます。"}
             </div>
             {/* 送料は購入者が購入の手続きで選ぶ（0030）。行き先は lib/price-estimate.ts の SHIPPING_FEE_TO */}
-            <div className="form-hint">※ {shippingNetNote()}</div>
+            <div className="form-hint">※ {media ? MEDIA_DELIVERY_NOTE : shippingNetNote()}</div>
           </div>
 
           {/* 4. オプション設定 */}
@@ -743,26 +769,28 @@ export default function ListingForm({
               <span className="icon-pill">✅</span> 対応オプション
             </div>
 
-            <div className="form-row" style={{ marginBottom: 16 }}>
-              <div className="form-group">
-                <span className="form-label">
-                  無料オプション <span className="opt-tag-label">複数選択可</span>
-                </span>
-                <div className="option-chips" role="group" aria-label="無料オプション">
-                  {freeOptions.map((o) => (
-                    <button
-                      key={o.key}
-                      type="button"
-                      className={`opt-chip${f[o.key] ? " selected" : ""}`}
-                      aria-pressed={f[o.key]}
-                      onClick={() => toggle(o.key)}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
+            {!media && (
+              <div className="form-row" style={{ marginBottom: 16 }}>
+                <div className="form-group">
+                  <span className="form-label">
+                    無料オプション <span className="opt-tag-label">複数選択可</span>
+                  </span>
+                  <div className="option-chips" role="group" aria-label="無料オプション">
+                    {freeOptions.map((o) => (
+                      <button
+                        key={o.key}
+                        type="button"
+                        className={`opt-chip${f[o.key] ? " selected" : ""}`}
+                        aria-pressed={f[o.key]}
+                        onClick={() => toggle(o.key)}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <div className="form-row">
               <div className="form-group">
@@ -770,7 +798,7 @@ export default function ListingForm({
                   有料オプション <span className="opt-tag-label">任意</span>
                 </span>
                 <div className="option-chips" role="group" aria-label="有料オプション">
-                  {paidOptions.map((o) => (
+                  {paidChoices.map((o) => (
                     <button
                       key={o.key}
                       type="button"
@@ -895,10 +923,10 @@ export default function ListingForm({
           {/* 5. 発送・配送 */}
           <div className="form-card">
             <div className="form-card-title">
-              <span className="icon-pill">🚚</span> 発送・配送設定
+              <span className="icon-pill">{media ? "💬" : "🚚"}</span> {media ? "お渡しの設定" : "発送・配送設定"}
             </div>
 
-            {toggles.map((t) => (
+            {toggles.filter((t) => !media || t.key !== "same_day").map((t) => (
               <div className="toggle-row" key={t.key}>
                 <div className="toggle-info">
                   <div className="toggle-name">{t.name}</div>
@@ -911,49 +939,51 @@ export default function ListingForm({
               </div>
             ))}
 
-            <div className="form-row lf-proxy" style={{ marginTop: 16 }}>
-              <div className="form-group" role="radiogroup" aria-labelledby="lf-proxy-title">
-                <span className="form-label" id="lf-proxy-title">
-                  📦 {PROXY_NAME}
-                </span>
-                <div className="form-hint">
-                  {PROXY_NAME}は、運営の送り先を経由して届ける方法です（出品者 → 運営 → お届け先）。
-                </div>
-                {proxyChoices.map((c) => (
-                  <div className="lf-proxy-opt" key={c.id}>
-                    <input
-                      id={c.id}
-                      type="radio"
-                      name="lf-proxy"
-                      checked={f.anonymous_only === c.value}
-                      onChange={() => set("anonymous_only", c.value)}
-                      aria-describedby={`${c.id}-desc`}
-                    />
-                    <label htmlFor={c.id}>{c.name}</label>
-                    <div className="toggle-desc" id={`${c.id}-desc`}>
-                      {c.desc}
+            {!media && (
+              <div className="form-row lf-proxy" style={{ marginTop: 16 }}>
+                <div className="form-group" role="radiogroup" aria-labelledby="lf-proxy-title">
+                  <span className="form-label" id="lf-proxy-title">
+                    📦 {PROXY_NAME}
+                  </span>
+                  <div className="form-hint">
+                    {PROXY_NAME}は、運営の送り先を経由して届ける方法です（出品者 → 運営 → お届け先）。
+                  </div>
+                  {proxyChoices.map((c) => (
+                    <div className="lf-proxy-opt" key={c.id}>
+                      <input
+                        id={c.id}
+                        type="radio"
+                        name="lf-proxy"
+                        checked={f.anonymous_only === c.value}
+                        onChange={() => set("anonymous_only", c.value)}
+                        aria-describedby={`${c.id}-desc`}
+                      />
+                      <label htmlFor={c.id}>{c.name}</label>
+                      <div className="toggle-desc" id={`${c.id}-desc`}>
+                        {c.desc}
+                      </div>
                     </div>
-                  </div>
-                ))}
-                {f.anonymous_only && <div className="form-hint lf-proxy-note">※ {proxyChargeNote(anonymousFee)}</div>}
-                {proxyError && (
-                  <div className="lf-po-err" role="alert">
-                    {proxyError}
-                  </div>
-                )}
-                {proxyStale && (
-                  <div className="lf-po-err" role="status" data-testid="proxy-net-stale">
-                    {PROXY_NET_OWN_TEXT}
-                  </div>
-                )}
-                <div className="form-hint lf-proxy-note">※ {PROXY_BURDEN_RULE}。</div>
+                  ))}
+                  {f.anonymous_only && <div className="form-hint lf-proxy-note">※ {proxyChargeNote(anonymousFee)}</div>}
+                  {proxyError && (
+                    <div className="lf-po-err" role="alert">
+                      {proxyError}
+                    </div>
+                  )}
+                  {proxyStale && (
+                    <div className="lf-po-err" role="status" data-testid="proxy-net-stale">
+                      {PROXY_NET_OWN_TEXT}
+                    </div>
+                  )}
+                  <div className="form-hint lf-proxy-note">※ {PROXY_BURDEN_RULE}。</div>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="form-row" style={{ marginTop: 16 }}>
               <div className="form-group">
                 <label className="form-label" htmlFor="lf-ship">
-                  発送目安
+                  {media ? "お渡しの目安" : "発送目安"}
                 </label>
                 <select
                   id="lf-ship"
@@ -1071,12 +1101,14 @@ export default function ListingForm({
             </div>
             <div className="tip-item">
               <span className="tip-icon">📝</span>
-              <span>着用シーンや状態を丁寧に書くと信頼感アップ</span>
+              <span>{media ? "枚数・長さ・内容を丁寧に書くと信頼感アップ" : "着用シーンや状態を丁寧に書くと信頼感アップ"}</span>
             </div>
-            <div className="tip-item">
-              <span className="tip-icon">⚡</span>
-              <span>即日発送に対応できるなら、ONにしておくと選ばれやすい</span>
-            </div>
+            {!media && (
+              <div className="tip-item">
+                <span className="tip-icon">⚡</span>
+                <span>即日発送に対応できるなら、ONにしておくと選ばれやすい</span>
+              </div>
+            )}
             <div className="tip-item">
               <span className="tip-icon">💬</span>
               <span>つぶやきで告知すると出品直後の閲覧数が増える</span>

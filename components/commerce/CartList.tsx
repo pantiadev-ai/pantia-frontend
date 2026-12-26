@@ -18,6 +18,8 @@ export type CartRow = {
   imageUrl: string | null;
   sellerName: string;
   optionText: string[];
+  /** カテゴリ「画像・動画」（送料が無い） */
+  media: boolean;
   total: number | null;
   /** 箱（出品者 × 代理配送か）を分けるため */
   sellerId: string | null;
@@ -53,6 +55,9 @@ export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRo
   const proxy = sum - goods;
   const anonymousChosen = chosen.some((r) => r.anonymous && r.anonymousFee > 0);
   const sellerProxy = chosen.some((r) => r.anonymous && r.anonymousBy === "seller");
+
+  // 画像・動画だけなら送料の話を出さない（先方の声 ㊷）
+  const shipped = chosen.length === 0 || chosen.some((r) => !r.media);
 
   function toggle(id: string) {
     setError(null);
@@ -159,7 +164,7 @@ export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRo
           </div>
         )}
         <div className="row between">
-          <span className="sub">合計（送料は購入手続きで決まります）</span>
+          <span className="sub">{shipped ? "合計（送料は購入手続きで決まります）" : "合計"}</span>
           <span className="price" data-testid="cart-total">
             {yen(sum)}
           </span>
@@ -178,7 +183,7 @@ export default function CartList({ rows, max, canBuy, proxyFee }: { rows: CartRo
           <p className="hint">出品者が「{PROXY_NAME}で送る」を選んだ商品は、{PROXY_NAME}の費用を出品者が負担します（{PROXY_FEE_NAME}はかかりません）。</p>
         )}
         <p className="hint">オプションを変えるときは、商品のページで選び直してカートに入れてください。</p>
-        <p className="hint">送料は、購入手続きで選ぶ配送方法で決まります（着払いは、{COD_NOTE}）。</p>
+        {shipped && <p className="hint">送料は、購入手続きで選ぶ配送方法で決まります（着払いは、{COD_NOTE}）。</p>}
         <hr className="divider" />
         <FormMessage error={error} message={message} />
         {canBuy ? (

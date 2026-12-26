@@ -14,6 +14,8 @@
      箱が分かれて画面より高くなる、を止める。0035）。
      クール便は箱にクール便の商品があるときだけ・クール便は代理配送にできない、は DB の create_checkout が確かめる
      （ここでは箱の中身を知らない。画面は lib/shipping.ts の shipMethodsFor で絞った物だけ出す）。
+   ・画像・動画（区分 "media"。0042）は配送が無い。その物には配送方法と送料を付けない（付いていれば断る）。買う物が画像・動画だけなら
+     お届け先も要らない（受けても使わない）。本当に画像・動画かは DB が確かめ、違えば pantia:ship_changed で止める。
    ・サーバーの部品を読まない形にしてある（tests/unit から直に試すため）。 */
 import { z } from "zod";
 import { normalizePostal, toHalfWidth } from "../components/account/options.ts";
@@ -83,19 +85,28 @@ const PlaceInput = z
     method: z.enum(["card", "bank", "paypay", "transfer", "mock"]),
     // お届け先が先（画面の上の欄の誤りを先に出す）。配送方法は買う物ごと（出品 id → 配送方法）。
     // 画面は箱（同じ出品者・匿名配送か）ごとに1つ選ばせ、箱の物に同じ値を入れて送る。未選択なら "" が来る
-    address: Address,
+    // 画像・動画だけの購入では付けない（下の superRefine が、物があるときだけ必須にする）
+    address: Address.optional(),
     ships: z.record(z.string().refine(isUuid), z.string().pipe(z.enum(SHIP_VALUES))),
     // 画面に出した箱の送料（出品 id → 額。同じ箱の物は同じ額）
     shipFees: z.record(z.string().refine(isUuid), z.number().int().min(0).max(100000)),
     // 画面に出した箱の区分（出品 id → 区分。同じ箱の物は同じ値）と、お支払い合計
-    proxies: z.record(z.string().refine(isUuid), z.enum(["none", "buyer", "seller"])),
+    proxies: z.record(z.string().refine(isUuid), z.enum(["none", "buyer", "seller", "media"])),
     shownTotal: z.number().int().min(0).max(10_000_000),
     saveAddress: z.boolean().optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
-    // 買う物の全部に配送方法がある
-    if (v.listingIds.some((id) => !v.ships[id] || v.shipFees[id] === undefined)) {
+    const goods = v.listingIds.filter((id) => v.proxies[id] !== "media");
+    // 送る物があればお届け先が要る
+    if (goods.length > 0 && !v.address) {
+      ctx.addIssue({ code: "custom", path: ["address"], message: "" });
+    }
+    // 送る物の全部に配送方法がある。画像・動画には付けない
+    if (
+      goods.some((id) => !v.ships[id] || v.shipFees[id] === undefined) ||
+      v.listingIds.some((id) => v.proxies[id] === "media" && (v.ships[id] !== undefined || v.shipFees[id] !== undefined))
+    ) {
       ctx.addIssue({ code: "custom", path: ["ships"], message: SHIP_MESSAGE });
     }
     // 買う物の全部に、画面に出した箱の区分がある
@@ -153,7 +164,7 @@ export function parsePlaceInput(input: unknown): { ok: true; data: PlaceOrderDat
   if (!parsed.success) return { ok: false, message: messageOf(parsed.error.issues[0]?.path, isPostOffice(input)) };
   // 郵便局留めはレターパックだけ（DB も pantia:bad_ship で止める）
   if (
-    parsed.data.address.delivery === "post_office" &&
+    parsed.data.address?.delivery === "post_office" &&
     Object.values(parsed.data.ships).some((ship) => !POST_OFFICE_SHIPS.includes(ship))
   ) {
     return { ok: false, message: POST_OFFICE_ONLY };

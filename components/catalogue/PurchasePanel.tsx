@@ -34,6 +34,8 @@ type Props = {
   mode: PurchaseMode;
   /** unavailable のときに出す理由 */
   unavailableText?: string;
+  /** カテゴリ「画像・動画」（配送が無いので、代理配送の選択と追跡番号の文を出さない） */
+  media: boolean;
   /** 標準の着用日数（null なら日数の欄を出さない） */
   wornDays: number | null;
   /** 日数を選び直せるか（opt_extend）。選べるのは 1〜maxDays */
@@ -200,8 +202,8 @@ export default function PurchasePanel(p: Props) {
       </div>
       {p.badges}
 
-      {/* 代理配送はどの商品でも選べるので、買える商品ではいつも出す */}
-      {selectable ? (
+      {/* 代理配送はどの商品でも選べるので、買える商品ではいつも出す（画像・動画は配送が無いので、選ぶ物があるときだけ） */}
+      {selectable && (!p.media || p.paidOptions.length > 0) ? (
         <div className="options-card">
           <div className="opt-title">オプションを選択</div>
           {dayChoices.length > 0 && std !== null ? (
@@ -290,44 +292,46 @@ export default function PurchasePanel(p: Props) {
               </div>
             </div>
           ) : null}
-          <div className="opt-group" data-testid="proxy-choice">
-            <div className="opt-label">
-              配送
-              <span className="opt-optional">{needProxyChoice ? "選び直してください" : sellerProxy ? "出品者が決めています" : "任意"}</span>
-            </div>
-            {needProxyChoice ? (
-              <div data-testid="proxy-rechoose">
-                <p className="pt-msg error" role="alert">
-                  出品者が{PROXY_NAME}の指定を外しました。{PROXY_NAME}にするなら{PROXY_FEE_NAME} {proxyFeeYen(p.anonymousFee)}
-                  （レターパックライトは送料2枚分 {yen(proxyLightFee)}）は購入者の負担です。どちらで届けるかを選び直してください。
-                </p>
-                <div className="opt-chips" role="group" aria-label="配送の選び直し">
-                  <button type="button" className="opt-chip" onClick={() => chooseProxy(true)}>
-                    📦 {PROXY_NAME}にする（＋{proxyFeeYen(p.anonymousFee)}）
-                  </button>
-                  <button type="button" className="opt-chip" onClick={() => chooseProxy(false)}>
-                    🚚 直接配送にする
-                  </button>
-                </div>
+          {p.media ? null : (
+            <div className="opt-group" data-testid="proxy-choice">
+              <div className="opt-label">
+                配送
+                <span className="opt-optional">{needProxyChoice ? "選び直してください" : sellerProxy ? "出品者が決めています" : "任意"}</span>
               </div>
-            ) : sellerProxy ? (
-              <div className="opt-proxy-fixed">📦 {PROXY_NAME}で届きます（費用は出品者の負担）</div>
-            ) : (
-              <label className="opt-proxy">
-                <input
-                  type="checkbox"
-                  checked={proxy}
-                  onChange={() => requote(days, adds, extras, !proxy)}
-                />
-                <span>
-                  📦 {PROXY_NAME}にする
-                  <span className="opt-proxy-fee">
-                    （＋{PROXY_FEE_NAME} {proxyFeeYen(p.anonymousFee)}・レターパックライトは送料2枚分 {yen(proxyLightFee)}）
+              {needProxyChoice ? (
+                <div data-testid="proxy-rechoose">
+                  <p className="pt-msg error" role="alert">
+                    出品者が{PROXY_NAME}の指定を外しました。{PROXY_NAME}にするなら{PROXY_FEE_NAME} {proxyFeeYen(p.anonymousFee)}
+                    （レターパックライトは送料2枚分 {yen(proxyLightFee)}）は購入者の負担です。どちらで届けるかを選び直してください。
+                  </p>
+                  <div className="opt-chips" role="group" aria-label="配送の選び直し">
+                    <button type="button" className="opt-chip" onClick={() => chooseProxy(true)}>
+                      📦 {PROXY_NAME}にする（＋{proxyFeeYen(p.anonymousFee)}）
+                    </button>
+                    <button type="button" className="opt-chip" onClick={() => chooseProxy(false)}>
+                      🚚 直接配送にする
+                    </button>
+                  </div>
+                </div>
+              ) : sellerProxy ? (
+                <div className="opt-proxy-fixed">📦 {PROXY_NAME}で届きます（費用は出品者の負担）</div>
+              ) : (
+                <label className="opt-proxy">
+                  <input
+                    type="checkbox"
+                    checked={proxy}
+                    onChange={() => requote(days, adds, extras, !proxy)}
+                  />
+                  <span>
+                    📦 {PROXY_NAME}にする
+                    <span className="opt-proxy-fee">
+                      （＋{PROXY_FEE_NAME} {proxyFeeYen(p.anonymousFee)}・レターパックライトは送料2枚分 {yen(proxyLightFee)}）
+                    </span>
                   </span>
-                </span>
-              </label>
-            )}
-          </div>
+                </label>
+              )}
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -448,10 +452,10 @@ export default function PurchasePanel(p: Props) {
             </div>
           ) : null}
           <div className="purchase-note">
-            📦 <span>発送後に追跡番号をお知らせします</span>
+            {p.media ? "💬" : "📦"} <span>{p.media ? "お支払いの確認後に、取引のメッセージでお渡しします（送料なし）" : "発送後に追跡番号をお知らせします"}</span>
           </div>
           <div className="purchase-note">
-            ⚠️ <span>商品の性質上、発送後の返品はお受けできません</span>
+            ⚠️ <span>{p.media ? "画像・動画の性質上、お渡し後の返品はお受けできません" : "商品の性質上、発送後の返品はお受けできません"}</span>
           </div>
         </div>
       </div>

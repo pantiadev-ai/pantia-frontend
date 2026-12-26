@@ -43,6 +43,7 @@ import {
   proxyFeeYen,
   type ShipMethod,
 } from "@/lib/shipping";
+import { MEDIA_DELIVERY, MEDIA_DELIVERY_NOTE, isMedia } from "@/lib/media-category";
 import Gallery from "@/components/catalogue/Gallery";
 import MessageButton from "@/components/catalogue/MessageButton";
 import SellerMessageDisabled from "@/components/catalogue/SellerMessageDisabled";
@@ -146,6 +147,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
   } else if (viewer.role === "seller") mode = "seller";
   else mode = "buy";
 
+  const media = isMedia(item.category);
   const worn = item.wornDays;
   const maxDays = worn === null ? 0 : item.optExtend ? Math.min(MAX_DAYS, Math.max(item.maxWornDays ?? worn, worn)) : worn;
   // 出品者どうしの会話は DB が断るので、購入者とログインしていない人だけに出す（受け付けていない人には出さない）
@@ -257,26 +259,30 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
               <span className="dl">カテゴリ</span>
               <span className="dv">{catText || "—"}</span>
             </div>
-            <div className="detail-row">
-              <span className="dl">着用日数</span>
-              <span className="dv pk">{worn === null ? "—" : item.optExtend && maxDays > worn ? `${worn}日（${maxDays}日まで延長可）` : `${worn}日`}</span>
-            </div>
-            <div className="detail-row">
-              <span className="dl">素材</span>
-              <span className="dv">{labelOf(MATERIALS, item.material) || "—"}</span>
-            </div>
-            <div className="detail-row">
-              <span className="dl">色</span>
-              <span className="dv">{labelOf(COLORS, item.color) || "—"}</span>
-            </div>
-            <div className="detail-row">
-              <span className="dl">サイズ</span>
-              <span className="dv">{labelOf(SIZES, item.size) || "—"}</span>
-            </div>
-            <div className="detail-row">
-              <span className="dl">オプション</span>
-              <span className="dv">{optionText(item)}</span>
-            </div>
+            {!media && (
+              <>
+              <div className="detail-row">
+                <span className="dl">着用日数</span>
+                <span className="dv pk">{worn === null ? "—" : item.optExtend && maxDays > worn ? `${worn}日（${maxDays}日まで延長可）` : `${worn}日`}</span>
+              </div>
+              <div className="detail-row">
+                <span className="dl">素材</span>
+                <span className="dv">{labelOf(MATERIALS, item.material) || "—"}</span>
+              </div>
+              <div className="detail-row">
+                <span className="dl">色</span>
+                <span className="dv">{labelOf(COLORS, item.color) || "—"}</span>
+              </div>
+              <div className="detail-row">
+                <span className="dl">サイズ</span>
+                <span className="dv">{labelOf(SIZES, item.size) || "—"}</span>
+              </div>
+              <div className="detail-row">
+                <span className="dl">オプション</span>
+                <span className="dv">{optionText(item)}</span>
+              </div>
+              </>
+            )}
             {item.paidOptions.length > 0 ? (
               <div className="detail-row">
                 <span className="dl">有料オプション</span>
@@ -291,7 +297,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
               </div>
             ) : null}
             <div className="detail-row">
-              <span className="dl">発送目安</span>
+              <span className="dl">{media ? "お渡しの目安" : "発送目安"}</span>
               <span className="dv green">{shipText}</span>
             </div>
             <div className="detail-row">
@@ -304,32 +310,45 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
             </div>
           </div>
 
-          <div className="detail-card" data-testid="ship-fees">
-            <div className="detail-card-title">
-              <span className="icon-pill">🚚</span> 配送方法と追加料金
-            </div>
-            {OFFERED_SHIP_METHODS.map((m) => (
-              <div className="detail-row" key={m.value}>
-                <span className="dl">{SHIP_SHORT[m.value] ?? m.label}</span>
-                <span className="dv">{m.cod ? `${yen(0)}（${COD_NOTE}）` : yen(boxShipFee(m.value, false))}</span>
+          {media ? (
+            <div className="detail-card" data-testid="media-delivery">
+              <div className="detail-card-title">
+                <span className="icon-pill">💬</span> お渡し方法
               </div>
-            ))}
-            <div className="detail-row">
-              <span className="dl">{PROXY_NAME}</span>
-              <span className="dv">
-                {/* 購入欄の最新の見積もりにそろえる（開いたあとに出品者が「代理配送で送る」を外したら、購入者の負担の額を出す） */}
-                <SellerProxySwitch
-                  initial={item.anonymousOnly}
-                  seller={`この商品は${PROXY_NAME}で届きます（費用は出品者の負担）`}
-                  other={`＋${PROXY_FEE_NAME} ${proxyFeeYen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
-                />
-              </span>
+              <div className="detail-row">
+                <span className="dl">画像・動画</span>
+                <span className="dv">{MEDIA_DELIVERY}</span>
+              </div>
+              <p className="cat-ship-note">※ {MEDIA_DELIVERY_NOTE}</p>
             </div>
-            <p className="cat-ship-note">
-              ※ {PROXY_BURDEN_RULE}。
-              <SellerProxySwitch initial={item.anonymousOnly} seller="" other={`${PROXY_FEE_NAME}は、${ANONYMOUS_FEE_PER_BOX}。`} />
-            </p>
-          </div>
+          ) : (
+            <div className="detail-card" data-testid="ship-fees">
+              <div className="detail-card-title">
+                <span className="icon-pill">🚚</span> 配送方法と追加料金
+              </div>
+              {OFFERED_SHIP_METHODS.map((m) => (
+                <div className="detail-row" key={m.value}>
+                  <span className="dl">{SHIP_SHORT[m.value] ?? m.label}</span>
+                  <span className="dv">{m.cod ? `${yen(0)}（${COD_NOTE}）` : yen(boxShipFee(m.value, false))}</span>
+                </div>
+              ))}
+              <div className="detail-row">
+                <span className="dl">{PROXY_NAME}</span>
+                <span className="dv">
+                  {/* 購入欄の最新の見積もりにそろえる（開いたあとに出品者が「代理配送で送る」を外したら、購入者の負担の額を出す） */}
+                  <SellerProxySwitch
+                    initial={item.anonymousOnly}
+                    seller={`この商品は${PROXY_NAME}で届きます（費用は出品者の負担）`}
+                    other={`＋${PROXY_FEE_NAME} ${proxyFeeYen(settings.anonymousFee)}・レターパックライトは送料2枚分 ${yen(boxShipFee("letterpack_light", true, "buyer"))}`}
+                  />
+                </span>
+              </div>
+              <p className="cat-ship-note">
+                ※ {PROXY_BURDEN_RULE}。
+                <SellerProxySwitch initial={item.anonymousOnly} seller="" other={`${PROXY_FEE_NAME}は、${ANONYMOUS_FEE_PER_BOX}。`} />
+              </p>
+            </div>
+          )}
 
           <div className="detail-card">
             <div className="detail-card-title">
@@ -354,6 +373,7 @@ export default async function ItemDetailPage({ params }: PageProps<"/items/[id]"
             sellerId={item.sellerId}
             mode={mode}
             unavailableText={blockedText}
+            media={media}
             wornDays={worn}
             extendable={item.optExtend}
             maxDays={maxDays}

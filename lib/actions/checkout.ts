@@ -59,7 +59,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     // 出品者の負担の代理配送と見せてカートに入れた物は、購入の画面でも出品者の負担の代理配送のはず。違えば（画面を開いたあとに
     // 出品者が指定を外した等）、カートで選び直してもらう。画面に出した区分と DB の今の区分の違いは、create_checkout が
     // pantia:ship_changed で止める（3回目の再点検 P1）
-    if (cart.some((c) => c.shown_proxy === "seller" && proxies[c.listing_id] !== "seller")) throw new ActionError(PROXY_UNSET_TEXT);
+    if (cart.some((c) => c.shown_proxy === "seller" && proxies[c.listing_id] !== "seller" && proxies[c.listing_id] !== "media")) throw new ActionError(PROXY_UNSET_TEXT);
     // 配送方法・画面に出した送料・箱の区分は物ごと（同じ箱の物は同じ値。違えば DB が pantia:bad_ship で止める）。
     // お支払い合計は全部の物に同じ値を入れる
     const items: Json = ids.map((id) => ({
@@ -72,8 +72,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     }));
 
     const service = createServiceClient();
-    const home = { name: address.name, postal: address.postal, prefecture: address.prefecture, address1: address.address1, address2: address.address2, phone: address.phone };
-    const pAddress: Json = { ...home, delivery: address.delivery, post_office: address.postOffice };
+    // 画像・動画だけの購入にはお届け先が無い（DB も確かめず、残さない）
+    const home = address && { name: address.name, postal: address.postal, prefecture: address.prefecture, address1: address.address1, address2: address.address2, phone: address.phone };
+    const pAddress: Json = address ? { ...home, delivery: address.delivery, post_office: address.postOffice } : {};
     const create = () => service.rpc("create_checkout", { p_buyer: v.id, p_items: items, p_method: method, p_address: pAddress });
     let { data, error } = await create();
     const code = dbCode(error);
@@ -91,7 +92,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<ActionResult<{
     }
     const groupId = created.group_id;
 
-    if (saveAddress && address.delivery === "home") {
+    if (saveAddress && home && address.delivery === "home") {
       const { error: saveErr } = await supabase.from("saved_addresses").upsert(home, { onConflict: "user_id" });
       // 住所の保存に失敗しても、購入は止めない
       if (saveErr) console.error("[checkout] お届け先を保存できませんでした", saveErr.code, saveErr.message);
