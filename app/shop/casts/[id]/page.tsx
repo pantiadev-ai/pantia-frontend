@@ -14,7 +14,7 @@ import ShopPostComposer from "@/components/shop/ShopPostComposer";
 import CastPostRow from "@/components/shop/CastPostRow";
 import { requireViewer } from "@/lib/auth";
 import { dateTimeJst, orderNo, yen } from "@/lib/format";
-import { ORDER_STATUS } from "@/lib/labels";
+import { orderStatusLabel } from "@/lib/labels";
 import { getCastProfile, getMyShop } from "@/lib/shop";
 import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT, SHOP_CAST_POST_HOLD_TEXT } from "@/lib/shop-labels";
 import { avatarImage } from "@/lib/storage";
@@ -57,7 +57,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
     // キャラの売れた注文（支払い待ちは出さない。RLS は orders_party_read の acting_ids）
     supabase
       .from("orders")
-      .select("id, order_no, title, total, status, created_at")
+      .select("id, order_no, title, category, total, status, created_at")
       .eq("seller_id", cast.id)
       .neq("status", "pending")
       .order("created_at", { ascending: false })
@@ -179,7 +179,7 @@ export default async function ShopCastPage({ params }: PageProps<"/shop/casts/[i
                         {orderNo(o.order_no)}・{dateTimeJst(o.created_at)}
                       </small>
                     </td>
-                    <td>{ORDER_STATUS[o.status]?.label ?? o.status}</td>
+                    <td>{orderStatusLabel(o.status, o.category)}</td>
                     <td>{yen(o.total)}</td>
                   </tr>
                 ))}

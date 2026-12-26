@@ -14,6 +14,10 @@ function noticeTitles(): { kind: string; title: string; file: string }[] {
   for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql"))) {
     const sql = readFileSync(join(MIGRATIONS, file), "utf8");
     for (const m of sql.matchAll(/notify\(\s*[^,()]+,\s*'(order|kyc|payout)',\s*'([^']+)'/g)) out.push({ kind: m[1], title: m[2], file });
+    // 題を case で分けたお知らせ（0042。画像・動画と物で題が違う）
+    for (const m of sql.matchAll(/notify\(\s*[^,()]+,\s*'(order|kyc|payout)',\s*case when [^;]*? then '([^']+)' else '([^']+)' end/g)) {
+      out.push({ kind: m[1], title: m[2], file }, { kind: m[1], title: m[3], file });
+    }
   }
   return out;
 }
@@ -28,7 +32,7 @@ test("目録の題と migrations のお知らせの題が過不足なく一致�
     used.add(t.key);
   }
   for (const t of MAIL_TEMPLATES) assert.ok(used.has(t.key), `migrations で使われていない目録の行: ${t.key}`);
-  assert.equal(MAIL_TEMPLATES.length, 22);
+  assert.equal(MAIL_TEMPLATES.length, 24);
 });
 
 test("key は重複しない・題は種類の中で重複しない", () => {

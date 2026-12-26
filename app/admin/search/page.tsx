@@ -41,7 +41,7 @@ export default async function AdminSearchPage({ searchParams }: PageProps<"/admi
   const service = createServiceClient();
   const usersQuery = service.from("profiles").select("id, nickname, role, status, created_at").order("created_at", { ascending: false }).limit(LIMIT);
   const itemsQuery = service.from("listings").select("id, title, price, status, created_at").order("created_at", { ascending: false }).limit(LIMIT);
-  const ordersQuery = service.from("orders").select("id, order_no, title, total, status, created_at").order("created_at", { ascending: false }).limit(LIMIT);
+  const ordersQuery = service.from("orders").select("id, order_no, title, category, total, status, created_at").order("created_at", { ascending: false }).limit(LIMIT);
 
   const [users, items, orders] = await Promise.all([
     uuid ? usersQuery.eq("id", q) : usersQuery.ilike("nickname", like),
@@ -161,7 +161,7 @@ export default async function AdminSearchPage({ searchParams }: PageProps<"/admi
                     {yen(o.total)}・{dateJst(o.created_at)}
                   </div>
                 </div>
-                <Badge b={orderBadge(o.status)} />
+                <Badge b={orderBadge(o.status, o.category)} />
               </div>
             ))}
           </div>

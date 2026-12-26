@@ -5,6 +5,7 @@ import type { Quote } from "@/components/catalogue/types";
 import { authorsOf, toQuote } from "@/lib/catalogue";
 import { dbMessage } from "@/lib/db-errors";
 import { displayName } from "@/lib/format";
+import { isMedia } from "@/lib/media-category";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, toPaidOptions, type PaidOption } from "@/lib/paid-options";
 import { cartProxyChanged, PROXY_NAME, PROXY_NET_TEXT, PROXY_UNSET_TEXT } from "@/lib/shipping";
 import { listingImage } from "@/lib/storage";
@@ -30,6 +31,8 @@ export type CartLine = {
   sellerId: string | null;
   sellerName: string;
   options: ItemOptions;
+  /** カテゴリ「画像・動画」（配送が無い） */
+  media: boolean;
   quote: Quote | null;
   /** 買えない理由（売り切れ・公開終了・オプションが使えなくなった等）。買えるなら null */
   problem: string | null;
@@ -74,7 +77,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   const ids = rows.map((r) => r.listing_id);
   const { data: listings, error: lErr } = await supabase
     .from("listings")
-    .select("id, title, image_paths, seller_id, status")
+    .select("id, title, category, image_paths, seller_id, status")
     .in("id", ids);
   if (lErr) throw new Error(lErr.message);
   const byId = new Map((listings ?? []).map((l) => [l.id, l]));
@@ -83,7 +86,9 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
   return Promise.all(
     rows.map(async (r): Promise<CartLine> => {
       const l = byId.get(r.listing_id);
-      const options = toOptions(r.options);
+      const stored = toOptions(r.options);
+      // カートに入れたあとに画像・動画へ替わった商品は、着用日数を出さない（0042）
+      const options = isMedia(l?.category) ? { ...stored, worn_days: undefined } : stored;
       const base: CartLine = {
         listingId: r.listing_id,
         title: l?.title ?? "見られなくなった商品",
@@ -91,6 +96,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
         sellerId: l?.seller_id ?? null,
         sellerName: l ? displayName(authors.get(l.seller_id)?.publicName) : "",
         options,
+        media: isMedia(l?.category),
         quote: null,
         problem: null,
       };
@@ -100,7 +106,7 @@ export async function loadCart(userId: string): Promise<CartLine[]> {
       if (qErr) return { ...base, problem: dbMessage(qErr) };
       const quote = toQuote(data);
       // 出品者の負担と見せて入れた物を、出品者が指定を外した。黙って直接配送・購入者の負担にせず、選び直してもらう（3回目の再点検 P1）
-      if (quote && cartProxyChanged(r.shown_proxy, quote.anonymous ? quote.anonymousBy : null)) {
+      if (quote && !base.media && cartProxyChanged(r.shown_proxy, quote.anonymous ? quote.anonymousBy : null)) {
         return { ...base, quote, problem: PROXY_UNSET_TEXT, proxyChanged: true };
       }
       // 「代理配送で送る」の出品で、今の率と代理配送料では出品者の入金額が 0 円を下回る（DB の create_checkout も止める。

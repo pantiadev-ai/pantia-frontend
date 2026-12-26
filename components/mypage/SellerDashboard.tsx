@@ -3,6 +3,8 @@
 import Link from "next/link";
 import type { Viewer } from "@/lib/auth";
 import { maskName, num, ratingAvg, yen } from "@/lib/format";
+import { getMyShop } from "@/lib/shop";
+import { shopNavOff } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 import { getMyBalance, getMyProfile, getSellerStats, publicNames } from "./data";
 import MyItemRow, { MY_LISTING_COLUMNS, type MyListing } from "./MyItemRow";
@@ -19,13 +21,14 @@ const PERIODS: { value: Period; label: string }[] = [
 
 export default async function SellerDashboard({ viewer, period }: { viewer: Viewer; period: Period }) {
   const supabase = await createClient();
-  const [stats, balance, me, ordersRes, listingsRes] = await Promise.all([
+  const [stats, balance, me, shop, ordersRes, listingsRes] = await Promise.all([
     getSellerStats(period),
     getMyBalance(),
     getMyProfile(),
+    getMyShop(),
     supabase
       .from("orders")
-      .select("id, title, image_path, total, status, created_at, buyer_id")
+      .select("id, title, category, image_path, total, status, created_at, buyer_id")
       .eq("seller_id", viewer.id)
       .in("status", ["paid", "preparing"])
       .order("created_at", { ascending: false })
@@ -48,6 +51,8 @@ export default async function SellerDashboard({ viewer, period }: { viewer: View
   const countDiff = stats.countMonth - stats.countPrev;
   const max = Math.max(1, ...stats.series.map((s) => s.sales));
   const kycOk = viewer.kycStatus === "approved";
+  // 使える店舗は、つぶやきをキャラごとに書く（左のメニューの「つぶやく」も押せない）
+  const asShop = shopNavOff("tweets", shop);
 
   return (
     <>
@@ -55,10 +60,10 @@ export default async function SellerDashboard({ viewer, period }: { viewer: View
       <div className="mp-tweet-cta">
         <div className="mp-tweet-cta-text">
           <div className="mp-tweet-cta-title">💬 つぶやき</div>
-          <p>{kycOk ? "近況をつぶやくと、フォロワーのタイムラインとつぶやき一覧に届きます。" : "本人確認が済むと、ここからつぶやけます。"}</p>
+          <p>{asShop ? "店舗のつぶやきは、キャラを選んで投稿します。" : kycOk ? "近況をつぶやくと、フォロワーのタイムラインとつぶやき一覧に届きます。" : "本人確認が済むと、ここからつぶやけます。"}</p>
         </div>
-        <Link href="/mypage/tweets" className="btn-payout mp-tweet-cta-btn">
-          ✏️ つぶやく
+        <Link href={asShop ? "/shop" : "/mypage/tweets"} className="btn-payout mp-tweet-cta-btn">
+          {asShop ? "🏪 店舗の管理へ" : "✏️ つぶやく"}
         </Link>
       </div>
 
@@ -185,6 +190,7 @@ export default async function SellerDashboard({ viewer, period }: { viewer: View
                 imagePath={o.image_path}
                 price={o.total}
                 status={o.status}
+                category={o.category}
                 createdAt={o.created_at}
                 who={maskName(buyers.get(o.buyer_id))}
               />

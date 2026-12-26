@@ -6,6 +6,7 @@ import { useState, type RefObject } from "react";
 import type { UploadedImage } from "@/components/ImageUploader";
 import type { ListingFormValues } from "@/components/listings/ListingForm";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES, labelOf } from "@/lib/labels";
+import { MEDIA_DELIVERY, isMedia } from "@/lib/media-category";
 import type { PaidOption } from "@/lib/paid-options";
 import { PROXY_NAME } from "@/lib/shipping";
 
@@ -43,6 +44,7 @@ export default function ListingPreview({
   const [shown, setShown] = useState(0);
   const main = images[Math.min(shown, images.length - 1)];
   const category = CATEGORIES.find((c) => c.value === f.category);
+  const media = isMedia(f.category);
 
   const badges = [
     f.same_day && "⚡ 即日発送",
@@ -75,8 +77,7 @@ export default function ListingPreview({
         ? `${f.worn_days}日（${f.max_worn_days}日まで延長可）`
         : `${f.worn_days}日`;
 
-  const rows: [string, string][] = [
-    ["カテゴリ", category?.label ?? "—"],
+  const goodsRows: [string, string][] = [
     ["着用日数", worn],
     ["素材", labelOf(MATERIALS, f.material) || "—"],
     ["色", labelOf(COLORS, f.color) || "—"],
@@ -85,7 +86,11 @@ export default function ListingPreview({
       "発送方法",
       f.anonymous_only ? `${PROXY_NAME}で届きます（費用は出品者の負担）` : `ゆうパック着払い・レターパックライト（${PROXY_NAME}も選べます）`,
     ],
-    ["発送目安", labelOf(SHIP_ESTIMATES, f.ship_estimate) || "—"],
+  ];
+  const rows: [string, string][] = [
+    ["カテゴリ", category?.label ?? "—"],
+    ...(media ? ([["お渡し方法", `${MEDIA_DELIVERY}（送料なし）`]] as [string, string][]) : goodsRows),
+    [media ? "お渡しの目安" : "発送目安", labelOf(SHIP_ESTIMATES, f.ship_estimate) || "—"],
     ["在庫", f.stock_mode === "multiple" ? "複数あり" : "1点のみ"],
   ];
 
@@ -155,10 +160,12 @@ export default function ListingPreview({
         <div className="form-card-title">
           <span className="icon-pill">✅</span> オプション
         </div>
-        <div className="lf-pv-row">
-          <span className="lf-pv-dl">無料</span>
-          <span className="lf-pv-dv">{free.length ? free.join("・") : "なし"}</span>
-        </div>
+        {!media && (
+          <div className="lf-pv-row">
+            <span className="lf-pv-dl">無料</span>
+            <span className="lf-pv-dv">{free.length ? free.join("・") : "なし"}</span>
+          </div>
+        )}
         {paid.length === 0 ? (
           <div className="lf-pv-row">
             <span className="lf-pv-dl">有料</span>

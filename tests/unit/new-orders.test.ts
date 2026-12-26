@@ -58,9 +58,9 @@ test("id の無い行は落とし、売手の名前が無ければ空、キャ�
   assert.equal(r.items[0].isCharacter, false);
 });
 
-test("状態の名前: 振込の入金待ち／入金済み・発送待ち／発送の準備中", () => {
+test("状態の名前: 振込の入金待ち／入金済み・発送（送付）待ち／発送の準備中", () => {
   assert.deepEqual(newOrderStatus("pending"), { cls: "badge-pending", label: "振込の入金待ち" });
-  assert.deepEqual(newOrderStatus("paid"), { cls: "badge-new", label: "入金済み・発送待ち" });
+  assert.deepEqual(newOrderStatus("paid"), { cls: "badge-new", label: "入金済み・発送（送付）待ち" });
   assert.deepEqual(newOrderStatus("preparing"), { cls: "badge-ship", label: "発送の準備中" });
   assert.deepEqual(newOrderStatus("shipped"), { cls: "badge-muted", label: "shipped" });
 });

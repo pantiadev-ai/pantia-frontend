@@ -10,7 +10,7 @@ import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import { requireViewer } from "@/lib/auth";
 import { dateTimeJst, displayName, maskName, orderNo, yen } from "@/lib/format";
-import { ORDER_STATUS } from "@/lib/labels";
+import { ORDER_STATUS, orderStatusLabel } from "@/lib/labels";
 import { refreshGroupForBuyer, resumeUrlForBuyer, type GroupState } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
 import { getActingIds } from "@/lib/shop";
@@ -61,7 +61,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const sellerIds = asSeller ? [...(await getActingIds(viewer.id))] : [];
   let q = supabase
     .from("orders")
-    .select("id, order_no, group_id, title, image_path, total, status, buyer_id, seller_id, payment_method, expires_at, needs_refund, refunded_at, created_at", {
+    .select("id, order_no, group_id, title, category, image_path, total, status, buyer_id, seller_id, payment_method, expires_at, needs_refund, refunded_at, created_at", {
       count: "exact",
     });
   q = asSeller ? q.in("seller_id", sellerIds) : q.eq("buyer_id", viewer.id);
@@ -146,7 +146,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                     )}
                   </div>
                   <div className="stack" style={{ alignItems: "flex-end" }}>
-                    <span className={`chip ${st?.tone ?? "gray"}`}>{st?.label ?? o.status}</span>
+                    <span className={`chip ${st?.tone ?? "gray"}`}>{orderStatusLabel(o.status, o.category)}</span>
                     <span className="price">{yen(o.total)}</span>
                   </div>
                 </Link>
@@ -172,7 +172,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
 
 function GroupBanner({ state, back, groupId, resume }: { state: GroupState; back: boolean; groupId: string; resume: string | null }) {
   if (state.paid) {
-    return <p className="notice ok">お支払いを確認しました。出品者が発送の準備をします。発送されたらお知らせします。</p>;
+    return <p className="notice ok">お支払いを確認しました。出品者が発送の準備をします（画像・動画は取引のメッセージで届きます）。発送・送付されたらお知らせします。</p>;
   }
   if (state.cancelled) {
     return <p className="notice">この注文は取り消されています。もう一度買うときは、商品のページからカートに入れてください。</p>;

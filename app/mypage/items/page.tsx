@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { requireViewer } from "@/lib/auth";
 import { num } from "@/lib/format";
 import { escapeLike } from "@/lib/search";
+import { getMyShop } from "@/lib/shop";
+import { SHOP_LIST_FROM_CAST, shopNavOff } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 import MypageShell from "@/components/mypage/MypageShell";
 import ItemsToolbar from "@/components/mypage/ItemsToolbar";
@@ -60,6 +62,7 @@ export default async function MyItemsPage({ searchParams }: PageProps<"/mypage/i
   if (error) console.error("[mypage] items", error.message);
   const items = (data ?? []) as MyListing[];
   const kycOk = viewer.kycStatus === "approved";
+  const asShop = !kycOk && shopNavOff("kyc", await getMyShop());
 
   const tabHref = (t: Tab) => {
     const p = new URLSearchParams();
@@ -88,7 +91,8 @@ export default async function MyItemsPage({ searchParams }: PageProps<"/mypage/i
         ))}
       </nav>
 
-      {!kycOk && (
+      {asShop && <p className="mp-hint">{SHOP_LIST_FROM_CAST}<Link href="/shop">店舗の管理へ</Link></p>}
+      {!kycOk && !asShop && (
         <p className="mp-hint">
           本人確認が済むまでは、下書きの保存だけができます。公開するには<Link href="/kyc">本人確認</Link>を済ませてください。
         </p>

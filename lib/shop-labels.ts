@@ -55,6 +55,13 @@ export const SHOP_CAST_HOLD: boolean = false;
 export const SHOP_CAST_HOLD_TEXT = "店舗のキャラの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
 export const SHOP_CAST_POST_HOLD_TEXT = "店舗のキャラのつぶやきは、準備ができしだい始まります。";
 
+/** マイページのメニューのうち、使える店舗（承認済み。DB の shop_ok）には灰色にして押せなくする項目。
+    店舗のつぶやきはキャラごとに /shop から書き、18歳以上の確認は店の承認とキャラごとの記録で済ませるので、店のアカウントでは使わない。
+    申込み中・却下・取り消しの人は、ふつうの出品者として使うので止めない */
+export function shopNavOff(tab: string, shop: { ok: boolean } | null): boolean {
+  return shop?.ok === true && (tab === "tweets" || tab === "kyc");
+}
+
 /** キャラ別の売上（DB の shop_sales の1行）のうち、店舗の合計に足す物 */
 export type ShopSaleSum = {
   balance: number;
@@ -80,3 +87,6 @@ export function shopSalesTotal(rows: readonly ShopSaleSum[]): ShopSaleSum {
   }
   return t;
 }
+
+/** 店のアカウント自身の出品の画面に出す案内（「本人確認」を押せなくしたので、/kyc へは誘導しない） */
+export const SHOP_LIST_FROM_CAST = "店舗の出品は「店舗の管理」でキャラを選び、キャラの画面から行ってください。";

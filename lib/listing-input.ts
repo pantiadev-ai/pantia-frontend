@@ -7,6 +7,7 @@
    ・前の anonymous_ok（匿名配送を受けるか）はどこも読まない（どの商品でも代理配送を選べる）。画面には出さず、受けた値をそのまま書き戻す
      （編集の画面は DB の値を渡すので、古い値を書き換えない） */
 import { z } from "zod";
+import { isMedia, withoutGoods } from "./media-category.ts";
 import { PAID_OPTION_ID, PAID_OPTION_MAX, PAID_OPTION_NAME_MAX, paidOptionsError } from "./paid-options.ts";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -30,7 +31,7 @@ export const ListingSchema = z
       .max(40)
       .refine((s) => !hasCtrl(s)),
     description: z.string().trim().max(500),
-    category: z.enum(["panty", "bra", "set", "fluid", "clothes", "other"]).nullable(),
+    category: z.enum(["panty", "bra", "set", "fluid", "clothes", "media", "other"]).nullable(),
     worn_days: z.number().int().min(1).max(6).nullable(),
     material: z.enum(["cotton", "lace", "silk", "nylon", "other"]).nullable(),
     color: z.enum(["white", "black", "pink", "beige", "blue", "other"]).nullable(),
@@ -74,7 +75,9 @@ export const ListingSchema = z
       .max(PAID_OPTION_MAX),
     image_paths: z.array(z.string().regex(IMAGE_PATH)).max(5),
   })
-  .strict();
+  .strict()
+  // 画像・動画は、着用日数・代理配送など物の発送の欄を持たない（画面が何を送っても落とす。DB の trigger も同じ）
+  .transform(withoutGoods);
 
 export type ParsedListing = z.infer<typeof ListingSchema>;
 
@@ -90,10 +93,10 @@ type Completeness = {
 /** 下書き以外にするのに要る項目がそろっているか（DB の listings_complete と同じ）。DB から読んだ行にも使う */
 export function isComplete(l: Completeness): boolean {
   const n = l.image_paths?.length ?? 0;
-  return !!l.title && !!l.description && !!l.category && l.worn_days != null && l.price != null && n >= 1 && n <= 5;
+  return !!l.title && !!l.description && !!l.category && (isMedia(l.category) || l.worn_days != null) && l.price != null && n >= 1 && n <= 5;
 }
 
-export const INCOMPLETE = "出品するには、写真（1〜5枚）・タイトル・カテゴリ・着用日数・説明・価格を入れてください。";
+export const INCOMPLETE = "出品するには、写真（1〜5枚）・タイトル・カテゴリ・着用日数（画像・動画では不要）・説明・価格を入れてください。";
 
 /** 型の確かめ（ListingSchema）のあとに見る決まり。誤りがあれば画面に出す文、なければ null。
     ownerId は出品の名義になる人（写真はその人のフォルダの物だけ） */

@@ -23,7 +23,8 @@ import OrderMoney from "@/components/commerce/OrderMoney";
 import { requireViewer } from "@/lib/auth";
 import { cancelReasonLabel, optionLabels, ORDER_COLUMNS } from "@/lib/commerce";
 import { dateTimeJst, displayName, maskName, orderNo, stars, yen } from "@/lib/format";
-import { CARRIERS, labelOf, ORDER_STATUS } from "@/lib/labels";
+import { CARRIERS, labelOf, ORDER_STATUS, orderStatusLabel } from "@/lib/labels";
+import { MEDIA_DELIVERY_NOTE, isMedia } from "@/lib/media-category";
 import { refreshGroupForBuyer, resumeUrlForBuyer } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
@@ -128,6 +129,8 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
     forwarding = data?.forwarding_address?.trim() || null;
   }
 
+  // 画像・動画は発送もお届け先も無い（取引のメッセージで渡す。0042）
+  const media = isMedia(order.category);
   const st = ORDER_STATUS[order.status];
   const otherName = otherId ? (isBuyer ? displayName(names.get(otherId)) : maskName(names.get(otherId))) : "退会したユーザー";
   const img = listingImage(order.image_path);
@@ -141,7 +144,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   const autoDue = order.shipped_at ? new Date(new Date(order.shipped_at).getTime() + autoDays * 86_400_000) : null;
   const autoNote = autoDue
     ? `受け取りの連絡がないときは、${dateTimeJst(autoDue)}ごろに自動で取引を完了します。`
-    : `発送から${autoDays}日たつと、自動で取引を完了します。`;
+    : `${media ? "送付" : "発送"}から${autoDays}日たつと、自動で取引を完了します。`;
 
   return (
     <div className="pg-app">
@@ -152,7 +155,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
         </nav>
         <div className="row between wrap">
           <h1 className="page-title">注文の詳細</h1>
-          <span className={`chip ${st?.tone ?? "gray"}`}>{st?.label ?? order.status}</span>
+          <span className={`chip ${st?.tone ?? "gray"}`}>{orderStatusLabel(order.status, order.category)}</span>
         </div>
         <p className="page-sub">
           注文番号 {orderNo(order.order_no)}・{dateTimeJst(order.created_at)}
@@ -166,7 +169,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
         )}
         {sellerPending && (
           <div className="notice warn" role="status">
-            <p>入金待ちです。入金の確認が済むまで発送しないでください。</p>
+            <p>入金待ちです。入金の確認が済むまで{media ? "画像・動画を送らないで" : "発送しないで"}ください。</p>
             <p className="sub">
               確認できたらお知らせします。
               {order.expires_at && `期限（${dateTimeJst(order.expires_at)}）までに入金がないと、注文は自動で取り消されます。`}
@@ -231,7 +234,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 )}
                 {order.shipped_at && (
                   <>
-                    <dt>発送</dt>
+                    <dt>{media ? "画像・動画の送付" : "発送"}</dt>
                     <dd>
                       {dateTimeJst(order.shipped_at)}
                       {order.carrier && `　${labelOf(CARRIERS, order.carrier)}`}
@@ -260,6 +263,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
             {isSeller && (order.status === "paid" || order.status === "preparing") && (
               <SellerActions
                 orderId={order.id}
+                media={media}
                 status={order.status}
                 defaultCarrier={ship?.carrier}
                 boxOthers={boxOthers}
@@ -290,7 +294,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
             )}
             {/* 代理配送は運営からの再発送の欄と受け取り（再発送のあと）を部品に任せる（0036）。出品者には出さない */}
             {isBuyer && order.anonymous && <ProxyReshipStatus order={order} autoCompleteDays={settings.autoCompleteDays} />}
-            {isBuyer && !order.anonymous && order.status === "shipped" && <BuyerReceive orderId={order.id} autoCompleteNote={autoNote} />}
+            {isBuyer && !order.anonymous && order.status === "shipped" && <BuyerReceive orderId={order.id} media={media} autoCompleteNote={autoNote} />}
             {isBuyer && order.status === "completed" && !review && <ReviewForm orderId={order.id} />}
             {review && (
               <section className="card">
@@ -305,8 +309,8 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
           <aside className="stack">
             {sellerPending ? (
               <section className="card">
-                <h2 className="section-title">購入者・お届け先</h2>
-                <p className="muted">入金の確認が済むと、購入者とお届け先・発送の手続きが出ます。</p>
+                <h2 className="section-title">{media ? "購入者" : "購入者・お届け先"}</h2>
+                <p className="muted">入金の確認が済むと、{media ? "購入者と送付の手続き" : "購入者とお届け先・発送の手続き"}が出ます。</p>
               </section>
             ) : (
               <>
@@ -321,78 +325,83 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                   {viaShop && <p className="sub">店舗のキャラの注文です。「メッセージ」はキャラとして購入者に送ります。</p>}
                 </section>
 
-                <section className="card">
-                  <h2 className="section-title">お届け先</h2>
-                  {ship && (
-                    <p className="sub" data-testid="ship-method">
-                      配送方法：{ship.label}
-                      {/* 代理配送の送り方（運営の送り先へ）は下の一言（sellerProxyNote）で出す */}
-                      {isSeller && !order.anonymous && ship.cod && "。送料着払いで発送してください（購入者が受け取りのときに払います）。"}
-                      {isSeller && !order.anonymous && !ship.cod && order.shipping_fee > 0 && `。送料 ${yen(order.shipping_fee)} は購入者が払い済みです。`}
-                      {isSeller && !order.anonymous && !ship.cod && order.shipping_fee === 0 && box.length > 0 && "。送料は同じ箱の注文で払い済みです。"}
-                    </p>
-                  )}
-                  {forwarding ? (
-                    <>
-                      <p className="notice" data-testid="proxy-note">
-                        {PROXY_NAME}の注文です。{proxyNote ?? "運営の送り先へ発送してください。"}送り先は下のとおりです（購入者の氏名・住所はお知らせしません）。
+{media ? (
+                  <section className="card" data-testid="order-media">
+                    <h2 className="section-title">お渡し方法</h2>
+                    <p>{MEDIA_DELIVERY_NOTE}</p>
+                  </section>
+                ) : (                  <section className="card">
+                    <h2 className="section-title">お届け先</h2>
+                    {ship && (
+                      <p className="sub" data-testid="ship-method">
+                        配送方法：{ship.label}
+                        {/* 代理配送の送り方（運営の送り先へ）は下の一言（sellerProxyNote）で出す */}
+                        {isSeller && !order.anonymous && ship.cod && "。送料着払いで発送してください（購入者が受け取りのときに払います）。"}
+                        {isSeller && !order.anonymous && !ship.cod && order.shipping_fee > 0 && `。送料 ${yen(order.shipping_fee)} は購入者が払い済みです。`}
+                        {isSeller && !order.anonymous && !ship.cod && order.shipping_fee === 0 && box.length > 0 && "。送料は同じ箱の注文で払い済みです。"}
                       </p>
-                      <p style={{ whiteSpace: "pre-wrap" }}>{forwarding}</p>
-                    </>
-                  ) : isSeller && order.anonymous && (order.status === "paid" || order.status === "preparing") ? (
-                    <p className="notice warn">{PROXY_NAME}の送り先を準備中です。運営からのお知らせをお待ちください。</p>
-                  ) : address ? (
-                    <>
-                      {isBuyer && order.anonymous && <p className="hint">{PROXY_NAME}です。出品者にこの住所は伝わりません。</p>}
-                      {postOffice && isSeller && (
-                        <p className="notice" role="note">
-                          郵便局留めの注文です。{sellerPostOfficeNote(order.ship_method)}
-                          宛先は、下の郵便局の住所・「{postOfficeLabel(address.post_office)}」・購入者の氏名です（購入者の自宅の住所はお知らせしません）。
+                    )}
+                    {forwarding ? (
+                      <>
+                        <p className="notice" data-testid="proxy-note">
+                          {PROXY_NAME}の注文です。{proxyNote ?? "運営の送り先へ発送してください。"}送り先は下のとおりです（購入者の氏名・住所はお知らせしません）。
                         </p>
-                      )}
-                      {postOffice && isBuyer && !order.anonymous && (
-                        <p className="hint">郵便局留めです。出品者には、郵便局の住所と受取人の氏名だけが伝わります。</p>
-                      )}
-                      <p data-testid="order-address">
-                        〒{address.postal}
-                        <br />
-                        {address.prefecture}
-                        {address.address1}
-                        {address.address2 && (
-                          <>
-                            <br />
-                            {address.address2}
-                          </>
+                        <p style={{ whiteSpace: "pre-wrap" }}>{forwarding}</p>
+                      </>
+                    ) : isSeller && order.anonymous && (order.status === "paid" || order.status === "preparing") ? (
+                      <p className="notice warn">{PROXY_NAME}の送り先を準備中です。運営からのお知らせをお待ちください。</p>
+                    ) : address ? (
+                      <>
+                        {isBuyer && order.anonymous && <p className="hint">{PROXY_NAME}です。出品者にこの住所は伝わりません。</p>}
+                        {postOffice && isSeller && (
+                          <p className="notice" role="note">
+                            郵便局留めの注文です。{sellerPostOfficeNote(order.ship_method)}
+                            宛先は、下の郵便局の住所・「{postOfficeLabel(address.post_office)}」・購入者の氏名です（購入者の自宅の住所はお知らせしません）。
+                          </p>
                         )}
-                        {postOffice && (
-                          <>
-                            <br />
-                            {postOfficeLabel(address.post_office)}
-                          </>
+                        {postOffice && isBuyer && !order.anonymous && (
+                          <p className="hint">郵便局留めです。出品者には、郵便局の住所と受取人の氏名だけが伝わります。</p>
                         )}
-                        <br />
-                        {address.name} 様
-                        {address.phone && (
-                          <>
-                            <br />
-                            {address.phone}
-                          </>
+                        <p data-testid="order-address">
+                          〒{address.postal}
+                          <br />
+                          {address.prefecture}
+                          {address.address1}
+                          {address.address2 && (
+                            <>
+                              <br />
+                              {address.address2}
+                            </>
+                          )}
+                          {postOffice && (
+                            <>
+                              <br />
+                              {postOfficeLabel(address.post_office)}
+                            </>
+                          )}
+                          <br />
+                          {address.name} 様
+                          {address.phone && (
+                            <>
+                              <br />
+                              {address.phone}
+                            </>
+                          )}
+                        </p>
+                        {postOffice && isBuyer && (
+                          <ul className="hint">
+                            {POST_OFFICE_NOTES.map((t) => (
+                              <li key={t}>{t}</li>
+                            ))}
+                          </ul>
                         )}
+                      </>
+                    ) : (
+                      <p className="muted">
+                        {isSeller ? "取引が終わったため、お届け先は表示されません。" : "お届け先の記録は、取引の終了から90日で消えます。"}
                       </p>
-                      {postOffice && isBuyer && (
-                        <ul className="hint">
-                          {POST_OFFICE_NOTES.map((t) => (
-                            <li key={t}>{t}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </>
-                  ) : (
-                    <p className="muted">
-                      {isSeller ? "取引が終わったため、お届け先は表示されません。" : "お届け先の記録は、取引の終了から90日で消えます。"}
-                    </p>
-                  )}
-                </section>
+                    )}
+                  </section>)}
               </>
             )}
 

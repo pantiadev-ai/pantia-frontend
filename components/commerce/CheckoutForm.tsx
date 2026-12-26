@@ -13,6 +13,7 @@ import { PREFECTURES } from "@/components/account/options";
 import { FormMessage, useAction } from "@/components/useAction";
 import { placeOrder } from "@/lib/actions/checkout";
 import { yen } from "@/lib/format";
+import { MEDIA_DELIVERY, MEDIA_DELIVERY_NOTE } from "@/lib/media-category";
 import {
   COD_NOTE,
   POST_OFFICE_NOTES,
@@ -37,6 +38,8 @@ export type MethodChoice = { value: "card" | "bank" | "paypay" | "transfer" | "m
 export type ShipUnitChoice = {
   key: string;
   sellerName: string;
+  /** 画像・動画（配送方法も送料も無い。1件ずつ） */
+  media: boolean;
   anonymous: boolean;
   /** 代理配送の負担（"seller" = 出品者が「代理配送で送る」を選んだ商品が入っている）。代理配送でなければ null */
   by: ProxyBy | null;
@@ -82,23 +85,26 @@ export default function CheckoutForm({
   const set = (k: keyof AddressValue) => (e: { target: { value: string } }) => setAddr((a) => ({ ...a, [k]: e.target.value }));
   const setP = (k: keyof PostOfficeValue) => (e: { target: { value: string } }) => setPo((a) => ({ ...a, [k]: e.target.value }));
 
-  const chosen = units.map((u) => shipMethodOf(ships[u.key]));
+  // 送る物の箱だけに、配送方法と送料がある。1つも無ければ（画像・動画だけ）、お届け先・配送方法・送料を出さない（先方の声 ㊷）
+  const boxes = units.filter((u) => !u.media);
+  const shipped = boxes.length > 0;
+  const chosen = boxes.map((u) => shipMethodOf(ships[u.key]));
   // 箱の送料（DB の ship_box_fee と同じ）
-  const boxFees = units.map((u, i) => boxShipFee(chosen[i]?.value, u.anonymous, u.by));
+  const boxFees = boxes.map((u, i) => boxShipFee(chosen[i]?.value, u.anonymous, u.by));
   const shippingTotal = boxFees.reduce((sum, f) => sum + f, 0);
   const paidBoxes = boxFees.filter((f) => f > 0).length;
   const allChosen = chosen.every((m) => m !== null);
   const allCod = allChosen && chosen.every((m) => m?.cod);
   const someCod = chosen.some((m) => m?.cod);
-  const proxyBoxes = units.filter((u) => u.anonymous);
+  const proxyBoxes = boxes.filter((u) => u.anonymous);
   const sellerProxy = proxyBoxes.some((u) => u.by === "seller");
   // 郵便局留めの氏名・電話が出品者に見えるか（代理配送の箱は運営が転送するので見えない）
-  const proxyKind = proxyBoxes.length === 0 ? "none" : proxyBoxes.length === units.length ? "all" : "some";
+  const proxyKind = proxyBoxes.length === 0 ? "none" : proxyBoxes.length === boxes.length ? "all" : "some";
 
   function chooseDelivery(d: Delivery) {
     setDelivery(d);
     // 受け取り方を替えたら、その受け取り方で選べない配送方法（郵便局留めなら着払い）を外す
-    setShips((cur) => Object.fromEntries(units.map((u) => [u.key, shipAllowed(cur[u.key], d) ? cur[u.key]! : ""])));
+    setShips((cur) => Object.fromEntries(boxes.map((u) => [u.key, shipAllowed(cur[u.key], d) ? cur[u.key]! : ""])));
   }
 
   function submit(e: FormEvent) {
@@ -118,17 +124,19 @@ export default function CheckoutForm({
           listingIds,
           method,
           // 箱の物には箱の配送方法を入れる（DB は同じ箱の物が同じ配送方法かを確かめる）
-          ships: Object.fromEntries(units.flatMap((u) => u.listingIds.map((id) => [id, ships[u.key] ?? ""]))),
+          ships: Object.fromEntries(boxes.flatMap((u) => u.listingIds.map((id) => [id, ships[u.key] ?? ""]))),
           // 画面に出した箱の送料（DB が自分の額と違えば止める。画面の額と決済の額をずらさない）
-          shipFees: Object.fromEntries(units.flatMap((u, i) => u.listingIds.map((id) => [id, boxFees[i]!]))),
+          shipFees: Object.fromEntries(boxes.flatMap((u, i) => u.listingIds.map((id) => [id, boxFees[i]!]))),
           // 画面に出した箱の区分と、お支払い合計（DB が決め直した区分・合計と違えば止める。出品者が「代理配送で送る」を
           // 替えたあとに、代理配送が外れる・箱が分かれて高くなる、を止める）
           proxies: Object.fromEntries(
-            units.flatMap((u) => u.listingIds.map((id) => [id, u.anonymous ? (u.by === "seller" ? "seller" : "buyer") : "none"] as const)),
+            units.flatMap((u) => u.listingIds.map((id) => [id, u.media ? "media" : u.anonymous ? (u.by === "seller" ? "seller" : "buyer") : "none"] as const)),
           ),
           shownTotal: goodsTotal + proxyTotal + shippingTotal,
-          address: delivery === "home" ? { delivery, ...addr } : { delivery, ...po },
-          saveAddress: delivery === "home" && save,
+          ...(shipped && {
+            address: delivery === "home" ? { delivery, ...addr } : { delivery, ...po },
+            saveAddress: delivery === "home" && save,
+          }),
         }),
       (data) => {
         if (!data?.url) return;
@@ -141,103 +149,119 @@ export default function CheckoutForm({
   const busy = pending || leaving;
   return (
     <form className="card" onSubmit={submit} noValidate>
-      <h2 className="section-title">受け取り方</h2>
-      <div className="stack" role="radiogroup" aria-label="受け取り方">
-        <label className="check">
-          <input type="radio" name="delivery" value="home" checked={delivery === "home"} onChange={() => chooseDelivery("home")} />
-          <span className="strong">自宅などで受け取る</span>
-        </label>
-        <label className="check">
-          <input type="radio" name="delivery" value="post_office" checked={delivery === "post_office"} onChange={() => chooseDelivery("post_office")} />
-          <span>
-            <span className="strong">郵便局留め</span>
-            <span className="hint" style={{ display: "block" }}>
-              自宅の住所を出品者に知らせず、指定の郵便局で受け取ります（日本郵便だけ）。
-            </span>
-          </span>
-        </label>
-      </div>
-
-      <hr className="divider" />
-      {delivery === "post_office" ? (
-        <PostOfficeFields po={po} setP={setP} proxy={proxyKind} />
-      ) : (
+      {shipped ? (
         <>
-          <h2 className="section-title">お届け先</h2>
-          <div className="field">
-            <label htmlFor="co-name">
-              お名前<span className="req">必須</span>
-            </label>
-            <input id="co-name" type="text" autoComplete="name" maxLength={30} value={addr.name} onChange={set("name")} required />
-          </div>
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="co-postal">
-                郵便番号<span className="req">必須</span>
-              </label>
-              <input
-                id="co-postal"
-                type="text"
-                inputMode="numeric"
-                autoComplete="postal-code"
-                placeholder="123-4567"
-                maxLength={8}
-                value={addr.postal}
-                onChange={set("postal")}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="co-pref">
-                都道府県<span className="req">必須</span>
-              </label>
-              <select id="co-pref" autoComplete="address-level1" value={addr.prefecture} onChange={set("prefecture")} required>
-                <option value="">選んでください</option>
-                {PREFECTURES.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="co-addr1">
-              市区町村・番地<span className="req">必須</span>
-            </label>
-            <input id="co-addr1" type="text" autoComplete="address-line1" maxLength={100} value={addr.address1} onChange={set("address1")} required />
-          </div>
-          <div className="field">
-            <label htmlFor="co-addr2">建物名・部屋番号</label>
-            <input id="co-addr2" type="text" autoComplete="address-line2" maxLength={100} value={addr.address2} onChange={set("address2")} />
-          </div>
-          <div className="field">
-            <label htmlFor="co-phone">
-              電話番号<span className="req">必須</span>
-            </label>
-            <input id="co-phone" type="tel" autoComplete="tel" placeholder="09012345678" maxLength={15} value={addr.phone} onChange={set("phone")} required />
-            <p className="hint">配送の連絡にだけ使います。代理配送のときは、出品者には見えません。</p>
-          </div>
+        <h2 className="section-title">受け取り方</h2>
+        <div className="stack" role="radiogroup" aria-label="受け取り方">
           <label className="check">
-            <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
-            <span>このお届け先を次回のために保存する</span>
+            <input type="radio" name="delivery" value="home" checked={delivery === "home"} onChange={() => chooseDelivery("home")} />
+            <span className="strong">自宅などで受け取る</span>
           </label>
+          <label className="check">
+            <input type="radio" name="delivery" value="post_office" checked={delivery === "post_office"} onChange={() => chooseDelivery("post_office")} />
+            <span>
+              <span className="strong">郵便局留め</span>
+              <span className="hint" style={{ display: "block" }}>
+                自宅の住所を出品者に知らせず、指定の郵便局で受け取ります（日本郵便だけ）。
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <hr className="divider" />
+        {delivery === "post_office" ? (
+          <PostOfficeFields po={po} setP={setP} proxy={proxyKind} />
+        ) : (
+          <>
+            <h2 className="section-title">お届け先</h2>
+            <div className="field">
+              <label htmlFor="co-name">
+                お名前<span className="req">必須</span>
+              </label>
+              <input id="co-name" type="text" autoComplete="name" maxLength={30} value={addr.name} onChange={set("name")} required />
+            </div>
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor="co-postal">
+                  郵便番号<span className="req">必須</span>
+                </label>
+                <input
+                  id="co-postal"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="postal-code"
+                  placeholder="123-4567"
+                  maxLength={8}
+                  value={addr.postal}
+                  onChange={set("postal")}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="co-pref">
+                  都道府県<span className="req">必須</span>
+                </label>
+                <select id="co-pref" autoComplete="address-level1" value={addr.prefecture} onChange={set("prefecture")} required>
+                  <option value="">選んでください</option>
+                  {PREFECTURES.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="co-addr1">
+                市区町村・番地<span className="req">必須</span>
+              </label>
+              <input id="co-addr1" type="text" autoComplete="address-line1" maxLength={100} value={addr.address1} onChange={set("address1")} required />
+            </div>
+            <div className="field">
+              <label htmlFor="co-addr2">建物名・部屋番号</label>
+              <input id="co-addr2" type="text" autoComplete="address-line2" maxLength={100} value={addr.address2} onChange={set("address2")} />
+            </div>
+            <div className="field">
+              <label htmlFor="co-phone">
+                電話番号<span className="req">必須</span>
+              </label>
+              <input id="co-phone" type="tel" autoComplete="tel" placeholder="09012345678" maxLength={15} value={addr.phone} onChange={set("phone")} required />
+              <p className="hint">配送の連絡にだけ使います。代理配送のときは、出品者には見えません。</p>
+            </div>
+            <label className="check">
+              <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+              <span>このお届け先を次回のために保存する</span>
+            </label>
+          </>
+        )}
         </>
+      ) : (
+        <div data-testid="checkout-media">
+          <h2 className="section-title">お渡し方法</h2>
+          <p>{MEDIA_DELIVERY_NOTE}</p>
+        </div>
       )}
 
       <hr className="divider" />
-      <h2 className="section-title">配送方法</h2>
-      {units.map((u) => (
-        <ShipUnitField
-          key={u.key}
-          unit={u}
-          many={units.length > 1}
-          delivery={delivery}
-          value={ships[u.key] ?? ""}
-          onChange={(m) => setShips((cur) => ({ ...cur, [u.key]: m }))}
-        />
-      ))}
-      {delivery === "post_office" && <p className="hint">郵便局留めで選べるのは、レターパックライトだけです。</p>}
+      {shipped ? (
+        <>
+        <h2 className="section-title">配送方法</h2>
+        {boxes.map((u) => (
+          <ShipUnitField
+            key={u.key}
+            unit={u}
+            many={boxes.length > 1}
+            delivery={delivery}
+            value={ships[u.key] ?? ""}
+            onChange={(m) => setShips((cur) => ({ ...cur, [u.key]: m }))}
+          />
+        ))}
+        {delivery === "post_office" && <p className="hint">郵便局留めで選べるのは、レターパックライトだけです。</p>}
+        </>
+      ) : (
+        <h2 className="section-title">お支払い金額</h2>
+      )}
+      {shipped && boxes.length < units.length && <p className="hint">画像・動画の商品は配送がなく、送料もかかりません（{MEDIA_DELIVERY}します）。</p>}
       <dl className="kv" aria-label="お支払いの合計">
         <dt>商品代金</dt>
         <dd data-testid="checkout-goods">{yen(goodsTotal)}</dd>
@@ -250,14 +274,18 @@ export default function CheckoutForm({
             </dd>
           </>
         )}
-        <dt>送料{paidBoxes > 1 ? `（${paidBoxes}箱分）` : ""}</dt>
-        <dd data-testid="checkout-shipping">
-          {!allChosen
-            ? "配送方法を選んでください"
-            : allCod
-              ? `${yen(0)}（着払い。${COD_NOTE}）`
-              : `${yen(shippingTotal)}${someCod ? `（ほかは着払い。${COD_NOTE}）` : ""}`}
-        </dd>
+        {shipped && (
+          <>
+          <dt>送料{paidBoxes > 1 ? `（${paidBoxes}箱分）` : ""}</dt>
+          <dd data-testid="checkout-shipping">
+            {!allChosen
+              ? "配送方法を選んでください"
+              : allCod
+                ? `${yen(0)}（着払い。${COD_NOTE}）`
+                : `${yen(shippingTotal)}${someCod ? `（ほかは着払い。${COD_NOTE}）` : ""}`}
+          </dd>
+          </>
+        )}
         <dt>お支払い合計（税込）</dt>
         <dd className="strong" data-testid="checkout-total">
           {yen(goodsTotal + proxyTotal + shippingTotal)}
@@ -268,10 +296,12 @@ export default function CheckoutForm({
           着払いの箱は、{COD_NOTE}（受け取りのときに配送会社へ払います）。
         </p>
       )}
-      <p className="hint">
-        送料は、同じ出品者の商品ならまとめて1回です（1つの箱で届きます）。出品者が違う商品・{PROXY_NAME}の商品は、別の箱で届きます。
-        {PROXY_FEE_NAME}も、1つの箱につき1回です。
-      </p>
+      {shipped && (
+        <p className="hint">
+          送料は、同じ出品者の商品ならまとめて1回です（1つの箱で届きます）。出品者が違う商品・{PROXY_NAME}の商品は、別の箱で届きます。
+          {PROXY_FEE_NAME}も、1つの箱につき1回です。
+        </p>
+      )}
 
       <hr className="divider" />
       <h2 className="section-title">お支払い方法</h2>
@@ -304,7 +334,7 @@ export default function CheckoutForm({
           <Link href="/legal" target="_blank">
             特定商取引法に基づく表記
           </Link>
-          を確かめました。商品の性質上、お届け後の返品はできません。
+          を確かめました。商品の性質上、{shipped ? "お届け後" : "お渡し後"}の返品はできません。
         </span>
       </label>
       <FormMessage error={error} message={message} />

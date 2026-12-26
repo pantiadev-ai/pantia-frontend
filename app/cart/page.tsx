@@ -46,6 +46,7 @@ export default async function CartPage() {
               sellerName: l.sellerName,
               // 出品者が「代理配送で送る」を選んだ商品は、カートの印が無くても代理配送（見積もりの anonymous）
               optionText: optionLabels({ ...l.options, anonymous: l.quote?.anonymous ?? l.options.anonymous }, l.quote?.extras),
+              media: l.media,
               total: l.quote?.total ?? null,
               sellerId: l.sellerId,
               anonymous: l.quote?.anonymous ?? l.options.anonymous === true,

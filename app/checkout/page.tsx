@@ -14,6 +14,7 @@ import { checkoutMethods } from "@/lib/adapters/payment";
 import { requireViewer } from "@/lib/auth";
 import { loadCart, MAX_PER_CHECKOUT, optionLabels, savedAddress } from "@/lib/commerce";
 import { yen } from "@/lib/format";
+import { MEDIA_DELIVERY_NOTE } from "@/lib/media-category";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
 import { ANONYMOUS_FEE_PER_BOX, PROXY_BURDEN_RULE, PROXY_FEE_NAME, PROXY_NAME, chargeByBox, shipBoxKey } from "@/lib/shipping";
@@ -62,12 +63,23 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
   const total = charges.reduce((s, c) => s + c.total, 0);
   const proxyTotal = charges.reduce((s, c) => s + c.anonymousFee, 0);
   const canBuy = viewer.role === "buyer" && viewer.kycStatus === "approved";
-  const methods: MethodChoice[] = available.map((m) => ({ value: m, ...METHOD_TEXT[m] }));
+  // 画像・動画だけの購入（お届け先・配送方法・送料を出さない。先方の声 ㊷）
+  const shipped = lines.some((l) => !l.media);
+  const methods: MethodChoice[] = available.map((m) => ({
+    value: m,
+    ...METHOD_TEXT[m],
+    ...(m === "transfer" && !shipped ? { note: METHOD_TEXT.transfer.note.replace("発送されます", "お渡しします") } : {}),
+  }));
   const anonymous = lines.some((l) => l.quote!.anonymous);
   // 発送のまとまり（箱）= 出品者 × 代理配送か。DB の create_checkout と同じ分け方で、送料は箱に1回。
   // 出品者が「代理配送で送る」を選んだ商品が1つでもある箱は、出品者の負担
   const units: ShipUnitChoice[] = [];
   for (const l of lines) {
+    // 画像・動画は箱に入らないので、1件ずつ（DB の create_checkout と同じ）
+    if (l.media) {
+      units.push({ key: `${l.listingId}:media`, sellerName: l.sellerName, media: true, anonymous: false, by: null, listingIds: [l.listingId] });
+      continue;
+    }
     const anon = l.quote!.anonymous;
     const key = shipBoxKey(l.sellerId, anon);
     const u = units.find((x) => x.key === key);
@@ -76,7 +88,7 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
       u.listingIds.push(l.listingId);
       if (by === "seller") u.by = "seller";
     } else {
-      units.push({ key, sellerName: l.sellerName, anonymous: anon, by, listingIds: [l.listingId] });
+      units.push({ key, sellerName: l.sellerName, media: false, anonymous: anon, by, listingIds: [l.listingId] });
     }
   }
 
@@ -88,7 +100,7 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
           <Link href="/">ホーム</Link>›<Link href="/cart">カート</Link>›<span>購入手続き</span>
         </nav>
         <h1 className="page-title">購入手続き</h1>
-        <p className="page-sub">受け取り方・お届け先・配送方法・お支払い方法を選んで、注文を確定してください。</p>
+        <p className="page-sub">{shipped ? "受け取り方・お届け先・配送方法・お支払い方法を選んで" : "お支払い方法を選んで"}、注文を確定してください。</p>
         {settings.maintenance && <p className="notice warn">ただいまメンテナンス中のため、購入を受け付けていません。</p>}
         {!canBuy && (
           <p className="notice warn">
@@ -134,10 +146,14 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/checkou
             </div>
             <hr className="divider" />
             <div className="row between">
-              <span className="strong">商品の合計（税込・送料は別）</span>
+              <span className="strong">{shipped ? "商品の合計（税込・送料は別）" : "合計（税込）"}</span>
               <span className="price">{yen(total)}</span>
             </div>
-            <p className="hint">送料は、選んだ配送方法で決まります（同じ出品者の商品はまとめて1回。着払いは受け取りのときに払います）。</p>
+            {shipped ? (
+              <p className="hint">送料は、選んだ配送方法で決まります（同じ出品者の商品はまとめて1回。着払いは受け取りのときに払います）。</p>
+            ) : (
+              <p className="hint">{MEDIA_DELIVERY_NOTE}</p>
+            )}
             {anonymous && (
               <p className="hint">
                 {PROXY_NAME}の商品は、運営の送り先を経由してお届けします。出品者にお名前・ご住所は伝わりません。{PROXY_FEE_NAME}は、

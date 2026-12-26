@@ -13,7 +13,7 @@ import { ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { actionAdminStrict, adminLimit, adminThrowDb, ADMIN_RULES } from "@/lib/admin";
 import { dbCode } from "@/lib/db-errors";
 import { ImageError, processImage } from "@/lib/images";
-import { IMAGE_MAX, POST_MAX, cleanBody, cleanImages, cleanVideo } from "@/lib/post-input";
+import { IMAGE_MAX, cleanImages, cleanPostBody, cleanVideo } from "@/lib/post-input";
 import { discardVideo, removeVideos, signVideoUpload, verifyVideoUpload } from "@/lib/post-video-server";
 import { isUuid } from "@/lib/search";
 import { publicImageUrl } from "@/lib/storage";
@@ -108,7 +108,7 @@ export async function createCharacterPost(input: PostInput, actAs: unknown): Pro
     const id = await character(actAs);
     const parsed = PostSchema.safeParse(input);
     if (!parsed.success) throw new ActionError("入力の形が違います。");
-    const body = cleanBody(parsed.data.body, POST_MAX, "本文");
+    const body = cleanPostBody(parsed.data.body);
     const imagePaths = cleanImages(parsed.data.imagePaths, id);
     const media = cleanVideo(parsed.data.videoPath, parsed.data.posterPath, imagePaths, id);
     const listingId = parsed.data.listingId;

@@ -1,6 +1,6 @@
 /* 管理画面の状態の札（.badge の色と文字）。見本の色の使い方に合わせる。
    サーバーでもブラウザでも使える（server-only の物は import しない）。 */
-import { KYC_STATUS, LISTING_STATUS, ORDER_STATUS, PAYOUT_STATUS, REPORT_TYPES } from "@/lib/labels";
+import { KYC_STATUS, LISTING_STATUS, ORDER_STATUS, orderStatusLabel, PAYOUT_STATUS, REPORT_TYPES } from "@/lib/labels";
 
 export type BadgeInfo = { cls: string; label: string };
 
@@ -67,11 +67,11 @@ export function listingBadge(status: string | null | undefined): BadgeInfo {
   }
 }
 
-export function orderBadge(status: string | null | undefined): BadgeInfo {
+export function orderBadge(status: string | null | undefined, category?: string | null): BadgeInfo {
   const s = ORDER_STATUS[status ?? ""];
   if (!s) return unknown(status);
   const cls = { pending: "badge-pending", new: "badge-new", prep: "badge-ship", shipped: "badge-blue", done: "badge-done", cancel: "badge-reject" }[s.tone];
-  return { cls, label: s.label };
+  return { cls, label: orderStatusLabel(status ?? "", category) };
 }
 
 export function payoutBadge(status: string | null | undefined): BadgeInfo {

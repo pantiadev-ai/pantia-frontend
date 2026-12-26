@@ -14,6 +14,8 @@ import { displayName } from "@/lib/format";
 import { CATEGORIES, COLORS, MATERIALS, SHIP_ESTIMATES, SIZES } from "@/lib/labels";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
+import { getMyShop } from "@/lib/shop";
+import { SHOP_LIST_FROM_CAST, shopNavOff } from "@/lib/shop-labels";
 import { listingImage } from "@/lib/storage";
 import { toPaidOptions } from "@/lib/paid-options";
 import { createClient } from "@/lib/supabase/server";
@@ -114,6 +116,8 @@ export default async function EditListingPage({ params, searchParams }: PageProp
     return url ? [{ path, url }] : [];
   });
 
+  const shopHold = viewer.kycStatus !== "approved" && shopNavOff("kyc", await getMyShop()) ? SHOP_LIST_FROM_CAST : null;
+
   return (
     <div className="pg-item-form">
       {header}
@@ -123,6 +127,7 @@ export default async function EditListingPage({ params, searchParams }: PageProp
         initial={initial}
         initialImages={images}
         kycOk={viewer.kycStatus === "approved"}
+        publishHold={shopHold}
         feeRate={feeRateFor(me?.is_shop, settings)}
         anonymousFee={settings.anonymousFee}
         videoFee={settings.videoFee}

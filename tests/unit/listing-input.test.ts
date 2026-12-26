@@ -147,3 +147,18 @@ test("「代理配送で送る」のいちばん安い価格は、DB と同じ�
   assert.equal(proxyMinListingPrice(0.1, 600), 700);
   assert.equal(proxyMinListingPrice(0.15, 0), 500);
 });
+
+test("画像・動画は着用日数なしで出品でき、物の欄（素材・サイズ・写真のオプション・即日・代理配送）は落ちる", () => {
+  const f = ListingSchema.parse(input({ category: "media", worn_days: null, anonymous_only: true }));
+  assert.equal(isComplete(f), true);
+  assert.equal(f.worn_days, null);
+  assert.equal(f.material, null);
+  assert.equal(f.size, null);
+  assert.equal(f.opt_photo, false);
+  assert.equal(f.same_day, false);
+  assert.equal(f.anonymous_only, false);
+});
+
+test("ほかのカテゴリは、着用日数が無いと出品できない", () => {
+  assert.equal(isComplete(ListingSchema.parse(input({ worn_days: null }))), false);
+});

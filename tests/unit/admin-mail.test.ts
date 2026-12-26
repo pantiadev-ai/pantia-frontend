@@ -91,3 +91,11 @@ test("宛先の入力: 複数・表示名・改行・形の崩れは断る", () 
     assert.equal(adminMailToInput.safeParse(v).success, false, v);
   }
 });
+
+test("保留のメッセージの知らせ: 一覧への検索つきのリンクが残り、何件かは1通にまとまる", () => {
+  const held = { kind: "held_message", subject: "保留になったメッセージがあります", body: "送った人: けいこ\n送った日時: 2026/12/26 10:00", link: "/admin/moderation?type=message" };
+  const one = composeAdminMail([held], SITE);
+  assert.equal(one.subject, "【パンティア】保留になったメッセージがあります");
+  assert.ok(one.text.includes(`${SITE}/admin/moderation?type=message`));
+  assert.equal(composeAdminMail([held, held], SITE).subject, "【パンティア】保留になったメッセージがあります（2件）");
+});

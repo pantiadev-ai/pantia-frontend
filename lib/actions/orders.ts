@@ -73,6 +73,18 @@ export async function shipOrder(orderId: string, carrier: string, tracking: stri
   });
 }
 
+/** 出品者: 画像・動画を取引のメッセージで送った（発送の代わり。画像・動画の注文だけ。0042） */
+export async function deliverMediaOrder(orderId: string): Promise<ActionResult> {
+  return runAction(async () => {
+    await actionViewer();
+    const id = checkedId(orderId);
+    const { error } = await (await createClient()).rpc("deliver_media_order", { p_order: id });
+    throwDb(error);
+    refresh(id);
+    return { ok: true, message: "画像・動画を送ったことを、購入者にお知らせしました。" };
+  });
+}
+
 /** 購入者: 受け取った（取引完了。出品者の売上が残高に入る） */
 export async function completeOrder(orderId: string): Promise<ActionResult> {
   return runAction(async () => {
