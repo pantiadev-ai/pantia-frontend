@@ -9,7 +9,13 @@ test("画像・動画を選ぶと着用日数と代理配送の欄が消え、�
   await loginAs(context, seller);
   await page.goto("/listings/new");
   await expect(page.getByLabel("着用日数")).toBeVisible();
+  // 無修正の画像を断る注意は、カテゴリを選ぶ前から出す（写真はカテゴリより先に選ぶ）
+  await expect(page.getByTestId("photo-mask-note")).toContainText("商品写真への無修正画像のアップロードは禁止です。");
+  await expect(page.getByTestId("photo-mask-note")).toContainText("性器等には、アイコン・モザイク・ぼかし等で必ず修正を入れてください。");
   await expect(page.getByTestId("media-mask-note")).toHaveCount(0);
+  // 先に「代理配送で送る」を選んでいても、画像・動画に替えたら代理配送と送料の行は残らない（説明画像の2枚目）
+  await page.getByRole("radio", { name: /代理配送で送る/ }).check();
+  await expect(page.locator(".lf-pp-proxy")).toBeVisible();
 
   await page.locator('input[type="file"]').setInputFiles({ name: "a.png", mimeType: "image/png", buffer: await pngImage() });
   await expect(page.getByRole("img", { name: "画像 1" })).toBeVisible();
@@ -18,6 +24,9 @@ test("画像・動画を選ぶと着用日数と代理配送の欄が消え、�
   await expect(page.getByTestId("media-mask-note")).toContainText("モザイク");
   await expect(page.getByTestId("media-delivery-hint")).toBeVisible();
   await expect(page.getByText("代理配送で送る")).toHaveCount(0);
+  await expect(page.locator(".lf-pp-proxy")).toHaveCount(0);
+  await expect(page.locator(".lf-pp-light")).toHaveCount(0);
+  await expect(page.locator(".price-preview")).not.toContainText("ゆうパック");
 
   const title = `E2E画像 ${rand()}`;
   await page.getByLabel("商品タイトル").fill(title);

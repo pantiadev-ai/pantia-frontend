@@ -445,18 +445,33 @@
   color: var(--primary);
 }
 
-/* 画像・動画の出品画像の注意（乳首・女性器の露出を隠す。先方の声 ㊶） */
+/* 商品写真の注意（無修正の画像を断る。先方の声 ㊶。見た目は先方の説明画像に合わせる） */
 .pg-item-form .lf-mask-note {
-  margin-top: 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 14px;
   padding: 12px 14px;
-  border: 1px solid var(--err);
-  border-radius: 12px;
-  font-size: 13px;
+  border: 1px solid #d98a95;
+  border-left: 6px solid #c8283c;
+  border-radius: 8px;
+  background: #fff0f0;
+  font-size: 14px;
   line-height: 1.7;
-  color: var(--text-main);
+  color: #a3162a;
+}
+.pg-item-form .lf-mask-icon {
+  flex-shrink: 0;
+  font-size: 26px;
+  line-height: 1.2;
 }
 .pg-item-form .lf-mask-note strong {
-  color: var(--err);
+  display: block;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.pg-item-form .lf-mask-note p {
+  margin: 0;
 }
 .pg-item-form .lf-mask-note ul {
   margin: 6px 0 0;

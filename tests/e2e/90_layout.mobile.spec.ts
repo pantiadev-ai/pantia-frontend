@@ -1004,7 +1004,8 @@ test.describe("管理画面の表と保存ボタン", () => {
       await expect(buttons.first()).toBeVisible();
       for (const b of await buttons.all()) {
         const name = (await b.innerText()).trim();
-        const h = await b.evaluate((el) => el.getBoundingClientRect().height);
+        // 44px ちょうどでも、位置の引き算の端数で 43.99997 と返ることがある。0.01px 単位に丸めて比べる
+        const h = await b.evaluate((el) => Math.round(el.getBoundingClientRect().height * 100) / 100);
         expect(h, `${path} の「${name}」の高さ`).toBeGreaterThanOrEqual(44);
       }
     }
