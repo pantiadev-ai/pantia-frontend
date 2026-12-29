@@ -1,6 +1,10 @@
-/* 特定商取引法に基づく表記。運営者の情報は、運営会社から受け取った特商法の文（2026-12-07）のとおり */
+/* 特定商取引法に基づく表記。運営者の情報は、運営会社から受け取った特商法の文（2026-12-07）のとおり。
+   会社名と運営統括責任者名は、先方の依頼（2026-12-29）で画像にした。文字に戻さない。変えるときは SVG を作り直す（Noto Sans JP・太さ500 の輪郭） */
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
+import officerImage from "@/components/static/legal-officer.svg";
+import operatorImage from "@/components/static/legal-operator.svg";
 import { Hero, Section, StaticShell, Table } from "@/components/static/StaticParts";
 import { payLimitText, payMethods } from "@/components/static/facts";
 import { feePercentLabel } from "@/lib/fee-rate";
@@ -15,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 /** 運営者の情報を入れた日（利用規約の日付とは別に持つ） */
-const LEGAL_UPDATED = "2026年12月22日";
+const LEGAL_UPDATED = "2026年12月29日";
 
 const TOC = [
   { id: "l1", label: "1. 運営者の情報" },
@@ -45,8 +49,8 @@ export default async function LegalPage() {
           head={["項目", "内容"]}
           rows={[
             ["サービス名", SITE_NAME],
-            ["運営事業者（販売業者）", "株式会社スタイルオブクリエイト"],
-            ["運営統括責任者", "長谷山 雄哉"],
+            ["運営事業者（販売業者）", <Image key="o" className="legal-name" src={operatorImage} alt="運営事業者の会社名（画像。読めないときはお問い合わせください）" unoptimized />],
+            ["運営統括責任者", <Image key="n" className="legal-name" src={officerImage} alt="運営統括責任者の氏名（画像。読めないときはお問い合わせください）" unoptimized />],
             ["所在地", <span key="a">〒980-0013<br />宮城県仙台市青葉区花京院2-1-61 オークツリー仙台2階</span>],
             ["電話番号", <span key="t">070-8556-1794<br />※お電話でのお問い合わせは受け付けておりません。お問い合わせは下記メールアドレスまでお願いいたします。</span>],
             ["メールアドレス", <a key="m" href="mailto:info@pan-tia.com">info@pan-tia.com</a>],

@@ -5,6 +5,8 @@
 .pg-terms .pt-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .pg-terms .pt-table-wrap .tos-table:has(thead th:nth-child(3)) { min-width: 420px; }
 .pg-terms .tos-table td { overflow-wrap: anywhere; }
+/* 特商法の会社名・責任者名の画像。隣の行の字と同じ大きさ（枠の高さ 1.2em に字 1em） */
+.pg-terms .legal-name { display: inline-block; height: 1.2em; width: auto; max-width: 100%; object-fit: contain; vertical-align: middle; }
 @media (max-width: 480px) {
   .pg-terms .tos-table th,
   .pg-terms .tos-table td { padding-left: 10px; padding-right: 10px; }
