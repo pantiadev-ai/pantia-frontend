@@ -562,8 +562,16 @@ test.describe("静的なページ", () => {
   test("特商法のページに運営事業者の情報が出て、仮の表示（赤字の（ ））と対応時間の欄が無い", async ({ page }) => {
     await page.goto("/legal");
     const row = (label: string) => page.locator("tr", { has: page.locator("td, th", { hasText: new RegExp(`^${label}$`) }) });
-    await expect(row("運営事業者（販売業者）")).toContainText("株式会社スタイルオブクリエイト");
-    await expect(row("運営統括責任者")).toContainText("長谷山 雄哉");
+    // 会社名と責任者名は画像だけで出す（先方の依頼 2026-12-29）。文字としては、ページのどこにも載せない
+    for (const [label, alt] of [
+      ["運営事業者（販売業者）", "運営事業者の会社名（画像）"],
+      ["運営統括責任者", "運営統括責任者の氏名（画像）"],
+    ]) {
+      const img = row(label).getByRole("img", { name: alt });
+      await expect(img).toBeVisible();
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), `${label}の画像が読める`).toBeGreaterThan(0);
+    }
+    expect(await page.content()).not.toMatch(/スタイルオブクリエイト|近藤|長谷山/);
     await expect(row("所在地")).toContainText("〒980-0013");
     await expect(row("所在地")).toContainText("宮城県仙台市青葉区花京院2-1-61 オークツリー仙台2階");
     await expect(row("電話番号")).toContainText("070-8556-1794");
