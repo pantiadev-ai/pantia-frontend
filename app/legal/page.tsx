@@ -49,8 +49,8 @@ export default async function LegalPage() {
           head={["項目", "内容"]}
           rows={[
             ["サービス名", SITE_NAME],
-            ["運営事業者（販売業者）", <Image key="o" className="legal-name" src={operatorImage} alt="運営事業者の会社名（画像）" unoptimized />],
-            ["運営統括責任者", <Image key="n" className="legal-name" src={officerImage} alt="運営統括責任者の氏名（画像）" unoptimized />],
+            ["運営事業者（販売業者）", <Image key="o" className="legal-name" src={operatorImage} alt="運営事業者の会社名（画像。読めないときはお問い合わせください）" unoptimized />],
+            ["運営統括責任者", <Image key="n" className="legal-name" src={officerImage} alt="運営統括責任者の氏名（画像。読めないときはお問い合わせください）" unoptimized />],
             ["所在地", <span key="a">〒980-0013<br />宮城県仙台市青葉区花京院2-1-61 オークツリー仙台2階</span>],
             ["電話番号", <span key="t">070-8556-1794<br />※お電話でのお問い合わせは受け付けておりません。お問い合わせは下記メールアドレスまでお願いいたします。</span>],
             ["メールアドレス", <a key="m" href="mailto:info@pan-tia.com">info@pan-tia.com</a>],

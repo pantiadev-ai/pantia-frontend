@@ -563,12 +563,13 @@ test.describe("静的なページ", () => {
     await page.goto("/legal");
     const row = (label: string) => page.locator("tr", { has: page.locator("td, th", { hasText: new RegExp(`^${label}$`) }) });
     // 会社名と責任者名は画像だけで出す（先方の依頼 2026-12-29）。文字としては、ページのどこにも載せない
-    for (const [label, alt] of [
-      ["運営事業者（販売業者）", "運営事業者の会社名（画像）"],
-      ["運営統括責任者", "運営統括責任者の氏名（画像）"],
+    for (const [label, alt, file] of [
+      ["運営事業者（販売業者）", "運営事業者の会社名", "legal-operator"],
+      ["運営統括責任者", "運営統括責任者の氏名", "legal-officer"],
     ]) {
       const img = row(label).getByRole("img", { name: alt });
       await expect(img).toBeVisible();
+      await expect(img, `${label}の画像の取り違え`).toHaveAttribute("src", new RegExp(`/${file}\\.`));
       await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), `${label}の画像が読める`).toBeGreaterThan(0);
     }
     expect(await page.content()).not.toMatch(/スタイルオブクリエイト|近藤|長谷山/);
