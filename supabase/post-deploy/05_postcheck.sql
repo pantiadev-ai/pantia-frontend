@@ -42,7 +42,7 @@ with
     ('follows_count'), ('handle_new_user'), ('is_blocked_with'), ('is_end_user'), ('is_following'), ('is_verified'),
     ('kyc_apply_decision'), ('kyc_mark_purged'), ('kyc_provider_result'), ('kyc_set_provider_ref'), ('legacy_clean'), ('listing_quote'),
     ('listings_announce'), ('listings_guard'), ('looks_spammy'), ('mark_group_paid'), ('mark_refunded'), ('mark_thread_read'),
-    ('migrate_legacy_data'), ('my_balance'), ('my_ledger'), ('my_profile'), ('my_threads'), ('my_unread_messages'),
+    ('migrate_legacy_data'), ('my_balance'), ('my_ledger'), ('my_profile'), ('my_threads'), ('my_unread_messages'), ('my_unread_by_owner'),
     ('notify'), ('open_thread'), ('paths_ok'), ('pin_post'), ('post_comments_after'), ('post_comments_guard'),
     ('post_likes_count'), ('post_review'), ('post_system_message'), ('posts_announce'), ('posts_guard'), ('prepare_order'),
     ('quote_listing'), ('rate_limit_take'), ('request_payout'), ('request_role_change'), ('san'), ('search_listings'),
@@ -1135,7 +1135,7 @@ select 60, 'フォロー・いいねの通知（0045）',
        when not (select relrowsecurity from pg_class where oid = to_regclass('public.reactions'))
          or has_table_privilege('anon', to_regclass('public.reactions'), 'SELECT')
          or has_table_privilege('authenticated', to_regclass('public.reactions'), 'SELECT')
-         or has_table_privilege('service_role', to_regclass('public.reactions'), 'INSERT')
+         or has_table_privilege('service_role', to_regclass('public.reactions'), 'SELECT, INSERT, UPDATE, DELETE')
          or (select count(*) from pg_trigger t where t.tgenabled = 'O' and not t.tgisinternal
                and t.tgname in ('follows_reaction', 'post_likes_reaction', 'favorites_reaction', 'blocks_reactions', 'profiles_withdrawn_reactions', 'listings_deleted_reactions')) <> 6
          or (select prosrc from pg_proc where oid = to_regprocedure('public.follows_count()')) like '%notify(%'

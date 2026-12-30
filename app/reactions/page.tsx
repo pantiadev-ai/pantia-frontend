@@ -50,7 +50,10 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
   const page = pageOf(one(sp.page));
   const casts = await getShopCasts();
   // 自分の店のキャストでない id は、絞り込みなしとして扱う（DB の関数でも0件になる）
-  const cast = casts.find((c) => c.id === one(sp.cast))?.id ?? null;
+  const asked = one(sp.cast).toLowerCase();
+  const cast = casts.find((c) => c.id === asked)?.id ?? null;
+  // 絞る相手を確かめられないとき（別の id・キャストの一覧を読めない）は、全員分を既読にしない
+  const sure = asked === "" || cast !== null;
   const supabase = await createClient();
 
   const [listRes, unreadBy] = await Promise.all([
@@ -101,7 +104,7 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
       ) : (
         <>
           <ReactionList rows={list} now={now()} ownerLabel={(r) => (r.owner_id !== viewer.id ? displayName(r.owner_name) : null)} />
-          <MarkReactionsSeen owner={cast} before={list[0]!.latest_at} />
+          {sure ? <MarkReactionsSeen owner={cast} before={list[0]!.latest_at} /> : null}
         </>
       )}
 

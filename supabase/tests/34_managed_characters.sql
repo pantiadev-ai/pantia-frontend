@@ -231,6 +231,8 @@ begin
     format('select %L || %L || (%L = %L)::text', pg_temp.val(adm, 'authenticated', format('select unread::text from public.my_threads(%L) where thread_id = %L', c1, th)), '/',
       pg_temp.val(adm, 'authenticated', format('select sum(unread)::text from public.my_threads(%L)', c1)),
       pg_temp.val(null, 'service_role', format('select unread_messages::text from public.admin_character_stats(%L, array[%L]::uuid[])', adm, c1))), '0/true');
+  perform pg_temp.eq('M08c 自分の未読の数には、運営のキャラの会話を混ぜない', adm, 'authenticated',
+    format('select count(*)::text from public.my_unread_by_owner() where as_id = %L', c1), '0');
   perform pg_temp.aal('aal1');
   perform pg_temp.eq('M09 二段階認証の前は会話を読めない', adm, 'authenticated', format('select count(*)::text from public.threads where id = %L', th), '0');
   perform pg_temp.ng('M10 送れない', adm, 'authenticated', format('select public.send_message(%L, %L)', th, 'x'), 'unavailable');

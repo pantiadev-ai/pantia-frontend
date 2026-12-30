@@ -1,7 +1,6 @@
 /* 店舗のダッシュボード（/mypage。使える店舗だけ）。店舗全体の数（対応中の注文・未読・今月の売上・公開中）と、キャストごとの早見。
-   数字を押すと、そのキャストで絞った画面へ移る。未読は my_threads（自分とキャストの会話）、売上は shop_sales と seller_stats */
+   数字を押すと、そのキャストで絞った画面へ移る。未読は my_unread_by_owner（自分とキャストの会話の全部）、売上は shop_sales と seller_stats */
 import Link from "next/link";
-import { toThreadRow } from "@/components/chat/view";
 import OrderRow from "@/components/mypage/OrderRow";
 import { getOpenOrderCount, getSellerStats, publicNames } from "@/components/mypage/data";
 import { maskName, num, yen } from "@/lib/format";
@@ -16,12 +15,12 @@ const ORDER_LIMIT = 5;
 
 export default async function ShopDashboard({ scope, viewerId }: { scope: ShopScope; viewerId: string }) {
   const supabase = await createClient();
-  const [sales, own, unread, open, threadsRes, ordersRes] = await Promise.all([
+  const [sales, own, unread, open, unreadRes, ordersRes] = await Promise.all([
     getShopSales(),
     getSellerStats("month"),
     getUnread(),
     getOpenOrderCount(scope.sellerIds),
-    supabase.rpc("my_threads"),
+    supabase.rpc("my_unread_by_owner"),
     supabase
       .from("orders")
       .select("id, title, category, image_path, total, status, created_at, buyer_id, seller_id")
@@ -30,10 +29,9 @@ export default async function ShopDashboard({ scope, viewerId }: { scope: ShopSc
       .order("created_at", { ascending: true })
       .limit(ORDER_LIMIT),
   ]);
-  if (threadsRes.error) console.error("[shop] dashboard threads", threadsRes.error.code);
+  if (unreadRes.error) console.error("[shop] dashboard unread", unreadRes.error.code);
   if (ordersRes.error) console.error("[shop] dashboard orders", ordersRes.error.code);
-  const unreadOf = new Map<string, number>();
-  for (const t of (threadsRes.data ?? []).map(toThreadRow)) if (t.asId) unreadOf.set(t.asId, (unreadOf.get(t.asId) ?? 0) + t.unread);
+  const unreadOf = new Map((unreadRes.data ?? []).map((r) => [r.as_id, r.unread]));
   const saleOf = new Map((sales ?? []).map((s) => [s.castId, s]));
   const month = sales ? sales.reduce((n, s) => n + s.salesMonth, own.salesMonth) : null;
   const orders = ordersRes.data ?? [];

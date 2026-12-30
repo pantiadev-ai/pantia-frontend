@@ -15,7 +15,7 @@ import { characterBadge, kycBadge, userStatusBadge } from "@/components/admin/ba
 import { CharacterItems, CharacterMessages, CharacterOrders, CharacterProfile, CharacterTweets } from "@/components/admin/CharacterPanels";
 import { Badge, Empty, Initial, Tabs } from "@/components/admin/parts";
 import CharacterReactions from "@/components/reactions/CharacterReactions";
-import { param, pick, requireAdminPage } from "@/lib/admin";
+import { pageOf, param, pick, requireAdminPage } from "@/lib/admin";
 import { characterHref, getOperatedCharacter } from "@/lib/operated-character";
 import { isUuid } from "@/lib/search";
 import { avatarImage } from "@/lib/storage";
@@ -42,7 +42,8 @@ export default async function AdminCharacterPage({ params, searchParams }: PageP
   const me = await requireAdminPage();
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const tab = pick(param(await searchParams, "tab", 10), TABS, "items");
+  const sp = await searchParams;
+  const tab = pick(param(sp, "tab", 10), TABS, "items");
 
   const service = createServiceClient();
   const [mark, stats, c] = await Promise.all([
@@ -114,7 +115,7 @@ export default async function AdminCharacterPage({ params, searchParams }: PageP
           </div>
           {tab === "items" && <CharacterItems c={c} />}
           {tab === "tweets" && <CharacterTweets c={c} />}
-          {tab === "orders" && <CharacterOrders c={c} />}
+          {tab === "orders" && <CharacterOrders c={c} list={pick(param(sp, "list", 5), ["open", "done"] as const, "open")} page={pageOf(sp)} />}
           {tab === "messages" && <CharacterMessages c={c} />}
           {tab === "profile" && <CharacterProfile c={c} />}
         </>

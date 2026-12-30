@@ -2987,6 +2987,7 @@ export type Database = {
         }[]
       }
       my_unread_messages: { Args: never; Returns: number }
+      my_unread_by_owner: { Args: never; Returns: { as_id: string; unread: number }[] }
       is_admin_character: { Args: { p_actor: string; p_seller: string }; Returns: boolean }
       operated_character_ids: { Args: never; Returns: string[] }
       operated_character_profile: {

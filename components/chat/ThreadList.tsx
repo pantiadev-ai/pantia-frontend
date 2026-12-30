@@ -44,7 +44,13 @@ type Props = {
   shopCasts?: readonly { id: string; name: string; icon: string | null }[];
   /** initialAs のキャストの会話（サーバーが my_threads(p_as) で読んだ物。無ければ画面で読む） */
   initialAsRows?: ThreadRow[] | null;
+  /** 店のキャスト別の未読（my_unread_by_owner。一覧の200件で切らずに数えた物。無ければ一覧から数える） */
+  initialUnread?: UnreadBy | null;
+  /** initialAs に固定する（管理者が運営のキャラとして開いたとき）。切り替えを出さず、管理者自身の会話も読まない */
+  locked?: boolean;
 };
+
+export type UnreadBy = readonly { as_id: string; unread: number }[];
 
 /** 開いている会話は、その画面で既読にするので未読0として出す（交渉中は見出しと同じ値） */
 function openAdjusted(list: readonly ThreadRow[], activeId: string | null, negoOn: boolean | null): ThreadRow[] {
@@ -60,9 +66,13 @@ export default function ThreadList({
   initialAs = null,
   shopCasts = [],
   initialAsRows = null,
+  initialUnread = null,
+  locked = false,
 }: Props) {
   const pv = presenceView(showPresence);
   const [rows, setRows] = useState(initial);
+  const [unreadBy, setUnreadBy] = useState(initialUnread);
+  const hasCasts = shopCasts.length > 0;
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "unread">("all");
   const [as, setAs] = useState<string>(initialAs ?? "");
@@ -105,8 +115,12 @@ export default function ThreadList({
       // 送信は threads を2回更新する（既読・最後の一言）。まとめて1回だけ読む
       timer = setTimeout(async () => {
         timer = null;
-        const { data } = await supabase.rpc("my_threads");
-        if (!disposed && Array.isArray(data)) setRows(data.map(toThreadRow));
+        if (!locked) {
+          const [list, counts] = await Promise.all([supabase.rpc("my_threads"), hasCasts ? supabase.rpc("my_unread_by_owner") : null]);
+          if (disposed) return;
+          if (Array.isArray(list.data)) setRows(list.data.map(toThreadRow));
+          if (Array.isArray(counts?.data)) setUnreadBy(counts.data);
+        }
         // キャストで絞っていれば、同じ道で p_as を付けて読み直す
         const castAs = castAsRef.current;
         if (!disposed && castAs) await fetchCast(castAs, true);
@@ -135,7 +149,7 @@ export default function ThreadList({
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [fetchCast]);
+  }, [fetchCast, locked, hasCasts]);
 
   // 開いている会話は、その画面で既読にするので未読0として出す
   const view = useMemo(() => openAdjusted(rows, activeId, negoOn), [rows, activeId, negoOn]);
@@ -149,13 +163,19 @@ export default function ThreadList({
   const castIds = useMemo(() => new Set(casts.map(([id]) => id)), [casts]);
   // 切り替えの札（ほかの店舗の画面と同じ部品）。未読はメッセージの数を足す
   const switchItems = useMemo((): CastSwitchItem[] => {
-    const n = (id: string | null) => view.reduce((sum, r) => ((r.asName ? r.asId : null) === id ? sum + r.unread : sum), 0);
+    const open = rows.find((r) => r.threadId === activeId);
+    const n = (id: string | null) => {
+      if (!unreadBy) return view.reduce((sum, r) => ((r.asName ? r.asId : null) === id ? sum + r.unread : sum), 0);
+      const all = unreadBy.reduce((sum, r) => ((castIds.has(r.as_id) ? r.as_id : null) === id ? sum + r.unread : sum), 0);
+      // 開いている会話の分は、もう読んだ物として引く
+      return Math.max(0, all - (open && (open.asName ? open.asId : null) === id ? open.unread : 0));
+    };
     return [
       { key: "", name: "すべて", icon: null },
       { key: AS_OWN, name: "店舗", icon: null, badge: n(null) },
       ...casts.map(([id, c]) => ({ key: id, name: c.name, icon: c.icon, badge: n(id) })),
     ];
-  }, [casts, view]);
+  }, [casts, castIds, view, rows, activeId, unreadBy]);
   const picked = threadsByAs(view, as, castIds);
   // 絞る先（いま選んでいるキャスト。すべて・店舗あては null）。はじめの値で決め打ちにしない
   const castTarget = castTargetOf(picked.as);
@@ -202,7 +222,7 @@ export default function ThreadList({
           <input type="search" placeholder="会話を検索..." aria-label="会話を検索" value={query} maxLength={50} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
-      {casts.length > 0 && <CastSwitch items={switchItems} active={picked.as} onPick={setAs} many={3} />}
+      {!locked && casts.length > 0 && <CastSwitch items={switchItems} active={picked.as} onPick={setAs} many={3} />}
       <div className="thread-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "all"} className={`tt${tab === "all" ? " active" : ""}`} onClick={() => setTab("all")}>
           すべて

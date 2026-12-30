@@ -145,6 +145,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   const muted = isSeller ? t.seller_muted : t.buyer_muted;
   const threads = (threadsRes.data ?? []).map(toThreadRow);
   const shopCasts = character ? [{ id: character.id, name: character.nickname, icon: avatarImage(character.avatar_path) }] : await threadListCasts(viewer);
+  const unreadRes = !character && shopCasts.length > 0 ? await supabase.rpc("my_unread_by_owner") : null;
   const empty = listEmpty(character ? "seller" : viewer.role);
 
   // 送れないときの理由（DB でも断られるが、先に分かる物は欄の代わりに案内を出す）
@@ -202,6 +203,8 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
             shopCasts={shopCasts}
             initialAs={character?.id}
             initialAsRows={character ? threads : null}
+            initialUnread={unreadRes?.data ?? null}
+            locked={!!character}
           />
 
           <main className="chat-main">

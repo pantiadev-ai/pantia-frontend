@@ -40,7 +40,10 @@ export default async function AdminReactionsPage({ searchParams }: PageProps<"/a
   const page = pageOf(sp);
   const service = createServiceClient();
   const [chars, unreadBy] = await Promise.all([characters(service), characterReactionUnread(me.id)]);
-  const owner = chars.find((c) => c.id === param(sp, "owner", 36))?.id ?? "";
+  const asked = param(sp, "owner", 36).toLowerCase();
+  const owner = chars.find((c) => c.id === asked)?.id ?? "";
+  // 絞る相手を確かめられないときは、全キャラの分を既読にしない
+  const sure = asked === "" || owner !== "";
   const { data, error } = await service.rpc("admin_reactions", {
     p_admin: me.id,
     p_owner: owner || undefined,
@@ -77,7 +80,7 @@ export default async function AdminReactionsPage({ searchParams }: PageProps<"/a
         ) : (
           <>
             <ReactionList rows={list} now={now()} ownerLabel={(r) => displayName(r.owner_name)} />
-            <MarkReactionsSeen admin owner={owner || null} before={list[0]!.latest_at} />
+            {sure ? <MarkReactionsSeen admin owner={owner || null} before={list[0]!.latest_at} /> : null}
           </>
         )}
         {page > 1 || hasNext ? (

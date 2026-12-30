@@ -9,6 +9,7 @@ import MyItemRow, { MY_LISTING_COLUMNS, type MyListing } from "@/components/mypa
 import ProfileForm, { type ProfileInitial } from "@/components/mypage/ProfileForm";
 import PostVideo from "@/components/posts/PostVideo";
 import { listTime, toThreadRow } from "@/components/chat/view";
+import { rangeOf } from "@/lib/admin";
 import { dateTimeJst, orderNo, yen } from "@/lib/format";
 import { characterHref, type OperatedCharacter } from "@/lib/operated-character";
 import { avatarImage, postImage, postVideo } from "@/lib/storage";
@@ -16,7 +17,7 @@ import { createClient } from "@/lib/supabase/server";
 import ActionButton from "./ActionButton";
 import { orderBadge } from "./badges";
 import CharacterPostComposer from "./CharacterPostComposer";
-import { Badge, Card, Empty } from "./parts";
+import { Badge, Card, Empty, Pager } from "./parts";
 
 const LIST_LIMIT = 100;
 const POST_LIMIT = 30;
@@ -172,16 +173,23 @@ export async function CharacterTweets({ c }: Props) {
   );
 }
 
-export async function CharacterOrders({ c }: Props) {
+/** list: どちらの表の page か（open＝対応中、done＝発送済み・終わった注文） */
+export async function CharacterOrders({ c, list, page }: Props & { list: "open" | "done"; page: number }) {
   const supabase = await createClient();
-  const base = () => supabase.from("orders").select("id, order_no, title, category, total, status, created_at").eq("seller_id", c.id);
+  const base = () => supabase.from("orders").select("id, order_no, title, category, total, status, created_at", { count: "exact" }).eq("seller_id", c.id);
+  const openPage = list === "open" ? page : 1;
+  const donePage = list === "done" ? page : 1;
   const [open, rest] = await Promise.all([
     // 対応中（発送がまだ）は古い順。待たせている注文を上に出す
-    base().in("status", ["paid", "preparing"]).order("created_at", { ascending: true }).limit(ORDER_LIMIT),
-    base().not("status", "in", "(paid,preparing,pending)").order("created_at", { ascending: false }).limit(ORDER_LIMIT),
+    base().in("status", ["paid", "preparing"]).order("created_at", { ascending: true }).order("id").range(...rangeOf(openPage, ORDER_LIMIT)),
+    base().not("status", "in", "(paid,preparing,pending)").order("created_at", { ascending: false }).order("id").range(...rangeOf(donePage, ORDER_LIMIT)),
   ]);
   if (open.error) console.error("[admin] character orders", open.error.code);
   if (rest.error) console.error("[admin] character orders", rest.error.code);
+  const pager = (key: "open" | "done", at: number, total: number | null) =>
+    at > 1 || (total ?? 0) > ORDER_LIMIT ? (
+      <Pager base={characterHref(c.id)} q={{ tab: "orders", list: key }} page={at} total={total ?? 0} size={ORDER_LIMIT} />
+    ) : null;
   const table = (rows: NonNullable<typeof open.data>, act: string) => (
     <div className="adm-scroll">
       <table>
@@ -223,11 +231,12 @@ export async function CharacterOrders({ c }: Props) {
     <>
       <Card icon="🚚" tone="yellow" title="対応中の注文">
         {open.error ? <Empty>{UNREAD}</Empty> : open.data.length === 0 ? <Empty>対応中の注文はありません。</Empty> : table(open.data, "発送・取り消し")}
+        {pager("open", openPage, open.count)}
         <p className="adm-hint">開くと、お届け先（代理配送なら運営の送り先）と、発送の準備・発送・取り消しの操作が出ます。支払い待ちの注文は出しません。</p>
       </Card>
       <Card icon="🧾" tone="blue" title="発送済み・終わった注文">
         {rest.error ? <Empty>{UNREAD}</Empty> : rest.data.length === 0 ? <Empty>まだありません。</Empty> : table(rest.data, "開く")}
-        {(rest.data ?? []).length >= ORDER_LIMIT && <p className="adm-hint">新しい {ORDER_LIMIT} 件まで出しています。</p>}
+        {pager("done", donePage, rest.count)}
       </Card>
     </>
   );

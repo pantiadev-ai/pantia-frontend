@@ -38,6 +38,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const shopCasts = await threadListCasts(viewer);
   // 店のキャストで絞って開いたときは、そのキャストの会話を DB の側で絞って読む（店全体の新しい200件で切られないように）
   const asCast = initialAs && shopCasts.some((c) => c.id === initialAs) ? initialAs : null;
+  const unreadRes = shopCasts.length > 0 ? await supabase.rpc("my_unread_by_owner") : null;
   const asRes = asCast ? await supabase.rpc("my_threads", { p_as: asCast }) : null;
   if (asRes?.error) console.error("[messages] my_threads as", asRes.error.code);
   const initialAsRows = asRes && !asRes.error ? (asRes.data ?? []).map(toThreadRow) : null;
@@ -55,6 +56,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
           initialAs={initialAs}
           shopCasts={shopCasts}
           initialAsRows={initialAsRows}
+          initialUnread={unreadRes?.data ?? null}
         />
         <main className="chat-main chat-placeholder">
           <div className="chat-placeholder-icon" aria-hidden="true">

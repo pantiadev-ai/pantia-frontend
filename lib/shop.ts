@@ -89,13 +89,16 @@ export type ShopCast = {
   publishedCount: number;
 };
 
-/** 自分の店のキャラ（承認済みの店だけ。ほかは空） */
-export const getShopCasts = cache(async (): Promise<ShopCast[]> => {
+/** 自分の店のキャスト（承認済みの店だけ。ほかは空）。読めなかったら空にする（名前や絞る欄に使う所） */
+export const getShopCasts = cache(async (): Promise<ShopCast[]> => (await readShopCasts()) ?? []);
+
+/** 同じ一覧。読めなかったときは null（「0人」と取り違えると、キャストの注文や売上が黙って消える所で使う） */
+export const readShopCasts = cache(async (): Promise<ShopCast[] | null> => {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("shop_casts_list");
   if (error) {
     console.error("[shop] shop_casts_list", error.code);
-    return [];
+    return null;
   }
   return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),

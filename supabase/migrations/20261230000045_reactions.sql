@@ -50,7 +50,7 @@ create index if not exists reactions_listing_idx on public.reactions (listing_id
 -- 画面の利用者は直に読めず、書けない（下の関数だけ。RLS の方針も作らない＝0件）
 alter table public.reactions enable row level security;
 revoke all on public.reactions from public, anon, authenticated;
-revoke insert, update, delete, truncate on public.reactions from service_role;
+revoke all on public.reactions from service_role;
 
 -- -----------------------------------------------------------------------------
 -- 2. 行を作る・取り消す
@@ -223,7 +223,9 @@ as $$
   )
   select g.kind, g.owner_id, o.nickname, g.post_id, g.listing_id,
          left(coalesce(po.body, l.title, ''), 60),
-         a.public_name, case when a.role = 'seller' and public.seller_is_public(a.id) then a.id end,
+         -- 停止中・退会・公開していない出品者の名前は出さない（画面では「退会したユーザー」）
+         case when a.status = 'active' and (a.role <> 'seller' or public.seller_is_public(a.id)) then a.public_name end,
+         case when a.role = 'seller' and public.seller_is_public(a.id) then a.id end,
          g.people, g.unread, g.note, g.latest_at
   from g
   join public.profiles o on o.id = g.owner_id

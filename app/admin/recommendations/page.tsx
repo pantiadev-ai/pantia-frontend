@@ -5,26 +5,27 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import AdminShell from "@/components/admin/AdminShell";
-import { Card, Empty, FilterBar, Tabs } from "@/components/admin/parts";
+import { Card, Empty, FilterBar, Pager, Tabs } from "@/components/admin/parts";
 import type { RankKind } from "@/components/admin/RankingPin";
 import { RecommendButton } from "@/components/admin/Recommend";
-import { param, pick, requireAdminPage } from "@/lib/admin";
+import { pageOf, param, pick, rangeOf, requireAdminPage } from "@/lib/admin";
 import { RANK_KINDS, rankRows, searchTargets, targetsOf } from "@/lib/admin-ranking";
-import { dateJst, num } from "@/lib/format";
+import { dateJst } from "@/lib/format";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const metadata: Metadata = { title: "おすすめ" };
 
 /** 公開のランキングに出る件数（app/ranking/page.tsx と同じ） */
 const RANK_LIMIT = 50;
-/** 一覧に出す上限（新しい順） */
-const LIST_LIMIT = 200;
+/** 1ページに出す件数（新しい順） */
+const LIST_SIZE = 50;
 
 export default async function AdminRecommendationsPage({ searchParams }: PageProps<"/admin/recommendations">) {
   await requireAdminPage();
   const sp = await searchParams;
   const kind: RankKind = pick(param(sp, "tab", 12), RANK_KINDS, "sellers");
   const q = param(sp, "q", 50);
+  const page = pageOf(sp);
   const service = createServiceClient();
 
   const [listRes, rank, found] = await Promise.all([
@@ -34,7 +35,7 @@ export default async function AdminRecommendationsPage({ searchParams }: PagePro
       .eq("kind", kind)
       .order("created_at", { ascending: false })
       .order("target_id")
-      .limit(LIST_LIMIT),
+      .range(...rangeOf(page, LIST_SIZE)),
     rankRows(service, kind, RANK_LIMIT),
     searchTargets(service, kind, q),
   ]);
@@ -133,13 +134,11 @@ export default async function AdminRecommendationsPage({ searchParams }: PagePro
                 </tbody>
               </table>
             </div>
-            {total > list.length ? (
-              <p className="adm-hint" style={{ padding: "0 16px 14px" }}>
-                新しい{num(list.length)}件を出しています（全部で{num(total)}件）。残りは下で探すと外せます。
-              </p>
-            ) : null}
           </>
         )}
+        {page > 1 || total > LIST_SIZE ? (
+          <Pager base="/admin/recommendations" q={{ tab: kind === "listings" ? kind : "", q }} page={page} total={total} size={LIST_SIZE} />
+        ) : null}
       </div>
 
       <div className="table-card">

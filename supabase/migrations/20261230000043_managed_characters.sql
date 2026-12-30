@@ -158,6 +158,38 @@ $$;
 revoke all on function public.my_threads(uuid) from public, anon;
 grant execute on function public.my_threads(uuid) to authenticated;
 
+-- 未読の数（だれあてか。自分とキャスト）。一覧の200件で切らずに全部の会話を数える
+create or replace function public.my_unread_by_owner()
+returns table (as_id uuid, unread integer)
+language sql
+stable
+set search_path = ''
+as $$
+  select s.me, count(*)::integer
+  from public.threads t
+  cross join lateral (
+    select t.buyer_id = (select auth.uid()) as as_buyer,
+           case when t.buyer_id = (select auth.uid()) then t.buyer_id else t.seller_id end as me
+  ) s
+  join public.messages m on m.thread_id = t.id and m.status = 'visible' and m.sender_id is distinct from s.me
+    and m.created_at > coalesce(case when s.as_buyer then t.buyer_last_read_at else t.seller_last_read_at end, '-infinity'::timestamptz)
+  where t.seller_id in (select public.own_ids()) or t.buyer_id = (select auth.uid())
+  group by s.me;
+$$;
+revoke all on function public.my_unread_by_owner() from public, anon;
+grant execute on function public.my_unread_by_owner() to authenticated;
+
+create or replace function public.my_unread_messages()
+returns integer
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce(sum(unread), 0)::integer from public.my_unread_by_owner();
+$$;
+revoke all on function public.my_unread_messages() from public, anon;
+grant execute on function public.my_unread_messages() to authenticated;
+
 -- -----------------------------------------------------------------------------
 -- 4. メールアドレスの無いキャラを作る・外さない
 -- -----------------------------------------------------------------------------

@@ -109,10 +109,15 @@ begin
   perform pg_temp.run(s2, 'authenticated', format('insert into public.follows (seller_id) values (%L)', s1));
   perform pg_temp.eq('B05 出品者がフォローしたら、名前とプロフィールの id が出る', s1, 'authenticated',
     'select actor_name || ''/'' || actor_seller::text from public.my_reactions() where actor_seller is not null', 'もも/' || s2::text);
+  update public.profiles set status = 'suspended' where id = s2;
+  perform pg_temp.eq('B05b 停止中の出品者は、名前もプロフィールの id も出さない', s1, 'authenticated',
+    'select count(*)::text from public.my_reactions() where actor_seller is not null or actor_name = ''もも''', '0');
+  update public.profiles set status = 'active' where id = s2;
   perform pg_temp.eq('B06 未読の数', s1, 'authenticated', 'select sum(unread)::text from public.my_reactions_unread()', '7');
 
   -- 権限
   perform pg_temp.ng('C01 表は直に読めない', s1, 'authenticated', 'select count(*)::text from public.reactions', 'permission denied');
+  perform pg_temp.ng('C01b サーバーの権限でも表は直に読めない', null, 'service_role', 'select count(*)::text from public.reactions', 'permission denied');
   perform pg_temp.ng('C02 表に直に書けない', s1, 'authenticated', format('insert into public.reactions (owner_id, actor_id, kind) values (%L, %L, ''follow'')', s2, s1), 'permission denied');
   perform pg_temp.eq('C03 他人には出ない', s2, 'authenticated', 'select count(*)::text from public.my_reactions()', '0');
   perform pg_temp.eq('C04 他人の id で絞っても0件', s2, 'authenticated', format('select count(*)::text from public.my_reactions(%L)', s1), '0');

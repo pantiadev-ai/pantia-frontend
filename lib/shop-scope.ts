@@ -5,7 +5,7 @@ import "server-only";
 import type { CastSwitchItem } from "@/components/shop/CastSwitch";
 import type { Viewer } from "@/lib/auth";
 import { displayName } from "@/lib/format";
-import { getMyShop, getShopCasts, type MyShop, type ShopCast } from "@/lib/shop";
+import { getMyShop, readShopCasts, type MyShop, type ShopCast } from "@/lib/shop";
 import { CAST_OWN, pickCast } from "@/lib/shop-labels";
 import { avatarImage } from "@/lib/storage";
 
@@ -34,7 +34,9 @@ export async function getShopScope(viewer: Pick<Viewer, "id" | "role">, param: u
   if (viewer.role !== "seller") return null;
   const shop = await getMyShop();
   if (!shop?.ok) return null;
-  const casts = await getShopCasts();
+  const casts = await readShopCasts();
+  // 0人と取り違えて店舗自身の分だけを出さない（エラーの画面で読み直してもらう）
+  if (!casts) throw new Error("店舗のキャストを読めませんでした");
   const pick = pickCast(param, casts.map((c) => c.id));
   const byId = new Map(casts.map((c) => [c.id, castFace(c)]));
   return {
