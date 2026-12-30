@@ -41,11 +41,12 @@ export async function applyShop(input: unknown): Promise<ActionResult> {
     const supabase = await createClient();
     const { error } = await supabase.rpc("shop_apply", {
       p_name: d.name,
-      p_rep: d.repName,
+      // 代表者名と振込先の名義は申込みで聞かない（0046。空なら、前に入れた値が残る）
+      p_rep: "",
       p_address: d.address,
       p_phone: d.phone,
       p_email: d.email,
-      p_payee: d.payeeName,
+      p_payee: "",
     });
     if (error && dbCode(error) === "bad_state") {
       throw new ActionError("もう申し込んでいるか、承認済みです。画面を読み込み直してください。");

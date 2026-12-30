@@ -1,5 +1,5 @@
-/* 店舗の詳細（管理画面・店舗プラン・0037）。申込みの内容・キャラの一覧（確認の記録つき）と、承認・お断り・取り消し・
-   キャラの上限・ログインのメール・パスワードのリンク・情報の修正。ログインのメールはこの1店ぶんだけ Auth から読む（一覧には出さない）。 */
+/* 店舗の詳細（管理画面・店舗プラン・0037）。申込みの内容・キャストの一覧（確認の記録つき）と、承認・お断り・取り消し・
+   キャストの上限・ログインのメール・パスワードのリンク・情報の修正。ログインのメールはこの1店ぶんだけ Auth から読む（一覧には出さない）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -15,6 +15,9 @@ import { castLimitText, checkMethodLabel } from "@/lib/shop-rules";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const metadata: Metadata = { title: "店舗の詳細" };
+
+/** 代表者名は登録で聞かない（0046）。表記に載せるときだけ、下の「店舗の情報を直す」で入れる */
+const NO_REP = "代表者名が未登録です（特商法の表記に載せるときは、下の「店舗の情報を直す」で入れられます）";
 
 export default async function AdminShopDetailPage({ params }: PageProps<"/admin/shops/[id]">) {
   await requireAdminPage();
@@ -61,12 +64,12 @@ export default async function AdminShopDetailPage({ params }: PageProps<"/admin/
             ["アカウント", <Link key="u" href={`/admin/users/${id}`} className="adm-link">{p.nickname || "（名前なし）"}</Link>],
             ["ログインのメール", loginEmail ?? "読めませんでした"],
             ["ログイン", neverSignedIn ? "まだ一度もしていません" : dateTimeJst(user?.last_sign_in_at ?? null)],
-            ["キャラ", castLimitText(active, s.cast_limit)],
-            ["代表者", s.rep_name],
+            ["キャスト", castLimitText(active, s.cast_limit)],
+            ["代表者", s.rep_name || NO_REP],
             ["所在地", s.address],
             ["電話番号", `${s.phone}（表記に${s.legal_phone_public ? "出す" : "出さない"}）`],
             ["連絡先のメール", s.email],
-            ["振込先の名義", s.payee_name],
+            ["振込先の名義", s.payee_name || "未登録（店舗が登録した口座の名義で振り込みます）"],
             ["運営のメモ", s.review_note ?? "—"],
           ]}
         />
@@ -88,16 +91,16 @@ export default async function AdminShopDetailPage({ params }: PageProps<"/admin/
 
       <div className="table-card">
         <div className="table-toolbar">
-          <b>キャラ（{casts.length}人・退会を含む）</b>
+          <b>キャスト（{casts.length}人・退会を含む）</b>
         </div>
         {casts.length === 0 ? (
-          <Empty>まだキャラはいません。店舗が管理画面から登録します。</Empty>
+          <Empty>まだキャストはいません。店舗が管理画面から登録します。</Empty>
         ) : (
           <div className="adm-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>キャラ</th>
+                  <th>キャスト</th>
                   <th>確認の記録</th>
                   <th>KYC</th>
                   <th>ステータス</th>

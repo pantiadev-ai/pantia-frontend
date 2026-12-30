@@ -63,7 +63,7 @@ const LoginEmail = z
   .pipe(z.email({ error: "メールアドレスの形を確かめてください。" }));
 
 /** 店の情報を DB の名前にする */
-function infoJson(d: Partial<z.infer<z.ZodObject<typeof ShopInfoShape>>>) {
+function infoJson(d: z.infer<typeof ShopInfoPatchSchema>) {
   const out: Record<string, string> = {};
   if (d.name !== undefined) out.name = d.name;
   if (d.repName !== undefined) out.rep_name = d.repName;
@@ -107,7 +107,7 @@ export async function adminRevokeShop(shopId: unknown, reason: unknown): Promise
     const { error } = await createServiceClient().rpc("admin_revoke_shop", { p_admin: me.id, p_shop: id, p_reason: why });
     adminThrowDb(error);
     refresh(id);
-    return { ok: true, message: "承認を取り消しました。店舗はキャラを操作できず、キャラと商品は公開されません。" };
+    return { ok: true, message: "承認を取り消しました。店舗はキャストを操作できず、キャストと商品は公開されません。" };
   });
 }
 
@@ -117,10 +117,10 @@ export async function adminSetShopLimit(shopId: unknown, castLimit: unknown): Pr
     const id = parse(Id, shopId);
     const n = parse(Limit, castLimit);
     const { error } = await createServiceClient().rpc("admin_set_shop_limit", { p_admin: me.id, p_shop: id, p_limit: n });
-    if (error && dbCode(error) === "bad_state") throw new ActionError("今のキャラの数より少ない上限にはできません。");
+    if (error && dbCode(error) === "bad_state") throw new ActionError("今のキャストの数より少ない上限にはできません。");
     adminThrowDb(error);
     refresh(id);
-    return { ok: true, message: `キャラの上限を${n}人にしました。` };
+    return { ok: true, message: `キャストの上限を${n}人にしました。` };
   });
 }
 

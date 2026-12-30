@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import {
   CHECK_METHODS,
   ShopApplySchema,
+  ShopInfoPatchSchema,
+  ShopInfoShape,
   CastCreateSchema,
   castEmail,
   castLimitText,
@@ -18,11 +20,9 @@ import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE, shopNavOff } from "..
 
 const apply = {
   name: "テスト店",
-  repName: "代表 太郎",
   address: "東京都千代田区1-1",
   phone: "03-1234-5678",
   email: "Shop@Example.test",
-  payeeName: "テストテン",
   agree: true,
 };
 
@@ -47,6 +47,17 @@ test("申込みの形: 店名が空・電話が短い・特商法への同意が
   assert.equal(ShopApplySchema.safeParse({ ...apply, agree: false }).success, false);
   assert.equal(ShopApplySchema.safeParse({ ...apply, name: "あ".repeat(61) }).success, false);
   assert.equal(ShopApplySchema.safeParse({ ...apply, address: "a\u0007b" }).success, false);
+});
+
+test("店舗の登録では、代表者名と振込先の名義を聞かない。運営の修正でだけ入れられ、空にも戻せる（0046）", () => {
+  const r = ShopApplySchema.safeParse(apply);
+  assert.equal(r.success, true);
+  assert.equal("repName" in ShopInfoShape, false);
+  assert.equal("payeeName" in ShopInfoShape, false);
+  assert.deepEqual(ShopInfoPatchSchema.parse({ repName: " 代表 太郎 ", payeeName: "" }), { repName: "代表 太郎", payeeName: "" });
+  assert.equal(ShopInfoPatchSchema.safeParse({ repName: "あ".repeat(41) }).success, false);
+  assert.equal(ShopInfoPatchSchema.safeParse({ payeeName: "a\u0007b" }).success, false);
+  assert.equal(ShopInfoPatchSchema.safeParse({ name: "" }).success, false);
 });
 
 test("キャラの作成: 18歳以上と本人の確認を店舗が済ませたことが必須", () => {

@@ -69,7 +69,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 - 上限: trigger shop_casts_limit が店の行を for update で鍵にして、退会していないキャラの数が上限に達していれば止める（pantia:cast_limit）。上限は 1〜10（既定5。社長の決め: 店舗は5人まで・運営のテストは10人まで）。鍵を取ったあとに店の状態（承認済み・is_shop・利用中）も見直し、違えば断る（pantia:shop_not_approved。キャラを作っている最中に取り消しが入っても、取り消した店に入れない）。店舗の画面は my_shop の shop_ok で分け、状態と印が食い違っても押せない画面にしない
 - 公開: 店のキャラは shop_ok のときだけ seller_is_public（取り消すとキャラと商品は公開されない）。特商法の表記 shop_legal は承認済みの店だけ。電話は店が選んだときだけ出し、出さないときは「請求があれば遅滞なく開示」
 - メール: キャラ宛てのお知らせは claim_mail_batch が店のメールへ送る（キャラのメールは届かないダミー）
-- キャラのチャットは既定で OFF（店はキャラの会話を読めないため）。運営のキャラ（character_accounts）とは別の仕組みで、互いに印を付けられない（admin_mark_character・shop_create_cast が断る）
+- キャストのメッセージの受付は既定で ON（0046。0037 では店が会話を読めないので OFF だったが、0040 で店が読んで返事をできるようになった）。運営のキャラ（character_accounts）とは別の仕組みで、互いに印を付けられない（admin_mark_character・shop_create_cast が断る）
 - 止め（0037。第2段の 0040 で外した）: 店のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さなかった。DB の shop_cast_held() の1か所で決め、trigger（listings_shop_hold・posts_shop_hold・cart_items_shop_hold・favorites_shop_hold）が公開・つぶやき・カート・お気に入りを断り、seller_is_public も false にした。0040 で shop_cast_held を「使えない店（取り消し・退会・is_shop を外した）のキャラだけ true」にし、画面の lib/shop-labels.ts の SHOP_CAST_HOLD は false にした。取り消した店・退会した店のキャラは、プロフィールの行（profiles_read）・公開の出品者（seller_is_public）・出品の公開・つぶやき・カート・お気に入りのどれでも人前に出さない（再点検 #49）。trigger と式は残すので、また全部を止めるときはこの2つを替える
 - 本番の確かめ: post-deploy/05_postcheck.sql の 45
 
@@ -77,6 +77,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 
 - 注文を読む: orders_party_read と order_addresses_seller の出品者の印を acting_ids に。店は自分の店のキャラの注文だけを読む。お届け先は今の出品者と同じ範囲（代理配送でない・支払い済み〜発送済み）で、代理配送の注文では店にも見せない。出品者の額（seller_order_money）も acting_ids
 - 注文の操作: prepare_order・ship_order・prepare_shipment・ship_shipment・seller_cancel_order_run の出品者の確かめを acts_for に替え、出品者（キャラ）が利用中か（seller_active。画面から呼べない）も見る。中身（0030・0035 の箱の順・鍵・額の照らし合わせ）は替えない。店が操作したときは監査ログに actor＝店のユーザーで残す（shop.order_prepare・shop.order_ship。取り消しは order.seller_cancel の detail に出品者と via_shop）
+- 追跡番号なしの発送（0046）: ship_order・ship_shipment が追跡番号の空を許すのは、ship_tracking_optional（画面から呼べない。今の利用者が shop_ok の店で、出品者が自分の店のキャスト）が真のときだけ。店のアカウント自身の注文・ふつうの出品者・運営のキャラ・よその店・取り消した店は bad_tracking で断る。代理配送の到着（admin_proxy_arrived）は、番号が無ければ同じ発送の連絡（同じ shipped_at）の物だけをまとめる
 - 手数料: seller_fee_rate は、店そのものか、承認済み（shop_ok）の店のキャラなら shop_fee_rate。取り消した店のキャラは全体の率に戻る
 - 売上: shop_sales()（definer・shop_ok の店だけ・authenticated だけ）がキャラ別の残高・今月と通算の売上・取引中の数を返す。画面は /shop/sales
 - 入金: キャラと承認済みの店は request_payout を使えない（not_allowed。店がここで申請すると、キャラのマイナスの残高を飛ばして店の残高だけを引き出せるため。再点検 #49）。一括の申請には、申請の時の店名と振込先の名義を payouts.shop_name・shop_payee_name に残し（申請の鍵を取ったあとに店の行を for share で押さえ、承認済みをもう一度確かめて、その行の値を書く。鍵を待つ間の取り消し・申し込み直しの名義が紛れない）、運営の入金の画面はこの列で「店舗の一括の申請」と名義を出す（今の shops の行は、申し込み直しや取り消しで替わるため。列は画面の利用者に GRANT しない）。店は shop_request_payout(額) で、キャラの残高を店の台帳へまとめ（台帳の種類 shop_sweep。キャラに −、店に ＋。同じ申請の id を付ける）、店の振込先へ1件の申請にする。店とキャラごとに鍵（pantia.payout:<id>）を取り、口座・申請中・最低額・残高を確かめる。差し戻しは今の作りのまま店の残高へ戻る。運営の入金の画面は、店舗の一括の申請に「店舗（店名）・申込みの名義」を出す（振込先の名義を目で照らす）

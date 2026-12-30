@@ -60,11 +60,9 @@ test.describe("店舗プラン", () => {
     await expect(page).toHaveURL(/\/shop$/);
     await expect(page.getByRole("heading", { name: "店舗プランの申込み" })).toBeVisible();
     await page.getByLabel(/^店舗名/).fill(name);
-    await page.getByLabel(/^代表者名/).fill(SHOP_INFO.rep);
     await page.getByLabel(/^所在地/).fill(SHOP_INFO.address);
     await page.getByLabel(/^電話番号/).fill("03-0000-0000");
     await page.getByLabel(/^連絡先のメールアドレス/).fill(`shop-${rid()}@example.test`);
-    await page.getByLabel(/^振込先の名義/).fill(SHOP_INFO.payee);
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "店舗プランに申し込む" }).click();
     await expect(page.getByRole("heading", { name: "店舗プランの審査中です" })).toBeVisible();
@@ -109,7 +107,7 @@ test.describe("店舗プラン", () => {
       `select c.shop_id, c.checked_by, c.check_method, p.kyc_status, p.accept_messages
        from public.shop_casts c join public.profiles p on p.id = c.cast_id where c.cast_id = ${lit(castId)}`,
     );
-    expect(rec).toEqual({ shop_id: owner.id, checked_by: owner.id, check_method: "in_person_id", kyc_status: "approved", accept_messages: false });
+    expect(rec).toEqual({ shop_id: owner.id, checked_by: owner.id, check_method: "in_person_id", kyc_status: "approved", accept_messages: true });
 
     // 4. キャラとして出品する（写真はキャラのフォルダに入る）
     await page.getByRole("link", { name: "＋ このキャラで出品する" }).click();
@@ -167,10 +165,10 @@ test.describe("店舗プラン", () => {
     try {
       expect((await anon.request.get(`${BASE_URL}/sellers/${castId}`)).status()).toBe(200);
       expect((await anon.request.get(`${BASE_URL}/items/${listing.id}`)).status()).toBe(200);
-      // キャラへのメッセージは、ふつうの出品者と同じ出し方（作ったばかりのキャラは受付を止めている。店舗がキャラの画面で替える）
+      // キャラへのメッセージは、ふつうの出品者と同じ出し方（受付は作ったときから ON。0046。店舗がキャラの画面で替えられる）
       const ap = await anon.newPage();
       await ap.goto(`${BASE_URL}/sellers/${castId}`);
-      await expect(ap.getByRole("button", { name: "✉ メッセージは受け付けていません" })).toBeDisabled();
+      await expect(ap.getByRole("button", { name: "✉ メッセージは受け付けていません" })).toHaveCount(0);
       await expect(ap.getByText("店舗のキャラへのメッセージは、まだ使えません。", { exact: false })).toHaveCount(0);
     } finally {
       await anon.close();
@@ -208,8 +206,8 @@ test.describe("店舗プラン", () => {
     await expect(page.getByRole("button", { name: "メッセージ", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "発送の準備を始める" }).click();
     await expect(page.getByTestId("ship-step-1")).toContainText("済み");
+    // 配送方法の記録が無い注文なので配送会社だけ選ぶ（追跡番号の欄は店舗には出ない。0046）
     await page.getByLabel("配送会社").selectOption("japanpost");
-    await page.getByLabel("追跡番号").fill("E2E-54321");
     await page.getByRole("button", { name: "発送を連絡する" }).click();
     await expect.poll(async () => (await orderRow(orderId)).status).toBe("shipped");
     const logs = await sql<{ action: string; actor_id: string }>(

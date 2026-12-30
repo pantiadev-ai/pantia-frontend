@@ -26,9 +26,17 @@ test("替えられなかった記録は、赤で「替えられませんでし�
   assert.equal(r.text, "運営さんが店舗のログインのメールアドレスを替えようとしましたが、替えられませんでした");
 });
 
-test("店舗がキャラとして送ったメッセージの記録（止めた物はそう書く）", () => {
-  assert.equal(say("shop.message_send", { status: "visible" })?.text, "運営さんがキャラとしてメッセージを送りました");
-  assert.equal(say("shop.message_send", { status: "held" })?.text, "運営さんがキャラとしてメッセージを送りました（確認待ちで止まっています）");
+test("店舗がキャストとして送ったメッセージの記録（止めた物はそう書く）", () => {
+  assert.equal(say("shop.message_send", { status: "visible" })?.text, "運営さんがキャストとしてメッセージを送りました");
+  assert.equal(say("shop.message_send", { status: "held" })?.text, "運営さんがキャストとしてメッセージを送りました（確認待ちで止まっています）");
+});
+
+test("店の人はすべて「キャスト」と書く（運営のキャラと取り違えない）", () => {
+  for (const a of ["shop.limit", "shop.cast_create", "shop.cast_messages_on", "kyc.shop_confirm", "shop.listing_insert", "shop.post_delete", "shop.profile_update", "shop.order_ship"]) {
+    const t = say(a)?.text ?? "";
+    assert.match(t, /キャスト/, a);
+    assert.doesNotMatch(t, /キャラ/, a);
+  }
 });
 
 test("店舗プランの記録でなければ null", () => {
