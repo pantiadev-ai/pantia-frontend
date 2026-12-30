@@ -140,8 +140,8 @@ begin
   perform pg_temp.ng('P07h 運営のキャラ（character_accounts）は店のキャラにできない', null, 'service_role', pg_temp.mkcast_sql(app1, chara), 'bad_state');
   perform pg_temp.ok('P08 承認済みの店は、確認の記録をつけてキャラを作れる', null, 'service_role', pg_temp.mkcast_sql(app1, u, null, 'id_copy', ''));
   c1 := u;
-  perform pg_temp.eq('P08b キャラの KYC は approved・メッセージは既定で受け付けない', null, 'postgres',
-    format('select kyc_status || %L || accept_messages::text || %L || role from public.profiles where id = %L', '/', '/', c1), 'approved/false/seller');
+  perform pg_temp.eq('P08b キャラの KYC は approved・メッセージは既定で受け付ける（0046）', null, 'postgres',
+    format('select kyc_status || %L || accept_messages::text || %L || role from public.profiles where id = %L', '/', '/', c1), 'approved/true/seller');
   perform pg_temp.eq('P08c 確認の記録（方法・確かめた店舗のユーザー・日）', null, 'postgres',
     format('select check_method || %L || (checked_by = %L)::text || %L || (checked_on = (now() at time zone %L)::date)::text from public.shop_casts where cast_id = %L',
       '/', app1, '/', 'Asia/Tokyo', c1), 'id_copy/true/true');

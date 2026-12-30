@@ -46,7 +46,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sellerMoneyFor, withSellerMoney } from "@/lib/seller-money";
 import { characterHref } from "@/lib/operated-character";
-import { getOperableIds } from "@/lib/shop";
+import { getOperableIds, getShopCasts } from "@/lib/shop";
 
 export const metadata: Metadata = { title: "注文の詳細", robots: { index: false } };
 
@@ -74,8 +74,10 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
   const isBuyer = order.buyer_id === viewer.id;
   // 自分が買った注文は、いつも購入者として見る
   const isSeller = !isBuyer && !!order.seller_id && sellers.has(order.seller_id);
-  // 店舗が店のキャラの注文を、または管理者が運営のキャラの注文を開いている
+  // 店舗が店のキャストの注文を、または管理者が運営のキャラの注文を開いている
   const actAs = isSeller && order.seller_id && order.seller_id !== viewer.id ? order.seller_id : null;
+  // その注文が自分の店のキャストの物か（追跡番号なしで発送を連絡できるのはこのときだけ。DB の ship_tracking_optional と同じ。0046）
+  const shopCast = !!actAs && (await getShopCasts()).some((c) => c.id === actAs);
   // 管理者も、運営のキャラでない注文は RLS で見えない。念のため当事者以外は 404
   if (!isBuyer && !isSeller) notFound();
   // 出品者が入金前の注文を開いたとき（振込の「入金待ち」のお知らせから来る）。金額とオプションだけを見せる
@@ -134,6 +136,8 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
 
   // 画像・動画は発送もお届け先も無い（取引のメッセージで渡す。0042）
   const media = isMedia(order.category);
+  // 店舗が追跡番号なしで発送を連絡した注文（0046）。代理配送の購入者には、運営からの再発送の追跡番号を別の欄で出すので何も書かない
+  const noTracking = !media && !!order.shipped_at && !order.tracking_no && !(isBuyer && order.anonymous);
   const st = ORDER_STATUS[order.status];
   const otherName = otherId ? (isBuyer ? displayName(names.get(otherId)) : maskName(names.get(otherId))) : "退会したユーザー";
   const img = listingImage(order.image_path);
@@ -251,6 +255,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                       {dateTimeJst(order.shipped_at)}
                       {order.carrier && `　${labelOf(CARRIERS, order.carrier)}`}
                       {order.tracking_no && `　追跡番号 ${order.tracking_no}`}
+                      {noTracking && (isBuyer ? "　追跡番号は出品した店舗が管理しています。届かないときは、メッセージでお問い合わせください。" : "　追跡番号は店舗で管理")}
                     </dd>
                   </>
                 )}
@@ -278,6 +283,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                 media={media}
                 status={order.status}
                 defaultCarrier={ship?.carrier}
+                shopCast={shopCast}
                 boxOthers={boxOthers}
                 cancelNote={cancelPlan.note}
                 cancelBlocked={cancelPlan.blocked}

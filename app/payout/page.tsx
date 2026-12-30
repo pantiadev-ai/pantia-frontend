@@ -133,7 +133,9 @@ export default async function PayoutPage() {
         {asShop && (
           <p className="mp-hint" data-testid="shop-payout-note">
             店舗のキャラの売上（{yen(castBalance)}）を含めた額です。申請すると、キャラの売上を店舗にまとめて、店舗の口座へ一括で振り込みます。
-            振込先は、申込みの振込先の名義（{shop?.payeeName}）の口座を登録してください。
+            {shop?.payeeName
+              ? `振込先は、申込みの振込先の名義（${shop.payeeName}）の口座を登録してください。`
+              : "振込先は、店舗の名義か代表者の名義の口座を登録してください。"}
             キャラごとの売上は<Link href="/shop/sales">店舗の売上</Link>で確かめられます。
           </p>
         )}

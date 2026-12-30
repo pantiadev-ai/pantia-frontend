@@ -1114,4 +1114,18 @@ select 51, 'おすすめ（recommendations）と、公開のランキングに�
                   where adm.ord > p.position or (adm.x ->> 'pinned') is distinct from 'true') as c
          $q$, false, true, '')))[1]::text, '1') <> '0' then 'NG'
        else 'OK' end, ''
+union all
+select 54, '店舗の発送の連絡（追跡番号なし）・登録の項目・受付の既定（0046）',
+  case when to_regprocedure('public.ship_tracking_optional(uuid)') is null then 'NG'
+       when has_function_privilege('authenticated', to_regprocedure('public.ship_tracking_optional(uuid)'), 'EXECUTE')
+         or has_function_privilege('anon', to_regprocedure('public.ship_tracking_optional(uuid)'), 'EXECUTE')
+         or not (select prosecdef from pg_proc where oid = to_regprocedure('public.ship_tracking_optional(uuid)'))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) not like '%ship_tracking_optional(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_shipment(uuid,text,text)')) not like '%ship_tracking_optional(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)')) not like '%o.shipped_at is not distinct from v_o.shipped_at%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_create_cast(uuid,uuid,date,text,text)')) not like '%accept_messages = true%'
+         or (select count(*) from pg_constraint c where c.conrelid = 'public.shops'::regclass and c.convalidated
+               and c.conname in ('shops_rep_name_check', 'shops_payee_name_check') and pg_get_constraintdef(c.oid) not like '%>= 1%') <> 2 then 'NG'
+       else 'OK' end,
+  '受付を ON にしたキャスト: ' || (select count(*)::text from public.audit_logs where action = 'shop.cast_messages_on') || ' 人'
 order by no;

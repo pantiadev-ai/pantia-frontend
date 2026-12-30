@@ -47,20 +47,18 @@ export default async function ShopPage() {
         )}
         <div style={CARD}>
           <ul className="mp-hint" style={{ margin: "0 0 14px", paddingLeft: 18, lineHeight: 1.9 }}>
-            <li>店舗プランは、1つのアカウントで複数のキャラ（キャスト）を持ち、スタッフが代わりに出品・つぶやきをする仕組みです。</li>
+            <li>店舗プランは、1つのアカウントで複数のキャストを持ち、スタッフが代わりに出品・つぶやきをする仕組みです。</li>
             <li>売上は店舗でまとめ、店舗が指定した口座へ一括で振り込みます。</li>
             <li>キャストの年齢と本人の確認は、登録の前に店舗が行います（パンティアは個別に確認しません）。</li>
-            <li>申込みのあと、運営が審査します。承認されると、この画面からキャラを登録できます。</li>
+            <li>申込みのあと、運営が審査します。承認されると、この画面からキャストを登録できます。</li>
           </ul>
           <ShopApplyForm
             again={!!shop}
             initial={{
               name: shop?.name ?? "",
-              repName: shop?.repName ?? "",
               address: shop?.address ?? "",
               phone: shop?.phone ?? "",
               email: shop?.email ?? "",
-              payeeName: shop?.payeeName ?? "",
             }}
           />
         </div>
@@ -83,10 +81,12 @@ export default async function ShopPage() {
           <dl className="mp-hint" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 14px", margin: 0 }}>
             <dt>店舗名</dt>
             <dd style={{ margin: 0 }}>{shop.name}</dd>
-            <dt>代表者名</dt>
-            <dd style={{ margin: 0 }}>{shop.repName}</dd>
-            <dt>振込先の名義</dt>
-            <dd style={{ margin: 0 }}>{shop.payeeName}</dd>
+            <dt>所在地</dt>
+            <dd style={{ margin: 0 }}>{shop.address}</dd>
+            <dt>電話番号</dt>
+            <dd style={{ margin: 0 }}>{shop.phone}</dd>
+            <dt>メール</dt>
+            <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{shop.email}</dd>
           </dl>
         </div>
       </MypageShell>

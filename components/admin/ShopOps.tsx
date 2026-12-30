@@ -1,6 +1,6 @@
 "use client";
 /* 店舗の詳細（/admin/shops/<id>）の操作のボタン。押すと確認の窓 → 入力（理由・人数・メール）→ 実行。
-   承認・却下・取り消し・キャラの上限・ログインのメールアドレス・パスワードのリンク・店舗の情報の修正（店舗プラン・0037）。
+   承認・却下・取り消し・キャストの上限・ログインのメールアドレス・パスワードのリンク・店舗の情報の修正（店舗プラン・0037）。
    対象の id はここでは確かめず、server action（zod）と DB（assert_admin・状態の確かめ）が確かめる。 */
 import { useCallback, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -25,7 +25,7 @@ const SPEC: Record<ShopOp, { label: string; title: string; body: string; input: 
   approve: {
     label: "承認する",
     title: "この店舗を承認しますか？",
-    body: "承認すると、店舗の管理画面（キャラの登録・代理の出品とつぶやき）が使えるようになります。\n購入者のアカウントで申し込んだ人は出品者になり、アカウントの呼び名が出品者として公開されます（取引中の購入があると承認できません）。\n販売手数料は店舗の率になります。\nアクティビティログに残ります。",
+    body: "承認すると、店舗の管理画面（キャストの登録・代理の出品とつぶやき）が使えるようになります。\n購入者のアカウントで申し込んだ人は出品者になり、アカウントの呼び名が出品者として公開されます（取引中の購入があると承認できません）。\n販売手数料は店舗の率になります。\nアクティビティログに残ります。",
     input: "none",
     confirm: "承認する",
     tone: "approve",
@@ -43,7 +43,7 @@ const SPEC: Record<ShopOp, { label: string; title: string; body: string; input: 
   revoke: {
     label: "承認を取り消す",
     title: "承認を取り消しますか？",
-    body: "取り消すと、店舗はキャラを操作できなくなり、キャラのページと商品は公開されなくなります。\n取引中の注文はそのまま残ります。\n理由は店舗の画面に出ます。",
+    body: "取り消すと、店舗はキャストを操作できなくなり、キャストのページと商品は公開されなくなります。\n取引中の注文はそのまま残ります。\n理由は店舗の画面に出ます。",
     input: "reason",
     inputLabel: "理由（必須・店舗に見えます）",
     confirm: "取り消す",
@@ -51,9 +51,9 @@ const SPEC: Record<ShopOp, { label: string; title: string; body: string; input: 
     tone: "reject",
   },
   limit: {
-    label: "キャラの上限を替える",
-    title: "キャラの上限を替える",
-    body: `${CAST_LIMIT_RANGE}の間で決めます（既定は5人）。今のキャラの数より少なくはできません。`,
+    label: "キャストの上限を替える",
+    title: "キャストの上限を替える",
+    body: `${CAST_LIMIT_RANGE}の間で決めます（既定は5人）。今のキャストの数より少なくはできません。`,
     input: "number",
     inputLabel: "上限（人）",
     confirm: "替える",
@@ -195,11 +195,11 @@ export type ShopInfo = { name: string; repName: string; address: string; phone: 
 
 const INFO_FIELDS: { key: keyof ShopInfo; label: string; max: number }[] = [
   { key: "name", label: "店舗名（屋号・法人名）", max: 60 },
-  { key: "repName", label: "代表者名", max: 40 },
+  { key: "repName", label: "代表者名（任意・入れると特商法の表記に出ます）", max: 40 },
   { key: "address", label: "所在地", max: 200 },
   { key: "phone", label: "電話番号", max: 13 },
-  { key: "email", label: "連絡先のメールアドレス（表記とキャラのお知らせの宛先）", max: 254 },
-  { key: "payeeName", label: "振込先の名義", max: 60 },
+  { key: "email", label: "連絡先のメールアドレス（表記とキャストのお知らせの宛先）", max: 254 },
+  { key: "payeeName", label: "振込先の名義（任意）", max: 60 },
 ];
 
 /** 店舗の情報を直す（替えた項目だけ送る。記録には替えた項目の名前だけ残る） */

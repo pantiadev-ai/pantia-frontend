@@ -285,7 +285,7 @@ export default async function AdminOrderDetailPage({ params }: PageProps<"/admin
                 ["決済の番号", o.payment_ref ? <span className="adm-mono" key="pr">{o.payment_ref}</span> : ""],
                 ["返金の番号", o.refund_ref ? <span className="adm-mono" key="rr">{o.refund_ref}</span> : ""],
                 ["配送会社", o.carrier ? labelOf(CARRIERS, o.carrier) || o.carrier : ""],
-                ["追跡番号", o.tracking_no ? <span className="adm-mono" key="tn">{o.tracking_no}</span> : ""],
+                ["追跡番号", o.tracking_no ? <span className="adm-mono" key="tn">{o.tracking_no}</span> : o.shipped_at && !media ? "なし（店舗が管理）" : ""],
               ]}
             />
           </div>

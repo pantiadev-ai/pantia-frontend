@@ -33,14 +33,19 @@ export default async function ShopLegalSettingsPage() {
         <dl className="mp-hint" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 14px", margin: 0 }}>
           <dt>販売業者</dt>
           <dd style={{ margin: 0 }}>{shop.name}</dd>
-          <dt>代表者</dt>
-          <dd style={{ margin: 0 }}>{shop.repName}</dd>
+          {/* 代表者名は登録で聞かない（0046）。運営が入れた店だけ出す */}
+          {shop.repName && (
+            <>
+              <dt>代表者</dt>
+              <dd style={{ margin: 0 }}>{shop.repName}</dd>
+            </>
+          )}
           <dt>所在地</dt>
           <dd style={{ margin: 0 }}>{shop.address}</dd>
           <dt>メール</dt>
           <dd style={{ margin: 0 }}>{shop.email}</dd>
         </dl>
-        <p className="mp-hint">この4つを直すときは、運営にお問い合わせください。</p>
+        <p className="mp-hint">この内容を直すときや、代表者名を載せるときは、運営にお問い合わせください。</p>
       </div>
       <div className="settings-section">
         <div className="settings-title">

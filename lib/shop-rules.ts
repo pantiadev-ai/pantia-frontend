@@ -43,14 +43,20 @@ const email = z
   .max(254, "メールアドレスが長すぎます。")
   .refine((s) => EMAIL_RE.test(s), "メールアドレスの形を確かめてください。");
 
-/** 店舗の情報（申込み・運営の修正）。DB の shops の check と同じ長さ */
+/** 空でもよい文字の欄（あとから入れる・消すことができる） */
+const optionalText = (label: string, max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `${label}は${max}文字以内で入力してください。`)
+    .refine((s) => !hasCtrl(s), `${label}に使えない文字があります。`);
+
+/** 店舗の登録に要る情報（申込み・運営の作成）。DB の shops の check と同じ長さ */
 export const ShopInfoShape = {
   name: text("店舗名（屋号・法人名）", 60),
-  repName: text("代表者名", 40),
   address: text("所在地", 200),
   phone,
   email,
-  payeeName: text("振込先の名義", 60),
 };
 
 export const ShopApplySchema = z.object({
@@ -61,7 +67,10 @@ export type ShopApplyInput = z.input<typeof ShopApplySchema>;
 
 /** 運営が直接作る・直すときの形（同意の欄は無い） */
 export const ShopInfoSchema = z.object(ShopInfoShape);
-export const ShopInfoPatchSchema = z.object(ShopInfoShape).partial();
+/** 運営があとから直すときの形。代表者名と振込先の名義は登録では聞かず（0046）、ここでだけ入れられる（空にもできる） */
+export const ShopInfoPatchSchema = z
+  .object({ ...ShopInfoShape, repName: optionalText("代表者名", 40), payeeName: optionalText("振込先の名義", 60) })
+  .partial();
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
