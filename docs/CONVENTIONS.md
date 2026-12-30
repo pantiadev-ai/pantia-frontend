@@ -64,6 +64,7 @@
 | `/kyc` | 本人確認（18歳以上の確認） | 要 |
 | `/settings` | アカウント設定（メール・パスワード・お届け先・通知・ブロック一覧・役割の変更・退会） | 要 |
 | `/admin`、`/admin/[panel]` | 管理画面（MFA 必須） | 管理者 |
+| `/admin/characters`、`/admin/characters/[id]`（`?tab=items/tweets/orders/messages/profile`）、`/admin/characters/[id]/new`、`/admin/characters/[id]/listings/[lid]/edit` | 運営のキャラの登録（メール無し・メールつき）と、1人ずつの管理。管理者の権限のまま `actAs` で扱う（`lib/operated-character.ts`。DB は `acting_ids`。管理者自身の用事は `own_ids`） | 管理者 |
 | `/admin/proxy`、`/admin/proxy/[id]` | 代理登録（本人に頼まれて運営が代わりに登録する。一覧・リンクの作成。本人確認は省いて登録した時点で確認済み） | 管理者 |
 | `/terms`、`/privacy`、`/legal`、`/help`、`/contact` | 規約・プライバシー・特商法・ヘルプ・お問い合わせ | 不要 |
 

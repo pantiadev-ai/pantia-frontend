@@ -2336,6 +2336,16 @@ export type Database = {
         Args: { p_admin: string; p_amount: number; p_group: string }
         Returns: Json
       }
+      admin_character_stats: {
+        Args: { p_admin: string; p_ids: string[] }
+        Returns: {
+          listings: number
+          open_orders: number
+          published: number
+          unread_messages: number
+          user_id: string
+        }[]
+      }
       admin_create_character: {
         Args: { p_admin: string; p_note: string; p_user: string }
         Returns: undefined
@@ -2396,6 +2406,10 @@ export type Database = {
       admin_list_user_threads: {
         Args: { p_admin: string; p_user: string }
         Returns: Json
+      }
+      admin_create_managed_character: {
+        Args: { p_admin: string; p_note: string; p_user: string }
+        Returns: undefined
       }
       admin_mark_character: {
         Args: { p_admin: string; p_note: string; p_user: string }
@@ -2818,6 +2832,31 @@ export type Database = {
         }[]
       }
       my_unread_messages: { Args: never; Returns: number }
+      is_admin_character: { Args: { p_actor: string; p_seller: string }; Returns: boolean }
+      operated_character_ids: { Args: never; Returns: string[] }
+      operated_character_profile: {
+        Args: { p_user: string }
+        Returns: {
+          accept_messages: boolean
+          age: number | null
+          avatar_path: string | null
+          bio: string
+          body_type: string | null
+          cover_path: string | null
+          height_cm: number | null
+          id: string
+          is_shop: boolean
+          kyc_status: string
+          ng_note: string
+          nickname: string
+          occupation: string | null
+          photo_paths: string[]
+          ship_estimate: string | null
+          status: string
+          supported_options: string[]
+        }[]
+      }
+      own_ids: { Args: never; Returns: string[] }
       notify: {
         Args: {
           p_body: string

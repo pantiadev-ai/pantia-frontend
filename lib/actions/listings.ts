@@ -22,7 +22,8 @@ import {
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
 import { isUuid } from "@/lib/search";
 import { getSettings } from "@/lib/settings";
-import { actingSeller, assertActingKyc } from "@/lib/shop";
+import { actingSeller, assertActingKyc, type Acting } from "@/lib/shop";
+import { characterHref } from "@/lib/operated-character";
 import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
@@ -33,22 +34,25 @@ export type ListingInput = ParsedListing;
 const IntentSchema = z.enum(["draft", "publish", "keep"]);
 export type ListingIntent = z.infer<typeof IntentSchema>;
 
-function refreshPaths(id: string, castId?: string) {
+function refreshPaths(id: string, who: Acting) {
   revalidatePath("/mypage");
   revalidatePath("/mypage/items");
   revalidatePath(`/items/${id}`);
   revalidatePath(`/listings/${id}/edit`);
-  if (castId) revalidatePath(`/shop/casts/${castId}`, "layout");
+  if (who.viaShop) revalidatePath(`/shop/casts/${who.sellerId}`, "layout");
+  if (who.viaAdmin) revalidatePath(characterHref(who.sellerId), "layout");
 }
 
-async function sellerOnly(): Promise<Viewer> {
+/** だれとして出品を扱うか。管理者は、自分が購入者のアカウントでも運営のキャラとしては扱える（0043） */
+async function sellerActing(actAs: unknown): Promise<{ v: Viewer; who: Acting }> {
   const v = await actionViewer();
-  if (v.role !== "seller") throw new ActionError("出品は出品者のアカウントで行えます。");
-  return v;
+  if (v.role !== "seller" && !(v.isAdmin && actAs)) throw new ActionError("出品は出品者のアカウントで行えます。");
+  return { v, who: await actingSeller(v, actAs) };
 }
 
 /** 出品を保存する。listingId が null なら新しく作る（insert）、あれば自分の出品を書き換える（update）。
-    actAs（キャラの id）を渡すと、店舗がそのキャラとして保存する（承認済みの自分の店のキャラだけ。lib/shop.ts と DB の acting_ids） */
+    actAs（キャラの id）を渡すと、店舗がそのキャラとして保存する（承認済みの自分の店のキャラだけ。lib/shop.ts と DB の acting_ids）。
+    管理者なら、運営のキャラとして保存する（0043） */
 export async function saveListing(
   listingId: string | null,
   input: ListingInput,
@@ -56,8 +60,7 @@ export async function saveListing(
   actAs?: string | null,
 ): Promise<ActionResult<{ id: string; status: "draft" | "published" | "private" }>> {
   return runAction(async () => {
-    const v = await sellerOnly();
-    const who = await actingSeller(v, actAs);
+    const { v, who } = await sellerActing(actAs);
     if (listingId !== null && !isUuid(listingId)) throw new ActionError("出品が見つかりません。");
     const parsedIntent = IntentSchema.safeParse(intent);
     const parsed = ListingSchema.safeParse(input);
@@ -111,9 +114,9 @@ export async function saveListing(
     const proxyChanged = !current || d.price !== current.price || !current.anonymous_only;
     if (d.anonymous_only && (proxyChanged || status === "published")) {
       // 店舗がキャラとして出すときは、承認済みの店のキャラの率（店舗の率。DB の seller_fee_rate と同じ）
-      const [settings, me] = await Promise.all([getSettings(), who.viaShop ? null : getMyProfile()]);
+      const [settings, me] = await Promise.all([getSettings(), who.viaShop || who.viaAdmin ? null : getMyProfile()]);
       const proxyError = proxySaveError(d, {
-        feeRate: who.viaShop ? settings.shopFeeRate : feeRateFor(me?.is_shop, settings),
+        feeRate: who.viaShop ? settings.shopFeeRate : feeRateFor(who.viaAdmin ? who.characterIsShop : me?.is_shop, settings),
         proxyFee: settings.anonymousFee,
         changed: proxyChanged,
         publish: status === "published",
@@ -133,8 +136,8 @@ export async function saveListing(
     } else {
       const { data, error } = await supabase
         .from("listings")
-        // 店舗の代理のときだけ出品者を送る（ふつうの出品は今までどおり DB の既定 auth.uid() に任せ、0037 の前でも通る）
-        .insert({ ...row, status, ...(who.viaShop ? { seller_id: who.sellerId } : {}) })
+        // 代理（店舗・管理者）のときだけ出品者を送る（ふつうの出品は今までどおり DB の既定 auth.uid() に任せ、0037 の前でも通る）
+        .insert({ ...row, status, ...(who.viaShop || who.viaAdmin ? { seller_id: who.sellerId } : {}) })
         .select("id")
         .single();
       throwDb(error, "保存できませんでした。入力の内容を確かめてください。");
@@ -142,7 +145,7 @@ export async function saveListing(
       id = data.id;
     }
 
-    refreshPaths(id, who.viaShop ? who.sellerId : undefined);
+    refreshPaths(id, who);
     revalidatePath("/items");
     const message =
       how === "keep" ? "保存しました。" : status === "published" ? "出品しました。" : "下書きに保存しました。";
@@ -157,8 +160,7 @@ export async function setListingStatus(
   actAs?: string | null,
 ): Promise<ActionResult<{ status: string }>> {
   return runAction(async () => {
-    const v = await sellerOnly();
-    const who = await actingSeller(v, actAs);
+    const { v, who } = await sellerActing(actAs);
     if (!isUuid(listingId)) throw new ActionError("出品が見つかりません。");
     const parsed = z.enum(["published", "private", "deleted"]).safeParse(next);
     if (!parsed.success) throw new ActionError("入力の内容を確かめてください。");
@@ -194,7 +196,7 @@ export async function setListingStatus(
         : await supabase.from("listings").update({ status: to }).eq("id", cur.id).eq("seller_id", who.sellerId);
     throwDb(error, "変更できませんでした。時間をおいて、もう一度お試しください。");
 
-    refreshPaths(cur.id, who.viaShop ? who.sellerId : undefined);
+    refreshPaths(cur.id, who);
     revalidatePath("/items");
     const message = to === "published" ? "公開しました。" : to === "private" ? "非公開にしました。" : "削除しました。";
     return { ok: true, data: { status: to }, message };

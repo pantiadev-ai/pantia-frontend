@@ -1,12 +1,14 @@
 /* 店舗プラン（0037）のサーバーの部品。
    ・自分の店（my_shop）と、キャラの一覧（shop_casts_list）を読む
    ・actingSeller: 「本人として」か「店舗がキャラとして」かを決める。actAs（キャラの id）が来たら、
-     ログイン中の人の権限で shop_cast_profile を呼び、承認済みの自分の店のキャラかを DB に確かめる（RLS・関数でも二重に止まる）
+     ログイン中の人の権限で shop_cast_profile を呼び、承認済みの自分の店のキャラかを DB に確かめる（RLS・関数でも二重に止まる）。
+     管理者なら、運営のキャラ（0043。lib/operated-character.ts）も同じ道で扱う
    なりすまし（キャラとしてログインし直す）はしない。書き込みはログイン中の店舗の権限で行い、DB の acting_ids が通す。 */
 import "server-only";
 import { cache } from "react";
 import { ActionError, assertKyc, type Viewer } from "@/lib/auth";
 import { displayName } from "@/lib/format";
+import { getOperatedCharacter } from "@/lib/operated-character";
 import { isUuid } from "@/lib/search";
 import { createClient } from "@/lib/supabase/server";
 import type { ShopStatus } from "@/lib/shop-rules";
@@ -145,6 +147,10 @@ export type Acting = {
   sellerId: string;
   /** 店舗がキャラとして操作しているか */
   viaShop: boolean;
+  /** 管理者が運営のキャラとして操作しているか（店のキャストは入らない） */
+  viaAdmin: boolean;
+  /** 管理者のキャラのときの、手数料の率の種類（profiles.is_shop）。ほかは false */
+  characterIsShop: boolean;
   /** その出品者の本人確認（キャラは店舗の確認の記録）が済んでいるか */
   kycOk: boolean;
 };
@@ -152,40 +158,57 @@ export type Acting = {
 /** 「本人として」か「店舗がキャラとして」か。actAs が空なら本人。キャラの id なら、承認済みの自分の店のキャラかを DB に確かめる */
 export async function actingSeller(v: Viewer, actAs: unknown): Promise<Acting> {
   if (actAs === undefined || actAs === null || actAs === "") {
-    return { sellerId: v.id, viaShop: false, kycOk: v.kycStatus === "approved" };
+    return { sellerId: v.id, viaShop: false, viaAdmin: false, characterIsShop: false, kycOk: v.kycStatus === "approved" };
   }
   if (typeof actAs !== "string" || !isUuid(actAs) || actAs === v.id) {
     throw new ActionError("キャラが見つかりません。画面を読み込み直してください。");
+  }
+  // 管理者は運営のキャラだけを見る（管理者は店舗になれない。DB の admin_approve_shop）
+  if (v.isAdmin) {
+    const ch = await getOperatedCharacter(actAs);
+    if (!ch) throw new ActionError("このキャラは操作できません。二段階認証が切れたか、キャラが停止中です。画面を読み込み直してください。");
+    return { sellerId: ch.id, viaShop: false, viaAdmin: true, characterIsShop: ch.is_shop, kycOk: ch.kyc_status === "approved" };
   }
   const cast = await getCastProfile(actAs);
   if (!cast || cast.status !== "active") {
     throw new ActionError("このキャラは操作できません。店舗の承認の状態を確かめ、画面を読み込み直してください。");
   }
-  return { sellerId: cast.id, viaShop: true, kycOk: cast.kyc_status === "approved" };
+  return { sellerId: cast.id, viaShop: true, viaAdmin: false, characterIsShop: false, kycOk: cast.kyc_status === "approved" };
 }
 
 /** 公開・投稿の前の本人確認。本人は今までどおり assertKyc、キャラは店舗の確認の記録（KYC が approved） */
 export function assertActingKyc(v: Viewer, who: Acting): void {
-  if (!who.viaShop) {
+  if (!who.viaShop && !who.viaAdmin) {
     assertKyc(v);
     return;
   }
+  if (!who.kycOk && who.viaAdmin) throw new ActionError("このキャラは、本人確認が済みになっていません。ユーザーの詳細で確かめてください。");
   if (!who.kycOk) throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
 }
 
-/** ログイン中の人が「その人として」扱える出品者の id（本人＋承認済みの自分の店のキャラ。DB の acting_ids。0040）。
+/** ログイン中の人が「その人として」扱える出品者の id（本人＋承認済みの自分の店のキャラ。DB の own_ids。0043）。
+    管理者の運営のキャラは入れない（自分の注文・お知らせの一覧に混ぜない）。注文・会話を1件開くときは getOperableIds。
     読めなければ本人だけ（店のキャラの注文は出さない＝見せすぎない側に倒す） */
 export const getActingIds = cache(async (viewerId: string): Promise<ReadonlySet<string>> => {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("acting_ids");
-  if (error) {
-    console.error("[shop] acting_ids", error.code);
-    return new Set([viewerId]);
-  }
-  const ids = new Set<string>([viewerId]);
-  for (const id of (data ?? []) as unknown[]) if (typeof id === "string" && isUuid(id)) ids.add(id);
-  return ids;
+  const { data, error } = await supabase.rpc("own_ids");
+  if (error) console.error("[shop] own_ids", error.code);
+  return idSet(viewerId, data);
 });
+
+/** 注文・会話を1件開くときに「その人として」扱える出品者の id（getActingIds ＋ 管理者なら運営のキャラ。DB の acting_ids） */
+export const getOperableIds = cache(async (viewerId: string): Promise<ReadonlySet<string>> => {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("acting_ids");
+  if (error) console.error("[shop] acting_ids", error.code);
+  return idSet(viewerId, data);
+});
+
+function idSet(viewerId: string, data: unknown): ReadonlySet<string> {
+  const ids = new Set<string>([viewerId]);
+  for (const id of Array.isArray(data) ? data : []) if (typeof id === "string" && isUuid(id)) ids.add(id);
+  return ids;
+}
 
 /** お知らせの持ち主として扱う id（本人と、店舗なら店のキャラ。DB の notifications の RLS と同じ範囲）。
     店舗は出品者なので、購入者は問い合わせずに本人だけ */

@@ -3,6 +3,7 @@
 import { REPORT_TYPES } from "@/lib/labels";
 import { feePercentLabel } from "@/lib/fee-rate";
 import { dateTimeJst, san, yen } from "@/lib/format";
+import { describeCharacterAudit } from "./audit-character";
 import { describeShopAudit } from "./audit-shop";
 import { REPORT_STATUS_LABEL } from "./badges";
 
@@ -76,6 +77,7 @@ export const AUDIT_KINDS = [
   { value: "review.", label: "レビュー" },
   { value: "settings.", label: "設定" },
   { value: "shop.", label: "店舗" },
+  { value: "character.", label: "キャラとしての操作" },
 ] as const;
 
 /** who は操作した人の名前（自動の処理なら null） */
@@ -117,7 +119,7 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "user.proxy_handover":
       return v("🤝", "green", "代理登録", `${by}パスワードを決めました（本人に渡りました）`);
     case "user.character_create":
-      return v("🎭", "blue", "キャラ", `${by}キャラを作りました`);
+      return v("🎭", "blue", "キャラ", `${by}キャラを作りました${d.managed === true ? "（運営が管理・ログインなし）" : ""}`);
     case "user.character_link":
       return v("🔗", "blue", "キャラ", `${by}キャラのパスワードを決めるリンクを作りました（${int(d.count) ?? 1}回目）`);
     case "user.character_password":
@@ -186,7 +188,7 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "order.proxy_address_view":
       return v("👁", "blue", "代理配送", `${by}${orderLabel}の再発送の宛先を見ました`);
     case "order.seller_cancel":
-      return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（${d.via_shop === true ? "店舗がキャラの注文を" : "出品者"}）${why}`);
+      return v("❌", "yellow", "注文", `${by}${orderLabel}をキャンセルしました（${d.via_shop === true ? "店舗がキャラの注文を" : d.via_admin === true ? "運営がキャラの注文を" : "出品者"}）${why}`);
     case "order.buyer_cancel_pending":
       return v("❌", "yellow", "注文", `${by}支払い前の注文を${int(d.count) ?? ""}件取り消しました`);
     case "order.seller_charge_moved": {
@@ -265,6 +267,10 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       if (row.action.startsWith("shop.") || row.action === "kyc.shop_confirm") {
         const shop = describeShopAudit(row.action, d, by, v);
         if (shop) return shop;
+      }
+      if (row.action.startsWith("character.")) {
+        const chara = describeCharacterAudit(row.action, d, by, v);
+        if (chara) return chara;
       }
       if (row.action.startsWith("report.")) {
         const s = row.action.slice("report.".length);

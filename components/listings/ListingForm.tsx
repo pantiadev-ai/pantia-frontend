@@ -8,7 +8,7 @@
    を引いた額を見せ、0 円を下回る価格は保存の前に止める（action と DB の trigger でも止める）。前の「匿名配送対応」の欄は外した。
    「プレビュー確認」で、フォームを隠して購入者から見た形（ListingPreview）に切り替える。
    キャラの出品（管理画面）では save・upload・doneHref を差し替える。そのときは新しく作るだけで、
-   1回作ったら同じ画面からは作れない（重ねて作らない）。編集はキャラでログインして行う。 */
+   1回作ったら同じ画面からは作れない（重ねて作らない）。編集はキャラの管理の画面で行う（0043）。 */
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -58,6 +58,8 @@ type Props = {
   doneHref?: (id: string) => string;
   /** 店舗がキャラとして出品するとき、キャラの id（保存・写真・移る先を店舗の管理画面に替える） */
   actAs?: string;
+  /** actAs のときの管理の画面の道（既定は店舗の /shop/casts/<id>。管理者は /admin/characters/<id>）。編集の道はこの下の listings/<出品>/edit */
+  actBase?: string;
   /** 公開を止めているときの理由（店舗のキャラは第2段まで公開しない）。渡すと出品の押し口を閉じ、下書きの保存だけにする */
   publishHold?: string | null;
 };
@@ -98,14 +100,15 @@ export default function ListingForm({
   upload,
   doneHref,
   actAs,
+  actBase = actAs ? `/shop/casts/${actAs}` : undefined,
   publishHold = null,
 }: Props) {
   const router = useRouter();
   /** キャラの出品（新しく作るだけ・1回だけ） */
   const oneShot = doneHref !== undefined;
-  /** 編集の画面と、出品の一覧（店舗がキャラとして出品するときは店舗の管理画面） */
-  const editPath = (x: string) => (actAs ? `/shop/casts/${actAs}/listings/${x}/edit` : `/listings/${x}/edit`);
-  const listPath = actAs ? `/shop/casts/${actAs}` : "/mypage/items";
+  /** 編集の画面と、出品の一覧（代わりに出品するときは、そのキャラの管理画面） */
+  const editPath = (x: string) => (actBase ? `${actBase}/listings/${x}/edit` : `/listings/${x}/edit`);
+  const listPath = actBase ?? "/mypage/items";
   const { pending, error, message, run, setError } = useAction();
   const [id, setId] = useState<string | null>(listingId);
   const [status, setStatus] = useState<ListingFormStatus | null>(initialStatus);
@@ -1083,7 +1086,7 @@ export default function ListingForm({
                 <>
                   出品後は商品一覧ページに即時反映されます。
                   <br />
-                  編集・非公開・削除は、キャラでログインして行います。
+                  編集・非公開・削除は、キャラの管理の「出品」から行えます。
                 </>
               ) : status === "published" ? (
                 <>
