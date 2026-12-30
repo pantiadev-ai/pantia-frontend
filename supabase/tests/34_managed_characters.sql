@@ -152,6 +152,7 @@ begin
   perform pg_temp.eq('L08d 件数が動いた', null, 'postgres', format('select (select follower_count from public.profiles where id = %L)::text || (select like_count from public.posts where id = %L)::text', c1, v), '11');
   perform pg_temp.eq('L08e 件数が動いただけの更新は、編集の記録に残さない', null, 'postgres',
     format('select count(*)::text from public.audit_logs where actor_id = %L and action in (%L, %L)', adm, 'character.profile_update', 'character.post_update'), '1');
+  delete from public.follows where follower_id = adm and seller_id = c1; -- 下の B03 でもう一度フォローする
   perform pg_temp.eq('L09 ふつうの出品者のプロフィールは直せない', adm, 'authenticated',
     format('with u as (update public.profiles set bio = %L where id = %L returning 1) select count(*)::text from u', 'x', solo), '0');
   perform pg_temp.eq('L10 編集の画面が読む行', adm, 'authenticated', format('select bio from public.operated_character_profile(%L)', c1), 'よろしく');
