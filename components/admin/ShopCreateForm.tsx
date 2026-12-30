@@ -15,25 +15,21 @@ type Form = {
   nickname: string;
   castLimit: string;
   name: string;
-  repName: string;
   address: string;
   phone: string;
   email: string;
-  payeeName: string;
 };
 
-const EMPTY: Form = { loginEmail: "", nickname: "", castLimit: "5", name: "", repName: "", address: "", phone: "", email: "", payeeName: "" };
+const EMPTY: Form = { loginEmail: "", nickname: "", castLimit: "5", name: "", address: "", phone: "", email: "" };
 
 const FIELDS: { key: keyof Form; label: string; max: number; type?: string; hint?: string }[] = [
   { key: "loginEmail", label: "ログインのメールアドレス（必須）", max: 254, type: "email", hint: "運営が受け取れるアドレスで仮に作り、あとで先方のアドレスに替えられます。" },
   { key: "nickname", label: "アカウントの呼び名（必須・20文字まで）", max: 20, hint: "マイページの左上に出る名前です。" },
-  { key: "castLimit", label: `キャラの上限（必須・${CAST_LIMIT_RANGE}）`, max: 2, type: "number" },
+  { key: "castLimit", label: `キャストの上限（必須・${CAST_LIMIT_RANGE}）`, max: 2, type: "number" },
   { key: "name", label: "店舗名（屋号・法人名）（必須）", max: 60 },
-  { key: "repName", label: "代表者名（必須）", max: 40 },
   { key: "address", label: "所在地（必須）", max: 200 },
   { key: "phone", label: "電話番号（必須）", max: 13, type: "tel" },
-  { key: "email", label: "連絡先のメールアドレス（必須・表記とキャラのお知らせの宛先）", max: 254, type: "email" },
-  { key: "payeeName", label: "振込先の名義（必須）", max: 60 },
+  { key: "email", label: "連絡先のメールアドレス（必須・表記とキャストのお知らせの宛先）", max: 254, type: "email" },
 ];
 
 export default function ShopCreateForm({ closed }: { closed: boolean }) {
@@ -53,7 +49,7 @@ export default function ShopCreateForm({ closed }: { closed: boolean }) {
     }
     const n = Number(v.castLimit);
     if (!Number.isInteger(n) || n < CAST_LIMIT_MIN || n > CAST_LIMIT_MAX) {
-      setError(`キャラの上限は${CAST_LIMIT_RANGE}で入れてください。`);
+      setError(`キャストの上限は${CAST_LIMIT_RANGE}で入れてください。`);
       return;
     }
     setError(null);
@@ -125,7 +121,7 @@ export default function ShopCreateForm({ closed }: { closed: boolean }) {
         <Modal title="店舗を作りますか？" onClose={() => setConfirming(false)} busy={pending}>
           <p>
             店舗「<strong>{v.name.trim()}</strong>」を承認済みで作ります。ログインのメールアドレスは{" "}
-            <strong style={{ overflowWrap: "anywhere" }}>{v.loginEmail.trim()}</strong>、キャラの上限は {v.castLimit} 人です。
+            <strong style={{ overflowWrap: "anywhere" }}>{v.loginEmail.trim()}</strong>、キャストの上限は {v.castLimit} 人です。
           </p>
           <ul className="adm-hint" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8 }}>
             <li>作ったことはアクティビティログに残ります。</li>

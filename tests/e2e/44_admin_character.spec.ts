@@ -1,6 +1,7 @@
 /* 管理画面: キャラ（運営で入れた売手）
    運営のメールで登録した売手のアカウントに、管理者が「キャラ」の印を付ける → 管理画面からキャラの名前で出品する。
-   取引（メッセージ・発送）と出品の編集は、運営がキャラでログインして、ふつうの売手の道で行う（2026-11-18 に決めた）。
+   メールつきのキャラの試験。管理者のまま取引・出品の編集をする道とメール無しのキャラは 53 番（0043）。
+   キャラでログインすれば、ふつうの売手の道で行う（2026-11-18 に決めた）。
    印を付けると本人確認は「済み」になる（記録 kyc.character_skip）。印を外しても、本人確認と出品はそのまま。
    375px の幅で横にはみ出さないかは 90_layout.mobile.spec.ts（スマホの試験はファイル名で分けている）。 */
 import type { Page } from "@playwright/test";
@@ -16,6 +17,7 @@ const LINK = new RegExp(`^${BASE_URL.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/au
 
 /** 作成のフォームを埋める */
 async function fillCreate(page: Page, v: { email: string; nickname: string; age?: string; note?: string }) {
+  await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
   await page.getByLabel(/^メールアドレス/).fill(v.email);
   await page.getByLabel(/^キャラの名前/).fill(v.nickname);
   if (v.age !== undefined) await page.getByLabel(/^年齢/).fill(v.age);
@@ -110,8 +112,8 @@ test.describe("キャラ", () => {
     // 1回作ったら、同じ画面からもう一度作れない（重ねて作らない）
     await page.keyboard.press("Escape");
     await expect(done).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/admin/items\\?seller=${chara.id}$`));
-    await expect(rowOf(page, title)).toHaveCount(1);
+    await expect(page).toHaveURL(new RegExp(`/admin/characters/${chara.id}\\?tab=items$`));
+    await expect(page.locator(".my-item", { hasText: title })).toHaveCount(1);
 
     // 公開の商品ページにはキャラの名前で出る（管理者の名前は出ない）
     await page.goto(`/items/${listing.id}`);
@@ -412,6 +414,7 @@ test.describe("キャラを新しく作る", () => {
     await expect(page.getByRole("heading", { name: "キャラ", level: 1 })).toBeVisible();
 
     // 空のままでは窓を出さない
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     await page.getByRole("button", { name: "キャラを作る", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "メールアドレスを入れてください。" })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);

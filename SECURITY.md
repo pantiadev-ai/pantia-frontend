@@ -27,11 +27,13 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 | 画面を開いた時刻 | 最後にサイトを開いた時刻（3分に1回まで書く） | 公開（出品者のページ・商品ページの「オンライン」「N分前にログイン」）。画面に出すのは運営の設定 site_settings.show_presence が true のときだけ（既定は隠す。改修リスト 行9）。隠すのは画面の表示とオンラインの絞り込みで、列は今までどおり読める | profiles.last_seen_at（書くのは touch_last_seen だけ。active の本人の行だけ） | 時刻は1つだけで、履歴は持たない。退会でも列は消さないが、停止中・退会の人は他人から見えない（profiles_read） | 開発（仕様書の見本の「オンライン」の印。2026-11-03 から書き始めた） |
 | 通報・制裁 | 通報の中身・警告・停止の理由 | 業務 | reports・user_sanctions・audit_logs | 操作の記録は2年で消す | 開発 |
 | 代理登録の台帳 | 登録した運営・同意を確かめた時刻・リンクを作った回数・本人に渡した時刻・運営のメモ（200字まで） | 業務 | proxy_registrations（運営者だけ。利用者からは読めない） | 利用者の行（profiles）と同じく残す（退会しても、だれが代わりに作ったかの控えにする）。メモには連絡の経路などだけを書き、住所・電話・書類の中身は書かない（画面の決まりに出す） | 開発 |
+| 順位の固定・おすすめ（0027・0044） | 運営が週間ランキングで固定した順位・「おすすめ」に選んだ相手・操作した運営 | 業務 | ranking_pins・recommendations（service_role だけが読め、書くのは管理の関数だけ）。公開の weekly_ranking は返す項目を名指しで選び、件数（販売数・今週の注文数・点数）と固定の印を返さない。固定の印つきの並び weekly_ranking_rows は service_role だけ | 外すまで。操作は audit_logs に残る | 開発 |
 | 決済の受け取り記録 | 決済会社からの通知の中身 | 業務 | payment_events | 400日で消す | 開発（チャージバックの期限） |
 | 送ったお知らせの控え | メールの件名・本文 | 個人情報 | mail_outbox | 180日で消す | 開発 |
 | 運営あての知らせ（年齢確認の申請が届いた・メッセージが保留になった、など。0039・0041） | 件名・本文（年齢確認なら申請番号・ニックネーム（「. : / @」は全角にしてリンクにさせない）・申請の日時・管理画面の申請のページだけ。生年月日・書類・メールアドレスは書かない。保留のメッセージなら送った人のニックネーム（同じく全角）・日時・保留の一覧のページだけで、会話の中身は書かない）。宛先は運営のアドレス1件（site_settings.admin_mail_to） | 個人情報（ニックネームが入る。mail_outbox と同じ） | admin_mail_queue（RLS つき・利用者も service_role も直には触れない。積むのは enqueue_admin_mail、拾うのは claim_admin_mail_batch だけ。同じ種類は1時間に1通までにまとめる）。宛先の列は利用者に読ませない。変えるのは管理者だけ（admin_set_admin_mail_to。記録にアドレスは残さない） | 30日で消す（送った控えは mail_outbox に残る） | 開発（2026-12-21 社長「年齢確認が飛んできたときに運営のメールにメール通知」） |
 | メールの文面 | お知らせのメールの件名と書き出し（宛先や個人の情報は持たない） | 業務 | mail_templates（書けるのは管理者だけ。差し込みは題とサイト名だけ。変えるたびに `mail_template.update` を記録） | 管理者が管理画面で替える・既定に戻す | 開発 |
 | お知らせ | 注文・メッセージの通知 | 業務 | notifications | 既読は90日・未読も1年で消す | 開発 |
+| 通知（フォロー・いいね・お気に入り。0045） | だれが・だれの・どのつぶやき／商品に・いつ | 個人情報（購入者の好みが分かる） | reactions（RLS つき・方針なし。利用者も service_role も直に読み書きできない）。読むのは my_reactions（本人と自分の店のキャスト。own_ids。管理者本人の一覧に運営のキャラの分は混ざらない）と admin_reactions（管理者・運営のキャラの分だけ）で、返すのは公開名（購入者は K***さん）と人数だけ。**購入者の id は出品者に渡さない**。メールは送らない | 既読は90日・未読も1年で消す（cleanup_retention）。取り消し・ブロック・退会・商品の削除でも消す | 開発（先方の依頼 2026-12-30） |
 
 機微（マイナンバー・健康・子供の声や写真・口座など）を持つなら、持つ理由と見られる人: 身分証の写真と生年月日は「18歳以上の確認」のためだけに持つ。見られるのは運営者だけ（審査の間、5分の期限つきURL）。本人も上げたあとは見られない。口座は振込のためだけに持ち、本人と運営者だけが見る（画面の一覧では下4桁。全桁を出すのは、振込の処理の画面で申請中の振込を処理する確認の窓（振込の文を作るため。申請の写し payouts の番号）と、キャラのユーザーの詳細の画面の2か所。キャラの売上は運営が受け取るので、「口座を表示」を押したときだけ全桁を出し、見るたびに `bank_account.view` を記録する。一般の売手の口座をこの画面で出そうとすると DB が断る）。マイナンバーは受け取らない（提出の画面で「マイナンバーの面は出さない」と案内する）。
 
@@ -43,7 +45,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 | 購入者（buyer） | 上に加えて、自分の注文・カート・お気に入り・フォロー・チャット・お知らせ | 購入（本人確認済み）・レビュー・コメント・いいね・フォロー・通報・チャット | RLS の `= auth.uid()`。お金と状態の変更は DB の関数の中で本人と状態を確かめる |
 | 出品者（seller） | 上に加えて、自分の売上・振込・出品の管理・自分宛ての注文の配送先（支払い後〜発送まで。代理配送（前の匿名配送）は見えない。郵便局留めは自宅ではなく局の住所・郵便局名・受取人の氏名）。代理配送の到着・再発送の記録（再発送の追跡番号・照合のメモ）は見えない（0036） | 出品（公開は本人確認済み）・つぶやき・発送・振込申請 | 出品・つぶやきは seller/author = auth.uid() を方針と関数で二重に。配送先は order_addresses の方針で期間を絞る |
 | 店舗（店舗プラン。shops が承認済み） | 出品者の物に加えて、自分の店のキャラ（キャスト）のプロフィール・下書きを含む出品・つぶやき | 自分の店のキャラとしての出品・つぶやき・プロフィールの編集・キャラの登録（上限まで。確認の記録が要る）・特商法の表記の文 | 「本人か、承認済みの自分の店のキャラか」を acting_ids()・acts_for() の1か所で決め、listings・posts・profiles の本人の方針と関数がそれを使う。server action も actAs を DB に確かめる（actingSeller）。よその店のキャラ・承認の前・取り消しのあとは 0件 |
-| 運営者（admin_users） | 全部（本人確認の書類は期限つきURL） | 本人確認の審査・停止・警告・退会・出品の非表示・取消と返金・振込・銀行振込の入金の確認（口座で見た入金額を入れ、請求額と違えば確定しない。admin_confirm_transfer）・設定（禁止ワード・メールの文面を含む）・キャラの口座を全桁で見る（記録が残る）・代理配送の到着と再発送の登録（admin_proxy_arrived・admin_proxy_reship。監査ログに残る）と、再発送の宛先を見る（代理配送の注文で出品者が発送済みの間だけ、注文の詳細の「宛先を表示」を押したとき。見るたびに `order.proxy_address_view` を記録。admin_proxy_address。ほかの注文の住所は管理画面に出さない）・代理登録（本人に頼まれたときだけ。下の「代理登録」）・キャラとしてつぶやく／キャラのつぶやきを消す（運営のキャラだけ。本物の売手の名前ではつぶやけない。admin_create_character_post・admin_delete_character_post。監査ログに管理者が残る）・会話を見る（通報か保留・非表示のあるメッセージからだけ。下の「メッセージの守り」） | 管理の関数は service_role だけが呼べ、最初に assert_admin(p_admin) で確かめる。画面は requireAdmin() で、運営者でなければ 404 |
+| 運営者（admin_users） | 全部（本人確認の書類は期限つきURL） | 本人確認の審査・停止・警告・退会・出品の非表示・取消と返金・振込・銀行振込の入金の確認（口座で見た入金額を入れ、請求額と違えば確定しない。admin_confirm_transfer）・設定（禁止ワード・メールの文面を含む）・キャラの口座を全桁で見る（記録が残る）・代理配送の到着と再発送の登録（admin_proxy_arrived・admin_proxy_reship。監査ログに残る）と、再発送の宛先を見る（代理配送の注文で出品者が発送済みの間だけ、注文の詳細の「宛先を表示」を押したとき。見るたびに `order.proxy_address_view` を記録。admin_proxy_address。ほかの注文の住所は管理画面に出さない）・代理登録（本人に頼まれたときだけ。下の「代理登録」）・キャラとしてつぶやく／キャラのつぶやきを消す（運営のキャラだけ。本物の売手の名前ではつぶやけない。admin_create_character_post・admin_delete_character_post。監査ログに管理者が残る）・運営のキャラとしての操作（出品・つぶやき・注文・メッセージ・プロフィール。下の「運営のキャラの管理」）・会話を見る（通報か保留・非表示のあるメッセージからだけ。下の「メッセージの守り」） | 管理の関数は service_role だけが呼べ、最初に assert_admin(p_admin) で確かめる。画面は requireAdmin() で、運営者でなければ 404 |
 
 役割・所属・運営者の印を、利用者が自分で書き換えられない仕組み（28 §A2）: profiles の更新の許可は列ごと（ニックネーム・自己紹介など）で、role・kyc_status・status は許可に無い。役割の変更は申請（request_role_change）→運営者の承認だけ。運営者の印は別の表 admin_users にあり、利用者からは読めも書けもしない。
 
@@ -58,6 +60,15 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 - 運営の振込先（site_settings の transfer_bank・transfer_branch・transfer_type・transfer_number・transfer_holder）は一組で保存する（PR #43 の点検 P1）。サイト設定の保存は変えた項目だけを送るので、そのままだと古い画面から口座番号だけ直すと、ほかの管理者が替えた銀行・支店と混ざった振込先を購入者に案内してしまう。admin_update_settings は、振込先の5つを文字だけで受け（JSON の null・数字は断る）、振込先のどれかを受けるとき・受付をオンにするときに、画面を開いたときの振込先と受付の状態 transfer_expected を求め（振込先は5つ全部も。無ければ bad_request）、行を押さえてから今の振込先・受付の状態と比べて違えば pantia:settings_conflict で断る（画面は「読み込み直して」と出す）。受付オフのつもりで直した口座が、ほかの管理者が受付をオンにしたあとでそのまま購入者に出ないようにするため（再点検 P1）、確かめていない振込先で受付を始めないため（再点検 P2）。transfer_expected は監査ログに残さない（口座番号が入っている）
 - 本番の確かめ: post-deploy/05_postcheck.sql の 42（列・許可・trigger・関数の search_path と実行の許可・振込先の一組の確かめ）
 
+運営のキャラの管理（0043）。管理者が、自分の管理者のアカウントのまま、運営のキャラ（character_accounts）として出品・つぶやき・注文・メッセージ・プロフィールを扱う（/admin/characters/[id]）。
+
+- だれが・どのキャラを: operated_character_ids() の1か所で決める。admin_users にいて・利用中で・二段階認証（JWT の aal2）まで済んだ人だけに、利用中の売手のキャラを返す（店のキャスト・店舗のアカウントは除く）。acting_ids()＝own_ids()（本人＋店のキャスト。今までの中身）＋operated_character_ids()。なりすまし（キャラとしてログインし直す）はしない
+- 管理者自身の用事には混ぜない: お知らせ（notifications の3つの方針）・会話の一覧と未読（my_threads の引数なし・my_unread_messages）・カート・お気に入り・フォローは own_ids()。注文・振込の画面も own_ids。振込の申請（request_payout）は本人だけのまま＝管理者はキャラの売上を申請できない
+- メール無しのキャラ: admin_create_managed_character（service_role・assert_admin）だけが作る。「この管理者が今作った、まだ何も持たない売手」（app_metadata.pantia_character と shop_fresh_seller）でなければ断る。パスワードなし・ban で永久にログインできない・届かないメール（.invalid）。印は外せない（外すとだれも操作できない）。お知らせのメールは claim_mail_batch が「知らせの宛先」へ回す（内部用のメールには送らない）
+- 会話: キャラの会話は、運営がキャラの本人なので理由の記録なしで読める（ほかの利用者の会話は、今までどおり理由と記録が要る）。だから、本人から頼まれて代理登録した人をキャラにしない（「キャラにする」の窓の注意）
+- 監査: キャラとしての操作は character.*（listing・post・profile・message・order）を actor＝その管理者で残す（shop_act_log と audit()）。出品者の取り消しは order.seller_cancel に via_admin
+- 本番の確かめ: post-deploy/05_postcheck.sql の 52（45・48 も own_ids に合わせて直した）
+
 店舗プラン（0037）。店舗が1つのアカウントで複数のキャラ（出品者）を持ち、スタッフが代わりに出品・つぶやく。キャラは自分ではログインしない。
 
 - 店とキャラ: 表 shops（店の情報・状態 pending/approved/rejected/revoked・キャラの上限 1〜20・特商法の文）と shop_casts（キャラと店の結び付き・18歳以上と本人の確認の記録: 確かめた日・方法・確かめた店のユーザー）。どちらも RLS を有効にし、画面の利用者には select も渡さない。service_role も書けない（書くのは definer の関数だけ）
@@ -69,7 +80,7 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 - 上限: trigger shop_casts_limit が店の行を for update で鍵にして、退会していないキャラの数が上限に達していれば止める（pantia:cast_limit）。上限は 1〜10（既定5。社長の決め: 店舗は5人まで・運営のテストは10人まで）。鍵を取ったあとに店の状態（承認済み・is_shop・利用中）も見直し、違えば断る（pantia:shop_not_approved。キャラを作っている最中に取り消しが入っても、取り消した店に入れない）。店舗の画面は my_shop の shop_ok で分け、状態と印が食い違っても押せない画面にしない
 - 公開: 店のキャラは shop_ok のときだけ seller_is_public（取り消すとキャラと商品は公開されない）。特商法の表記 shop_legal は承認済みの店だけ。電話は店が選んだときだけ出し、出さないときは「請求があれば遅滞なく開示」
 - メール: キャラ宛てのお知らせは claim_mail_batch が店のメールへ送る（キャラのメールは届かないダミー）
-- キャラのチャットは既定で OFF（店はキャラの会話を読めないため）。運営のキャラ（character_accounts）とは別の仕組みで、互いに印を付けられない（admin_mark_character・shop_create_cast が断る）
+- キャストのメッセージの受付は既定で ON（0046。0037 では店が会話を読めないので OFF だったが、0040 で店が読んで返事をできるようになった）。運営のキャラ（character_accounts）とは別の仕組みで、互いに印を付けられない（admin_mark_character・shop_create_cast が断る）
 - 止め（0037。第2段の 0040 で外した）: 店のキャラは、注文・売上・入金の作り（第2段）が出るまで人前に出さなかった。DB の shop_cast_held() の1か所で決め、trigger（listings_shop_hold・posts_shop_hold・cart_items_shop_hold・favorites_shop_hold）が公開・つぶやき・カート・お気に入りを断り、seller_is_public も false にした。0040 で shop_cast_held を「使えない店（取り消し・退会・is_shop を外した）のキャラだけ true」にし、画面の lib/shop-labels.ts の SHOP_CAST_HOLD は false にした。取り消した店・退会した店のキャラは、プロフィールの行（profiles_read）・公開の出品者（seller_is_public）・出品の公開・つぶやき・カート・お気に入りのどれでも人前に出さない（再点検 #49）。trigger と式は残すので、また全部を止めるときはこの2つを替える
 - 本番の確かめ: post-deploy/05_postcheck.sql の 45
 
@@ -77,8 +88,9 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 
 - 注文を読む: orders_party_read と order_addresses_seller の出品者の印を acting_ids に。店は自分の店のキャラの注文だけを読む。お届け先は今の出品者と同じ範囲（代理配送でない・支払い済み〜発送済み）で、代理配送の注文では店にも見せない。出品者の額（seller_order_money）も acting_ids
 - 注文の操作: prepare_order・ship_order・prepare_shipment・ship_shipment・seller_cancel_order_run の出品者の確かめを acts_for に替え、出品者（キャラ）が利用中か（seller_active。画面から呼べない）も見る。中身（0030・0035 の箱の順・鍵・額の照らし合わせ）は替えない。店が操作したときは監査ログに actor＝店のユーザーで残す（shop.order_prepare・shop.order_ship。取り消しは order.seller_cancel の detail に出品者と via_shop）
+- 追跡番号なしの発送（0046）: ship_order・ship_shipment が追跡番号の空を許すのは、ship_tracking_optional（画面から呼べない。今の利用者が shop_ok の店で、出品者が自分の店のキャスト）が真のときだけ。店のアカウント自身の注文・ふつうの出品者・運営のキャラ・よその店・取り消した店は bad_tracking で断る。代理配送の到着（admin_proxy_arrived）は、番号が無ければ同じ発送の連絡（同じ shipped_at）の物だけをまとめる
 - 手数料: seller_fee_rate は、店そのものか、承認済み（shop_ok）の店のキャラなら shop_fee_rate。取り消した店のキャラは全体の率に戻る
-- 売上: shop_sales()（definer・shop_ok の店だけ・authenticated だけ）がキャラ別の残高・今月と通算の売上・取引中の数を返す。画面は /shop/sales
+- 売上: shop_sales()（definer・shop_ok の店だけ・authenticated だけ）がキャラ別の残高・今月と通算の売上・取引中の数を返す。画面は /mypage/sales（/shop/sales はそこへ送る）
 - 入金: キャラと承認済みの店は request_payout を使えない（not_allowed。店がここで申請すると、キャラのマイナスの残高を飛ばして店の残高だけを引き出せるため。再点検 #49）。一括の申請には、申請の時の店名と振込先の名義を payouts.shop_name・shop_payee_name に残し（申請の鍵を取ったあとに店の行を for share で押さえ、承認済みをもう一度確かめて、その行の値を書く。鍵を待つ間の取り消し・申し込み直しの名義が紛れない）、運営の入金の画面はこの列で「店舗の一括の申請」と名義を出す（今の shops の行は、申し込み直しや取り消しで替わるため。列は画面の利用者に GRANT しない）。店は shop_request_payout(額) で、キャラの残高を店の台帳へまとめ（台帳の種類 shop_sweep。キャラに −、店に ＋。同じ申請の id を付ける）、店の振込先へ1件の申請にする。店とキャラごとに鍵（pantia.payout:<id>）を取り、口座・申請中・最低額・残高を確かめる。差し戻しは今の作りのまま店の残高へ戻る。運営の入金の画面は、店舗の一括の申請に「店舗（店名）・申込みの名義」を出す（振込先の名義を目で照らす）
 - 買い物: 店は自分の店のキャラの商品をカート・お気に入りに入れられない（cart_own_insert・favorites_own_insert）。店のアカウントは購入者でないので買えない
 - つぶやき: 店は自分の店のキャラのつぶやきに付いたコメントを消せる（post_comments_delete）。代理の投稿は F の PostComposer に店の版の action（lib/actions/shop-posts.ts。actingSeller と KYC の記録を確かめ、回数の上限はキャラごと・動画は店ごと）を渡す
@@ -93,10 +105,11 @@ Next.js 16（Vercel）＋ Supabase（DB・Auth・Storage・Realtime）。常駐�
 |---|---|---|---|---|
 | 公開の画面（/・/items・/items/[id]・/sellers・/sellers/[id]・/ranking・/tweets・/tweets/[id]・/terms・/privacy・/legal・/help・/contact） | 不要 | なし（RLS の公開の行だけ） | なし | proxy.ts の一覧に無いパスはログインが要る側に倒す |
 | 店舗の特商法の表記（/shops/[id]/legal） | 不要 | なし（shop_legal が承認済みの店だけ返す） | なし | 店が電話を出さないと選んだときは出さない |
-| 店舗の管理（/shop・/shop/legal・/shop/sales・/shop/casts/[id]・その出品の新規と編集） | 要 | getCastProfile（shop_cast_profile）が自分の店のキャラでなければ 404。売上は shop_sales（shop_ok の店だけ）。操作は server action の actingSeller と RLS の acting_ids。注文と振込申請は /orders・/payout を店でも使う（acting_ids・shop_request_payout） | shopApplyUser・shopCastUser・shopLegalUser・ほかは出品・投稿・振込申請の枠 | キャラの写真の置き場はキャラの id のフォルダ。代理配送の注文のお届け先は店にも見せない |
+| 店舗の管理（/shop・/shop/legal・/shop/sales・/shop/casts/[id]・その出品の新規と編集。使える店舗では /mypage・/mypage/items・/mypage/tweets・/mypage/sales も全キャストの分） | 要 | getCastProfile（shop_cast_profile）が自分の店のキャラでなければ 404。?cast= は getShopScope（lib/shop-scope.ts）が自分の店のキャスト（shop_casts_list）か確かめ、違えば「すべて」に倒す。売上は shop_sales（shop_ok の店だけ）。操作は server action の actingSeller と RLS の acting_ids。注文と振込申請は /orders・/payout を店でも使う（acting_ids・shop_request_payout） | shopApplyUser・shopCastUser・shopLegalUser・ほかは出品・投稿・振込申請の枠 | キャラの写真の置き場はキャラの id のフォルダ。代理配送の注文のお届け先は店にも見せない |
+| 管理のキャラ（/admin/characters・/admin/characters/[id]・その出品の新規と編集） | 要（管理者・二段階認証） | requireAdminPage と getOperatedCharacter（operated_character_profile）。印の無い人は 404。読み書きは管理者の権限（RLS の acting_ids・関数の acts_for）で、service_role は一覧の数と作成だけ | ADMIN_RULES.op・ほかは出品・投稿・メッセージの枠 | 注文・会話は /orders/[id]・/messages/[id] を使う（二段階認証の前は 404） |
 | 管理の店舗（/admin/shops・/admin/shops/[id]） | 要（管理者・二段階認証） | requireAdminPage・actionAdminStrict・DB の assert_admin | ADMIN_RULES.op | ログインのメールの変更は店のアカウントだけ（管理者のアカウントは断る） |
 | ログイン・登録・再設定（/auth・/auth/reset・/auth/update-password・/auth/callback・/auth/start・/auth/suspended） | 不要 | なし | loginEmail・loginIp・signupIp・resetEmail・resetIp | 戻り先は safeNext で自サイトの中だけ。/auth/start（代理登録の人に送るリンク）は開いただけではトークンを使わず、ボタン（GET のフォーム）で /auth/callback へ送る。noindex・no-referrer |
-| 利用者の画面（/mypage・/timeline・/messages・/cart・/checkout・/orders/[id]・/notifications・/kyc・/listings/new・/listings/[id]/edit） | 要 | requireViewer（停止・退会は /auth/suspended へ） | 操作ごと（下） | 他人の注文などは RLS で 0 件 → 404 |
+| 利用者の画面（/mypage・/timeline・/messages・/cart・/checkout・/orders/[id]・/notifications・/reactions・/kyc・/listings/new・/listings/[id]/edit） | 要 | requireViewer（停止・退会は /auth/suspended へ） | 操作ごと（下） | 他人の注文などは RLS で 0 件 → 404 |
 | server action（出品・カート・購入・発送・受取・レビュー・つぶやき・コメント・いいね・フォロー・ブロック・通報・チャット・本人確認・振込申請・プロフィール・退会・画像の上げ） | 要 | actionViewer＋役割・本人確認（assertKyc）。DB の関数でも同じ確認 | listingUser・checkoutUser・messageUser・postUser・commentUser・reactUser・reportUser・kycUser・payoutUser・uploadUser・videoUser | 入力は zod で形を確かめる。formData をそのまま DB に書かない（O4） |
 | 管理画面（/admin 以下）と管理の server action | 要（運営者は MFA） | requireAdmin／actionAdmin → service_role で管理の関数（中で assert_admin） | なし（運営者だけ） | 管理画面があること自体を見せない（404） |
 | webhook（/api/webhooks/stripe・/api/webhooks/paypay・/api/webhooks/kyc） | 不要 | 署名の照合（鍵が未設定なら 503 で拒否） | なし | 同じ通知の二度受けは payment_events の一意で止める。金額も照合する |

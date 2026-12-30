@@ -1,5 +1,5 @@
 /* 店舗プランの店舗の一覧（管理画面・0037）。申込みの審査と、運営が直接作る店舗。
-   既定は「審査中」。行から店舗の詳細（承認・お断り・取り消し・キャラの上限・メール・情報）へ移る。 */
+   既定は「審査中」。行から店舗の詳細（承認・お断り・取り消し・キャストの上限・メール・情報）へ移る。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import AdminShell from "@/components/admin/AdminShell";
@@ -47,10 +47,10 @@ export default async function AdminShopsPage({ searchParams }: PageProps<"/admin
     <AdminShell active="shops" title="店舗">
       <Card icon="🏪" tone="blue" title="店舗プランの決まり">
         <ul className="adm-hint" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9, fontSize: 12 }}>
-          <li>店舗は、1つのアカウントで複数のキャラ（キャスト）を持ち、スタッフが代わりに出品・つぶやきをします。キャラはログインしません。</li>
+          <li>店舗は、1つのアカウントで複数のキャストを持ち、スタッフが代わりに出品・つぶやきをします。キャストはログインしません。</li>
           <li>登録は運営の承認制です。申込みは「審査中」に並びます。運営が下の「店舗を作る」で直接、承認済みの店舗を作ることもできます。</li>
-          <li>キャラの年齢と本人の確認は、登録の前に店舗が行い、確かめた日と方法が記録に残ります（パンティアは個別に確かめません）。</li>
-          <li>キャラの上限は店舗ごとに{CAST_LIMIT_RANGE}。既定は5人です（運営のテスト用の店舗は10人まで上げられます）。</li>
+          <li>キャストの年齢と本人の確認は、登録の前に店舗が行い、確かめた日と方法が記録に残ります（パンティアは個別に確かめません）。</li>
+          <li>キャストの上限は店舗ごとに{CAST_LIMIT_RANGE}。既定は5人です（運営のテスト用の店舗は10人まで上げられます）。</li>
           <li>ログインのメールアドレスを替えられるのは、運営が直接作った店舗だけです（申し込んだ店舗のアドレスは、本人が設定から替えます）。</li>
           <li>承認・お断り・取り消し・上限・情報の修正・メールの変更は、アクティビティログに残ります。</li>
           <li>月額の料金はサイトの外で請求します（ここでは扱いません）。</li>
@@ -74,7 +74,7 @@ export default async function AdminShopsPage({ searchParams }: PageProps<"/admin
                 <tr>
                   <th>店舗</th>
                   <th>状態</th>
-                  <th>キャラ</th>
+                  <th>キャスト</th>
                   <th>作り方</th>
                   <th>申込み</th>
                   <th>決めた日</th>
@@ -114,7 +114,7 @@ export default async function AdminShopsPage({ searchParams }: PageProps<"/admin
   );
 }
 
-/** 店ごとのキャラの数（退会した人は数えない。上限の数え方と同じ） */
+/** 店ごとのキャストの数（退会した人は数えない。上限の数え方と同じ） */
 async function castCounts(service: ReturnType<typeof createServiceClient>, ids: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (ids.length === 0) return out;

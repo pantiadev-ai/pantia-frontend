@@ -452,7 +452,7 @@ export default function PurchasePanel(p: Props) {
             </div>
           ) : null}
           <div className="purchase-note">
-            {p.media ? "💬" : "📦"} <span>{p.media ? "お支払いの確認後に、取引のメッセージでお渡しします（送料なし）" : "発送後に追跡番号をお知らせします"}</span>
+            {p.media ? "💬" : "📦"} <span>{p.media ? "お支払いの確認後に、取引のメッセージでお渡しします（送料なし）" : "発送後に追跡番号をお知らせします（店舗の商品は、出ないことがあります）"}</span>
           </div>
           <div className="purchase-note">
             ⚠️ <span>{p.media ? "画像・動画の性質上、お渡し後の返品はお受けできません" : "商品の性質上、発送後の返品はお受けできません"}</span>

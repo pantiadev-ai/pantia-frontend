@@ -6,8 +6,9 @@ import Form from "next/form";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import Heartbeat from "@/components/Heartbeat";
-import { navCounts, requireAdminPage } from "@/lib/admin";
+import { characterReactionUnread, navCounts, requireAdminPage } from "@/lib/admin";
 import { bellItems, bellTotal } from "@/lib/admin-bell";
+import { unreadTotal } from "@/lib/reactions";
 import { SITE_NAME } from "@/lib/site";
 import { createServiceClient } from "@/lib/supabase/service";
 import AdminBell from "./AdminBell";
@@ -18,14 +19,17 @@ export type AdminPanel =
   | "users"
   | "proxy"
   | "characters"
+  | "reactions"
   | "tweets"
   | "items"
   | "orders"
+  | "reship"
   | "sales"
   | "kyc"
   | "reports"
   | "moderation"
   | "ranking"
+  | "recommendations"
   | "settings"
   | "logs"
   | "search"
@@ -66,7 +70,7 @@ function NavLink({ item, active }: { item: NavItem; active: AdminPanel }) {
 
 export default async function AdminShell({ active, title, children }: { active: AdminPanel; title: string; children: ReactNode }) {
   const me = await requireAdminPage();
-  const c = await navCounts(createServiceClient(), me.id);
+  const [c, reactions] = await Promise.all([navCounts(createServiceClient(), me.id), characterReactionUnread(me.id)]);
   const pending = bellTotal(c);
 
   const sections: { label: string; items: NavItem[] }[] = [
@@ -79,10 +83,14 @@ export default async function AdminShell({ active, title, children }: { active: 
         { key: "shops", href: "/admin/shops", icon: "🏪", label: "店舗", sub: "店舗プラン" },
         { key: "proxy", href: "/admin/proxy", icon: "🤝", label: "代理登録" },
         { key: "characters", href: "/admin/characters", icon: "🎭", label: "キャラ" },
+        // キャラあてのフォロー・いいね・お気に入り（0045）
+        { key: "reactions", href: "/admin/reactions", icon: "💗", label: "キャラの通知", badges: [{ count: unreadTotal(reactions.values()), tone: "blue", label: "未読" }] },
         { key: "tweets", href: "/admin/tweets", icon: "💭", label: "つぶやき", sub: "キャラとして" },
         { key: "items", href: "/admin/items", icon: "📦", label: "商品管理" },
         // 先方の声 ㉝ 2026-12-01「週間ランキングを手動で変更できるように」
-        { key: "ranking", href: "/admin/ranking", icon: "👑", label: "ランキング", sub: "順位の固定" },
+        { key: "ranking", href: "/admin/ranking", icon: "👑", label: "ランキング", sub: "順位の操作" },
+        // 先方の依頼 2026-12-30「おススメは順位の操作と別の機能に」
+        { key: "recommendations", href: "/admin/recommendations", icon: "⭐", label: "おすすめ", sub: "ランキングの札" },
         {
           key: "orders",
           href: "/admin/orders",
@@ -92,6 +100,18 @@ export default async function AdminShell({ active, title, children }: { active: 
           badges: [
             { count: c.newOrders, tone: "blue", label: "新しい注文" },
             { count: c.refunds, tone: "", label: "返金待ち" },
+          ],
+        },
+        // 先方の依頼 2026-12-30「代理発送の作業が発生したら通知が欲しい」（0047）
+        {
+          key: "reship",
+          href: "/admin/orders/reship",
+          icon: "📮",
+          label: "代理配送",
+          sub: "到着・発送",
+          badges: [
+            { count: c.proxyWaiting + c.proxyArrived, tone: "yellow", label: "作業待ち" },
+            { count: c.proxyRequests, tone: "blue", label: "依頼（出品者の発送待ち）" },
           ],
         },
         { key: "sales", href: "/admin/sales", icon: "💰", label: "売上・振込管理", badges: todo(c.payouts, "yellow") },

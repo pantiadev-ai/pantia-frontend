@@ -9,6 +9,10 @@ export type BellCounts = {
   refunds: number;
   payouts: number;
   newOrders: number;
+  /** 代理配送: 出品者の発送待ち／運営に未着／到着済みで購入者へ未発送（0047） */
+  proxyRequests: number;
+  proxyWaiting: number;
+  proxyArrived: number;
 };
 
 export type BellItem = { key: keyof BellCounts; icon: string; label: string; count: number; href: string };
@@ -17,6 +21,9 @@ export type BellItem = { key: keyof BellCounts; icon: string; label: string; cou
 const ROWS: readonly Omit<BellItem, "count">[] = [
   { key: "refunds", icon: "💸", label: "返金待ちの注文", href: "/admin/orders" },
   { key: "newOrders", icon: "🛍", label: "新しい注文", href: "/admin/orders" },
+  { key: "proxyArrived", icon: "📦", label: "代理配送：購入者への発送待ち", href: "/admin/orders/reship?tab=arrived" },
+  { key: "proxyWaiting", icon: "📥", label: "代理配送：運営への到着待ち", href: "/admin/orders/reship" },
+  { key: "proxyRequests", icon: "📮", label: "代理配送の依頼（出品者の発送待ち）", href: "/admin/orders/reship?tab=requested" },
   { key: "kyc", icon: "🪪", label: "本人確認（KYC）の審査待ち", href: "/admin/kyc" },
   { key: "reports", icon: "🚩", label: "未対応の通報", href: "/admin/reports" },
   { key: "held", icon: "🛡", label: "保留中の投稿・メッセージ", href: "/admin/moderation" },

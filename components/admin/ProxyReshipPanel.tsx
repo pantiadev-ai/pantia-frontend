@@ -1,7 +1,7 @@
 "use client";
 /* 注文の詳細（管理画面）の「代理配送の到着・再発送」の操作（0036）。
-   ・到着を登録: 確認の窓で照合のメモ（任意・500字）を入れて確定。同じ箱で同じ荷物（追跡番号が同じ）の発送済みの注文がまとめて到着になる（別の荷物の注文は未着のまま）。
-   ・再発送を登録: 確認の窓で配送会社と追跡番号を入れて確定。同じ箱の到着済みの注文をまとめて、購入者に追跡番号が届く。
+   ・到着を登録: 確認の窓で照合のメモ（任意・500字）を入れて確定。同じ箱で同じ荷物（追跡番号が同じ。店舗の追跡番号の無い荷物は、一緒に発送を連絡した物。0046）の発送済みの注文がまとめて到着になる（別の荷物の注文は未着のまま）。
+   ・発送を完了（再発送の登録）: 確認の窓で配送会社と追跡番号を入れて確定。同じ箱の到着済みの注文をまとめて、購入者に追跡番号が届く。
    ・宛先を表示: 押すまで出さない。押すと購入者の指定先（自宅か郵便局留め）を出し、見たことが記録に残る（order.proxy_address_view）。
    窓の形は ActionButton と同じ。入力が2つあるので別の部品にした（ActionButton の op の振り分けは触らない）。 */
 import { useCallback, useState, useTransition } from "react";
@@ -20,6 +20,7 @@ export default function ProxyReshipPanel({
   stage,
   canOperate,
   boxNote,
+  compact = false,
 }: {
   orderId: string;
   stage: ProxyStage;
@@ -27,6 +28,8 @@ export default function ProxyReshipPanel({
   canOperate: boolean;
   /** 同じ箱の注文の案内（まとめて登録されることを窓に出す）。無ければ空 */
   boxNote: string;
+  /** 一覧の行の中: ボタンだけ（宛先の表示は詳細で） */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState<Kind | null>(null);
   const [note, setNote] = useState("");
@@ -100,14 +103,14 @@ export default function ProxyReshipPanel({
         )}
         {canReship && (
           <button type="button" className="action-btn approve" onClick={() => setOpen("reship")}>
-            再発送を登録
+            発送を完了
           </button>
         )}
       </div>
 
-      {canOperate && (
+      {canOperate && !compact && (
         <div className="adm-form" style={{ marginTop: 12 }}>
-          <div className="adm-label">再発送の宛先（購入者の指定先）</div>
+          <div className="adm-label">購入者のお届け先</div>
           {address === undefined ? (
             <div>
               <button type="button" className="adm-save" onClick={showAddress} disabled={loading}>
@@ -142,7 +145,7 @@ export default function ProxyReshipPanel({
       )}
 
       {open && (
-        <Modal title={open === "arrived" ? "到着を登録しますか？" : "再発送を登録しますか？"} onClose={close} busy={pending}>
+        <Modal title={open === "arrived" ? "到着を登録しますか？" : "発送を完了しますか？"} onClose={close} busy={pending}>
           {open === "arrived" ? (
             <>
               <p className="adm-pre">
@@ -174,7 +177,7 @@ export default function ProxyReshipPanel({
               <p className="adm-pre">
                 {[
                   "購入者の指定先へ、運営の名義で発送したことを登録します。",
-                  "購入者に配送会社と追跡番号のお知らせが届きます（出品者には届きません）。",
+                  "購入者には配送会社と追跡番号、出品者には発送が済んだことだけのお知らせが届きます。",
                   "購入者の受け取りの連絡か、発送から決まった日数で取引が完了します。",
                   boxNote,
                 ]
@@ -224,7 +227,7 @@ export default function ProxyReshipPanel({
               やめる
             </button>
             <button type="button" className="adm-btn primary" onClick={submit} disabled={pending}>
-              {pending ? "送信中…" : open === "arrived" ? "到着を登録する" : "再発送を登録する"}
+              {pending ? "送信中…" : open === "arrived" ? "到着を登録する" : "発送を完了する"}
             </button>
           </div>
         </Modal>

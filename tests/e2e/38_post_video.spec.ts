@@ -419,9 +419,11 @@ test.describe("管理画面からキャラとしてつぶやく", () => {
     const marked = await admin().rpc("admin_mark_character", { p_admin: adm.id, p_user: chara.id, p_note: "E2E のキャラ" });
     if (marked.error) throw new Error(`キャラの印を付けられませんでした: ${marked.error.message}`);
 
-    // キャラの一覧の「つぶやく」から、そのキャラを選んだ状態で開く
-    await page.goto("/admin/characters");
-    await page.getByRole("row").filter({ hasText: chara.nickname }).getByRole("link", { name: "つぶやく" }).click();
+    // キャラの一覧の「管理する」の先のつぶやきから、つぶやきの画面を、そのキャラを選んだ状態で開く
+    await page.goto(`/admin/characters?q=${encodeURIComponent(chara.nickname)}`);
+    await page.getByRole("row").filter({ hasText: chara.nickname }).getByRole("link", { name: "管理する" }).click();
+    await expect(page).toHaveURL(new RegExp(`/admin/characters/${chara.id}`));
+    await page.goto(`/admin/tweets?as=${chara.id}`);
     await expect(page).toHaveURL(new RegExp(`/admin/tweets\\?as=${chara.id}$`));
     const picker = page.getByLabel("つぶやくキャラ");
     await expect(picker).toHaveValue(chara.id);

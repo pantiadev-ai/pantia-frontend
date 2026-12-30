@@ -1,4 +1,4 @@
-/* 店舗がキャラの出品を編集する（店舗プラン・0037）。読むのは店舗の権限（RLS の listings_read が acting_ids で通す）。
+/* 店舗がキャストの出品を編集する（店舗プラン・0037）。読むのは店舗の権限（RLS の listings_read が acting_ids で通す）。
    運営が止めた（hidden）・削除した（deleted）出品は開けない。売り切れは直せないことを出す（app/listings/[id]/edit と同じ）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -16,7 +16,7 @@ import { getCastProfile, getMyShop } from "@/lib/shop";
 import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata: Metadata = { title: "キャラの出品を編集する", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "キャストの出品を編集する", robots: { index: false, follow: false } };
 
 export default async function ShopCastEditListingPage({ params, searchParams }: PageProps<"/shop/casts/[id]/listings/[lid]/edit">) {
   const { id, lid } = await params;
@@ -41,7 +41,7 @@ export default async function ShopCastEditListingPage({ params, searchParams }: 
     <>
       <SiteHeader variant="form" />
       <div className="breadcrumb">
-        <Link href="/shop">店舗の管理</Link>
+        <Link href="/shop">キャスト</Link>
         <span className="bc-sep">›</span>
         <Link href={`/shop/casts/${cast.id}`}>{displayName(cast.nickname)}</Link>
         <span className="bc-sep">›</span>
@@ -61,7 +61,7 @@ export default async function ShopCastEditListingPage({ params, searchParams }: 
               <br />
               <Link href={`/items/${l.id}`}>商品ページを見る →</Link>
               <br />
-              <Link href={`/shop/casts/${cast.id}`}>キャラの管理へ戻る →</Link>
+              <Link href={`/shop/casts/${cast.id}`}>キャストの管理へ戻る →</Link>
             </div>
           </div>
         </main>

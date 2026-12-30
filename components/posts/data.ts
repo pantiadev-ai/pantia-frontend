@@ -190,7 +190,7 @@ function asRecord(x: unknown): Record<string, unknown> | null {
 const numOr = (x: unknown, d = 0) => (typeof x === "number" && Number.isFinite(x) ? x : d);
 const strOrNull = (x: unknown) => (typeof x === "string" ? x : null);
 
-/** おすすめの出品者（今週の販売数・評価の順。ブロックし合った相手は DB が除く）。自分は除き、フォロー中かを付ける */
+/** おすすめの出品者（週間ランキングの順。販売数はランキングの返り値に無いので profiles から読む（0044）。ブロックし合った相手は DB が除く）。自分は除き、フォロー中かを付ける */
 export async function loadRecommendedSellers(
   supabase: Supa,
   viewerId: string | null,
@@ -210,9 +210,20 @@ export async function loadRecommendedSellers(
       lastSeenAt: strOrNull(r.last_seen_at),
       rating: numOr(r.rating),
       ratingCount: numOr(r.rating_count),
-      salesCount: numOr(r.sales_count),
+      salesCount: 0,
       following: false,
     }));
+  if (list.length) {
+    const { data: p } = await supabase
+      .from("profiles")
+      .select("id, sales_count")
+      .in(
+        "id",
+        list.map((s) => s.id),
+      );
+    const sales = new Map((p ?? []).map((x) => [x.id, x.sales_count]));
+    for (const s of list) s.salesCount = sales.get(s.id) ?? 0;
+  }
   if (viewerId && list.length) {
     const { data: f } = await supabase
       .from("follows")

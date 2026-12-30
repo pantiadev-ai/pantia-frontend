@@ -62,9 +62,10 @@ const MESSAGES: Record<string, string> = {
   consent_missing: "どちらかがメッセージの確認に同意していないため、この会話は開けません。",
   view_grant_required: "この会話は開いていないか、開いてから30分を過ぎました。理由を書いて開き直してください。",
   shop_not_approved: "店舗プランの承認が済んでいないか、取り消されています。",
-  shop_cast_hold: "この店舗は今は使えないため、キャラの出品・つぶやきを公開できません。下書きとして保存できます。",
+  character_managed: "このキャラは運営がメールなしで作ったため、印を外せません（外すとだれも操作できなくなります）。使わないときは、ユーザーの詳細で利用を止めてください。",
+  shop_cast_hold: "この店舗は今は使えないため、キャストの出品・つぶやきを公開できません。下書きとして保存できます。",
   shop_role: "店舗プランの店舗は、購入者に替えられません。替えたいときは運営にお問い合わせください。",
-  cast_limit: "キャラの登録の上限に達しています。上限を増やすときは運営にご相談ください。",
+  cast_limit: "キャストの登録の上限に達しています。上限を増やすときは運営にご相談ください。",
 };
 
 export type DbError = { message?: string; code?: string; details?: string | null; hint?: string | null } | null | undefined;

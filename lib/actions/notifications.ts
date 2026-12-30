@@ -6,6 +6,7 @@ import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
+import { NOT_IN_NOTICES } from "@/lib/reactions";
 import { isUuid } from "@/lib/search";
 import { noticeOwnerIds } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
@@ -45,6 +46,7 @@ export async function markAllRead(): Promise<ActionResult> {
       .from("notifications")
       .update({ read_at: new Date().toISOString() })
       .in("user_id", await noticeOwnerIds(v))
+      .not("kind", "in", NOT_IN_NOTICES)
       .is("read_at", null);
     throwDb(error);
     revalidatePath("/notifications");

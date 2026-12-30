@@ -1,18 +1,19 @@
 /* 画面の上の帯。見本ごとに囲いのクラス（list-header・detail-header…）が違うので variant で切り替える。
    中身（ロゴ・検索・メニュー）は同じ形。ログインの有無でメニューを替える。
    1024px 以下（スマホと iPad）では pt-desk の項目を隠し、右上の「☰ メニュー」（MobileMenu）にまとめる。
-   頭に残すのは、ログイン中は 💬 🔔、ログインしていないときは「ログイン」だけ（2026-11-03 に運営から指摘） */
+   頭に残すのは、ログイン中は 💬 🔔（出品者と店舗には、フォロー・いいねの通知の 💗 も）、ログインしていないときは「ログイン」だけ（2026-11-03 に運営から指摘） */
 import Link from "next/link";
 import Heartbeat from "@/components/Heartbeat";
 import MobileMenu, { type MenuLink } from "@/components/MobileMenu";
 import { getViewer, type Viewer } from "@/lib/auth";
 import { san } from "@/lib/format";
-import { getUnread } from "@/lib/unread";
+import { badgeText } from "@/lib/reactions";
+import { getUnread, NO_UNREAD } from "@/lib/unread";
 import { SITE_NAME } from "@/lib/site";
 
 export type HeaderVariant = "index" | "list" | "detail" | "form" | "mypage" | "timeline" | "tweets" | "seller" | "terms" | "app";
 
-export type NavKey = "sellers" | "items" | "tweets" | "ranking" | "timeline" | "mypage" | "messages" | "notifications";
+export type NavKey = "sellers" | "items" | "tweets" | "ranking" | "timeline" | "mypage" | "messages" | "notifications" | "reactions";
 
 type Props = {
   variant: HeaderVariant;
@@ -51,7 +52,7 @@ export function mobileMenuLinks(viewer: Viewer | null): MenuLink[] {
 
 export default async function SiteHeader({ variant, active, search }: Props) {
   const viewer = await getViewer();
-  const unread = viewer ? await getUnread() : { notifications: 0, messages: 0 };
+  const unread = viewer ? await getUnread() : NO_UNREAD;
   const cls = (key: NavKey, extra = "") => [active === key ? "nav-active" : "", extra].filter(Boolean).join(" ") || undefined;
   // 見本の timeline だけ通知の囲いが notif-wrap、mypage は notif-btn
   const bellClass = variant === "timeline" ? "notif-wrap" : variant === "mypage" ? "notif-btn" : "";
@@ -88,6 +89,11 @@ export default async function SiteHeader({ variant, active, search }: Props) {
             <Link href="/notifications" className={cls("notifications", `pt-bell ${bellClass}`)} aria-label={`お知らせ${unread.notifications ? `（未読 ${unread.notifications}件）` : ""}`}>
               🔔{unread.notifications ? <span className="pt-dot notif-dot" /> : null}
             </Link>
+            {viewer.role === "seller" ? (
+              <Link href="/reactions" className={cls("reactions", `pt-bell ${bellClass}`)} aria-label={`通知${unread.reactions ? `（未読 ${unread.reactions}件）` : ""}`} title="通知（フォロー・いいね）">
+                💗{unread.reactions ? <span className="pt-count">{badgeText(unread.reactions)}</span> : null}
+              </Link>
+            ) : null}
             <div className="nav-divider pt-desk" />
             <Link href="/mypage" className={`${active === "mypage" ? "nav-active" : "nav-login"} pt-desk pt-name`} title={san(viewer.nickname)}>
               {san(viewer.nickname)}

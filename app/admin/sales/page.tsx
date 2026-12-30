@@ -121,7 +121,9 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
                   // 店舗の一括の申請（申請の時の店名と名義。個人の申請・0040 より前の申請は null）
                   const shop = p.shop_name ? { name: p.shop_name, payee_name: p.shop_payee_name ?? "" } : null;
                   const transfer = [
-                    ...(shop ? [`店舗の一括の申請（${shop.name}）・申込みの振込先の名義: ${shop.payee_name}`] : []),
+                    ...(shop ? [shop.payee_name
+                            ? `店舗の一括の申請（${shop.name}）・申込みの振込先の名義: ${shop.payee_name}`
+                            : `店舗の一括の申請（${shop.name}）・振込先の名義の登録なし（下の口座の名義を確かめてください）`] : []),
                     `振込先: ${p.bank_name} ${p.branch_name}`,
                     `口座: ${ACCOUNT_TYPE[p.account_type] ?? p.account_type} ${p.account_number}`,
                     `名義（カナ）: ${p.holder_kana}`,
@@ -137,7 +139,7 @@ export default async function AdminSalesPage({ searchParams }: PageProps<"/admin
                         </Link>
                         {shop && (
                           <div className="adm-hint" data-testid="payout-shop">
-                            🏪 店舗（{shop.name}）・申込みの名義 {shop.payee_name}
+                            🏪 店舗（{shop.name}）{shop.payee_name ? `・申込みの名義 ${shop.payee_name}` : "・名義の登録なし（口座の名義を確かめてください）"}
                           </div>
                         )}
                       </td>

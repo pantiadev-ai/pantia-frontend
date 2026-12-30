@@ -27,6 +27,8 @@ with
     ('thread_view_grants'),
     -- 0027 週間ランキングの固定
     ('ranking_pins'),
+    -- 0044 おすすめ
+    ('recommendations'),
     -- 0039 運営あての知らせのメール
     ('admin_mail_queue')
   ),
@@ -40,7 +42,7 @@ with
     ('follows_count'), ('handle_new_user'), ('is_blocked_with'), ('is_end_user'), ('is_following'), ('is_verified'),
     ('kyc_apply_decision'), ('kyc_mark_purged'), ('kyc_provider_result'), ('kyc_set_provider_ref'), ('legacy_clean'), ('listing_quote'),
     ('listings_announce'), ('listings_guard'), ('looks_spammy'), ('mark_group_paid'), ('mark_refunded'), ('mark_thread_read'),
-    ('migrate_legacy_data'), ('my_balance'), ('my_ledger'), ('my_profile'), ('my_threads'), ('my_unread_messages'),
+    ('migrate_legacy_data'), ('my_balance'), ('my_ledger'), ('my_profile'), ('my_threads'), ('my_unread_messages'), ('my_unread_by_owner'),
     ('notify'), ('open_thread'), ('paths_ok'), ('pin_post'), ('post_comments_after'), ('post_comments_guard'),
     ('post_likes_count'), ('post_review'), ('post_system_message'), ('posts_announce'), ('posts_guard'), ('prepare_order'),
     ('quote_listing'), ('rate_limit_take'), ('request_payout'), ('request_role_change'), ('san'), ('search_listings'),
@@ -69,10 +71,14 @@ with
     ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread'),
     -- 0027 週間ランキングの固定
     ('admin_pin_ranking'), ('admin_unpin_ranking'),
+    -- 0044 おすすめ・運営用の並び
+    ('admin_recommend'), ('admin_unrecommend'), ('weekly_ranking_rows'),
     -- 0039 運営あての知らせのメール
     ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail'),
     -- 0041 保留のメッセージの知らせ・つぶやきの URL
-    ('contains_url'), ('messages_held_admin_mail'), ('posts_url_guard')
+    ('contains_url'), ('messages_held_admin_mail'), ('posts_url_guard'),
+    -- 0043 管理者が運営のキャラを代わりに操作する
+    ('own_ids'), ('operated_character_ids'), ('operated_character_profile'), ('admin_create_managed_character'), ('admin_character_stats'), ('is_admin_character')
   ),
   new_buckets(id) as (values
     ('avatars'), ('chat-images'), ('kyc-documents'), ('listing-images'), ('post-images')
@@ -310,8 +316,10 @@ select 33, 'ランキングの固定（ranking_pins）は関数からしか書�
   -- 当てる前に流しても止まらないよう、表が無いときは数えない（138 行の items と同じ書き方）
   '固定: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', coalesce(to_regclass('public.ranking_pins')::text, '(select 1 where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
 union all
-select 34, '週間ランキングが固定を使い、固定する・外す関数は管理（service_role）だけ（0027）',
-  case when (select prosrc from pg_proc where oid = to_regprocedure('public.weekly_ranking(text,integer)')) not like '%ranking_pins%' then 'NG'
+select 34, '週間ランキングが固定を使い、固定する・外す関数は管理（service_role）だけ（0027。0044 からは weekly_ranking_rows が固定を使い、公開の weekly_ranking はその並びを返す。返り値は 51 で見る）',
+  case when (select prosrc from pg_proc where oid = coalesce(to_regprocedure('public.weekly_ranking_rows(text,integer)'), to_regprocedure('public.weekly_ranking(text,integer)'))) not like '%ranking_pins%' then 'NG'
+       when to_regprocedure('public.weekly_ranking_rows(text,integer)') is not null
+         and (select prosrc from pg_proc where oid = to_regprocedure('public.weekly_ranking(text,integer)')) not like '%weekly_ranking_rows%' then 'NG'
        when to_regprocedure('public.admin_pin_ranking(uuid,text,integer,uuid)') is null
          or to_regprocedure('public.admin_unpin_ranking(uuid,text,integer)') is null then 'NG'
        when has_function_privilege('anon', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE')
@@ -531,7 +539,7 @@ select 45, '店舗プラン（0037）。shops・shop_casts は RLS あり・画�
                                           ('profiles', 'profiles_update_own'), ('profiles', 'profiles_read')) x(tbl, pol)
                     where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
                                         and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
-       when (select prosrc from pg_proc where oid = to_regprocedure('public.acting_ids()')) not like '%shop_ok%'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.own_ids()')) not like '%shop_ok%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_is_public(uuid)')) not like '%shop_ok%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.seller_is_public(uuid)')) not like '%shop_cast_held%'
          or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = 'profiles' and p.policyname = 'profiles_read' and p.qual like '%shop_cast_held%')
@@ -952,8 +960,7 @@ union all
 select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast_held は使えない店のキャラだけ true＝shop_ok を見る。trigger と式は残す）。注文の読み・お届け先・カート・お気に入り・コメントの削除の方針は acting_ids を使い、お届け先は代理配送を見る。注文の操作の6つの関数・shop_sales・shop_request_payout・request_payout は search_path を固定した definer で、acts_for か shop_ok を使う（キャラは request_payout を使えない）。seller_fee_rate は店のキャラも見る。台帳の種類に shop_sweep。申込みを運営へ知らせる trigger。店のキャラとのメッセージ: 会話・メッセージ・お知らせの方針と、送る・既読・ミュート・ハート・交渉中・一覧・通報の関数は acting_ids／acts_for を使い、案A の止め（trigger messages_shop_cast と open_thread の断り）は無い。店から開く shop_open_thread。follows_insert は acting_ids。claim_mail_batch は shop_ok の店だけ。再点検 #49: request_payout は承認済みの店も断る（shop_ok）。一括の申請は payouts.shop_name・shop_payee_name に申請の時の店名と名義を残す。withdraw_internal は店のキャラの注文と残高も見る。seller_can_leave は承認済みの店を断る（shop_role）。seller_cancel_order_run は seller_active を見る。中の関数は画面から呼べない',
   case when to_regprocedure('public.shop_cast_held(uuid)') is null
          or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_cast_held(uuid)')) not like '%shop_ok(%' then 'NG'
-       when exists (select 1 from (values ('orders', 'orders_party_read'), ('order_addresses', 'order_addresses_seller'), ('cart_items', 'cart_own_insert'),
-                                          ('favorites', 'favorites_own_insert'), ('post_comments', 'post_comments_delete')) x(tbl, pol)
+       when exists (select 1 from (values ('orders', 'orders_party_read'), ('order_addresses', 'order_addresses_seller'), ('post_comments', 'post_comments_delete')) x(tbl, pol)
                     where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
                                         and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
        when (select qual from pg_policies where schemaname = 'public' and tablename = 'order_addresses' and policyname = 'order_addresses_seller') not like '%anonymous%' then 'NG'
@@ -986,8 +993,7 @@ select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast
        when exists (select 1 from pg_trigger where tgrelid = 'public.messages'::regclass and tgname = 'messages_shop_cast')
          or to_regprocedure('public.messages_shop_cast()') is not null
          or (select prosrc from pg_proc where oid = to_regprocedure('public.open_thread(uuid)')) like '%shop_cast_messages%' then 'NG'
-       when exists (select 1 from (values ('threads', 'threads_party_read'), ('messages', 'messages_party_read'), ('notifications', 'notifications_own_read'),
-                                          ('notifications', 'notifications_own_update'), ('notifications', 'notifications_own_delete'), ('follows', 'follows_insert')) x(tbl, pol)
+       when exists (select 1 from (values ('threads', 'threads_party_read'), ('messages', 'messages_party_read')) x(tbl, pol)
                     where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
                                         and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%acting_ids%')) then 'NG'
        when exists (select 1 from unnest(array['public.send_message(uuid,text,text[],uuid)', 'public.mark_thread_read(uuid)', 'public.set_thread_muted(uuid,boolean)',
@@ -1000,7 +1006,7 @@ select 48, '店舗プランの第2段（0040）。止めを外した（shop_cast
                        or has_function_privilege('anon', f.sig, 'EXECUTE')
                        or not has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
        when to_regprocedure('public.my_threads()') is not null
-         or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%acting_ids%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%own_ids%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.my_threads(uuid)')) not like '%acts_for(p_as)%'
          or not exists (select 1 from pg_proc where oid = to_regprocedure('public.my_threads(uuid)') and pg_get_function_result(oid) like '%as_id uuid, as_name text%')
          or has_function_privilege('anon', 'public.my_threads(uuid)', 'EXECUTE')
@@ -1053,4 +1059,108 @@ select 50, 'カテゴリ「画像・動画」（0042）',
          or has_function_privilege('authenticated', to_regprocedure('public.listings_media()'), 'EXECUTE') then 'NG'
        else 'OK' end,
   '画像・動画の出品: ' || (select count(*)::text from public.listings where category = 'media') || ' 件'
+union all
+select 52, '管理者が運営のキャラを代わりに操作する（0043）',
+  case when exists (select 1 from unnest(array['public.own_ids()', 'public.operated_character_ids()', 'public.acting_ids()', 'public.operated_character_profile(uuid)',
+                      'public.admin_create_managed_character(uuid,uuid,text)', 'public.admin_character_stats(uuid,uuid[])', 'public.is_admin_character(uuid,uuid)']) f(sig)
+                    where to_regprocedure(f.sig) is null
+                       or not (select prosecdef from pg_proc where oid = to_regprocedure(f.sig))
+                       or not coalesce((select 'search_path=""' = any (p.proconfig) from pg_proc p where p.oid = to_regprocedure(f.sig)), false)) then 'NG'
+       -- 広げるのは、二段階認証まで済んだ管理者と、店舗・店のキャストでないキャラだけ
+       when exists (select 1 from unnest(array['%aal2%', '%admin_users%', '%shop_casts%', '%public.shops%']) w(pat)
+                    where (select prosrc from pg_proc where oid = to_regprocedure('public.operated_character_ids()')) not like w.pat)
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.acting_ids()')) not like '%operated_character_ids%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.acting_ids()')) not like '%own_ids%' then 'NG'
+       -- 管理者自身の用事（お知らせ・買い物・フォロー）には混ぜない
+       when exists (select 1 from (values ('notifications', 'notifications_own_read'), ('notifications', 'notifications_own_update'), ('notifications', 'notifications_own_delete'),
+                                          ('cart_items', 'cart_own_insert'), ('favorites', 'favorites_own_insert'), ('follows', 'follows_insert')) x(tbl, pol)
+                    where not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = x.tbl and p.policyname = x.pol
+                                        and (coalesce(p.qual, '') || coalesce(p.with_check, '')) like '%own_ids%')) then 'NG'
+       when has_function_privilege('anon', 'public.operated_character_ids()', 'EXECUTE')
+         or has_function_privilege('anon', 'public.operated_character_profile(uuid)', 'EXECUTE')
+         or not has_function_privilege('authenticated', 'public.operated_character_profile(uuid)', 'EXECUTE')
+         or exists (select 1 from unnest(array['public.admin_create_managed_character(uuid,uuid,text)', 'public.admin_character_stats(uuid,uuid[])', 'public.is_admin_character(uuid,uuid)']) f(sig)
+                    where has_function_privilege('anon', f.sig, 'EXECUTE') or has_function_privilege('authenticated', f.sig, 'EXECUTE')) then 'NG'
+       when (select prosrc from pg_proc where oid = to_regprocedure('public.claim_mail_batch(integer)')) not like '%enqueue_admin_mail%' then 'NG'
+       else 'OK' end,
+  'メール無しのキャラ: ' || (select count(*)::text from public.character_accounts where created_via = 'managed') || ' 人'
+union all
+select 51, 'おすすめ（recommendations）と、公開のランキングに件数・固定の印を出さない（0044）',
+  case when to_regclass('public.recommendations') is null
+         or to_regprocedure('public.weekly_ranking_rows(text,integer)') is null
+         or to_regprocedure('public.admin_recommend(uuid,text,uuid)') is null
+         or to_regprocedure('public.admin_unrecommend(uuid,text,uuid)') is null then 'NG'
+       when has_table_privilege('anon', to_regclass('public.recommendations'), 'SELECT')
+         or has_table_privilege('authenticated', to_regclass('public.recommendations'), 'SELECT')
+         or has_table_privilege('service_role', to_regclass('public.recommendations'), 'INSERT')
+         or has_table_privilege('service_role', to_regclass('public.recommendations'), 'DELETE')
+         or has_function_privilege('anon', to_regprocedure('public.weekly_ranking_rows(text,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.weekly_ranking_rows(text,integer)'), 'EXECUTE')
+         or not has_function_privilege('service_role', to_regprocedure('public.weekly_ranking_rows(text,integer)'), 'EXECUTE')
+         or not has_function_privilege('anon', to_regprocedure('public.weekly_ranking(text,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_recommend(uuid,text,uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_unrecommend(uuid,text,uuid)'), 'EXECUTE') then 'NG'
+       -- 実際の返り値で見る（関数が無いときも全体が走るよう、文にして実行する）。NG の行の数を数える:
+       --   ・公開の並びが運営用の並びと違う ・公開の項目が決めた物以外にある（件数・固定の印） ・出ている固定が、決めた順位より下にある
+       when coalesce((xpath('/row/c/text()', query_to_xml($q$
+         with k(kind) as (values ('sellers'), ('listings')),
+           pub as (select k.kind, e.x, e.ord from k, jsonb_array_elements(public.weekly_ranking(k.kind, 50)) with ordinality as e(x, ord)),
+           adm as (select k.kind, e.x, e.ord from k, jsonb_array_elements(public.weekly_ranking_rows(k.kind, 50)) with ordinality as e(x, ord))
+         select (select count(*) from pub full join adm using (kind, ord) where pub.x ->> 'id' is distinct from adm.x ->> 'id')
+              + (select count(*) from pub, jsonb_object_keys(pub.x) as f(name) where f.name <> all (case when pub.kind = 'listings'
+                  then array['id','title','price','category','image_path','like_count','seller_id','seller_name','status','recommended']
+                  else array['id','public_name','avatar_path','age','occupation','follower_count','last_seen_at','rating','rating_count','recommended'] end))
+              + (select count(*) from public.ranking_pins p join adm on adm.kind = p.kind and adm.x ->> 'id' = p.target_id::text
+                  where adm.ord > p.position or (adm.x ->> 'pinned') is distinct from 'true') as c
+         $q$, false, true, '')))[1]::text, '1') <> '0' then 'NG'
+       else 'OK' end, ''
+union all
+select 54, '店舗の発送の連絡（追跡番号なし）・登録の項目・受付の既定（0046）',
+  case when to_regprocedure('public.ship_tracking_optional(uuid)') is null then 'NG'
+       when has_function_privilege('authenticated', to_regprocedure('public.ship_tracking_optional(uuid)'), 'EXECUTE')
+         or has_function_privilege('anon', to_regprocedure('public.ship_tracking_optional(uuid)'), 'EXECUTE')
+         or not (select prosecdef from pg_proc where oid = to_regprocedure('public.ship_tracking_optional(uuid)'))
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_order(uuid,text,text)')) not like '%ship_tracking_optional(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.ship_shipment(uuid,text,text)')) not like '%ship_tracking_optional(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_arrived(uuid,uuid,text)')) not like '%o.shipped_at is not distinct from v_o.shipped_at%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.shop_create_cast(uuid,uuid,date,text,text)')) not like '%accept_messages = true%'
+         or (select count(*) from pg_constraint c where c.conrelid = 'public.shops'::regclass and c.convalidated
+               and c.conname in ('shops_rep_name_check', 'shops_payee_name_check') and pg_get_constraintdef(c.oid) not like '%>= 1%') <> 2 then 'NG'
+       else 'OK' end,
+  '受付を ON にしたキャスト: ' || (select count(*)::text from public.audit_logs where action = 'shop.cast_messages_on') || ' 人'
+union all
+-- 番号は 0045 に合わせて飛ばしてある（ほかの枝の 51〜 とぶつけない）
+select 60, 'フォロー・いいねの通知（0045）',
+  case when to_regclass('public.reactions') is null then 'NG'
+       when not (select relrowsecurity from pg_class where oid = to_regclass('public.reactions'))
+         or has_table_privilege('anon', to_regclass('public.reactions'), 'SELECT')
+         or has_table_privilege('authenticated', to_regclass('public.reactions'), 'SELECT')
+         or has_table_privilege('service_role', to_regclass('public.reactions'), 'SELECT, INSERT, UPDATE, DELETE')
+         or (select count(*) from pg_trigger t where t.tgenabled = 'O' and not t.tgisinternal
+               and t.tgname in ('follows_reaction', 'post_likes_reaction', 'favorites_reaction', 'blocks_reactions', 'profiles_withdrawn_reactions', 'listings_deleted_reactions')) <> 6
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.follows_count()')) like '%notify(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.cleanup_retention()')) not like '%public.reactions%'
+         or has_function_privilege('anon', to_regprocedure('public.my_reactions(uuid,integer,integer)'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.my_reactions(uuid,integer,integer)'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.my_reactions_unread()'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.my_reactions_mark_read(uuid,timestamp with time zone)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.reactions_grouped(uuid[],integer,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions(uuid,uuid,integer,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions_unread(uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions_mark_read(uuid,uuid,timestamp with time zone)'), 'EXECUTE') then 'NG'
+       else 'OK' end,
+  '表の権限・trigger 6本・関数の権限'
+union all
+select 61, '代理配送の作業の知らせ（0047）',
+  case when (select count(*) from pg_trigger t where t.tgenabled = 'O' and not t.tgisinternal and t.tgname = 'orders_proxy_admin_mail'
+               and t.tgrelid = 'public.orders'::regclass) <> 1
+         or has_function_privilege('authenticated', to_regprocedure('public.orders_proxy_admin_mail()'), 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%v_o.seller_id, ''order''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_orders(uuid,text,integer)')) not like '%seller_tracking%'
+         or not has_function_privilege('service_role', to_regprocedure('public.admin_proxy_counts(uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_counts(uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_orders(uuid,text,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)'), 'EXECUTE') then 'NG'
+       else 'OK' end,
+  '代理配送の送り先: ' || (select case when coalesce(forwarding_address, '') = '' then '空（設定が要る）' else '設定あり' end from public.site_settings where id)
 order by no;

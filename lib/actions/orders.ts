@@ -48,10 +48,11 @@ const Ship = z.object({
   tracking: z
     .string()
     .transform((s) => s.normalize("NFKC").toUpperCase().replace(/\s+/g, ""))
-    .pipe(z.string().regex(/^[0-9A-Z-]{4,30}$/)),
+    .pipe(z.string().regex(/^([0-9A-Z-]{4,30})?$/)),
 });
 
-/** 出品者: 発送した（運送会社と追跡番号）。wholeBox なら同じ箱の注文もまとめて（追跡番号は1つ。0030） */
+/** 出品者: 発送した（運送会社と追跡番号）。wholeBox なら同じ箱の注文もまとめて（追跡番号は1つ。0030）。
+    追跡番号の空を許すのは、店舗が自分の店のキャストの注文を発送するときだけ（決めるのは DB の ship_order。ほかは bad_tracking で断る。0046） */
 export async function shipOrder(orderId: string, carrier: string, tracking: string, wholeBox = false): Promise<ActionResult> {
   return runAction(async () => {
     await actionViewer();

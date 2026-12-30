@@ -7,7 +7,7 @@ import Link from "next/link";
 import { nicknamesOf } from "@/lib/admin";
 import { dateTimeJst, orderNo } from "@/lib/format";
 import { CARRIERS, labelOf } from "@/lib/labels";
-import { PROXY_STAGE_BADGE, proxyStage } from "@/lib/proxy-reship";
+import { proxyBoxNote, PROXY_STAGE_BADGE, proxyStage } from "@/lib/proxy-reship";
 import { createServiceClient } from "@/lib/supabase/service";
 import ProxyReshipPanel from "./ProxyReshipPanel";
 import { Badge, Card, Dl } from "./parts";
@@ -15,7 +15,18 @@ import { Badge, Card, Dl } from "./parts";
 export default async function ProxyReshipCard({
   order,
 }: {
-  order: { id: string; status: string; delivery: string; shipped_at: string | null; shipment_id: string };
+  order: {
+    id: string;
+    status: string;
+    delivery: string;
+    shipped_at: string | null;
+    shipment_id: string;
+    title: string;
+    seller_id: string;
+    buyer_id: string;
+    carrier: string | null;
+    tracking_no: string | null;
+  };
 }) {
   const service = createServiceClient();
   const [rowRes, boxRes] = await Promise.all([
@@ -31,18 +42,16 @@ export default async function ProxyReshipCard({
   const row = rowRes.data;
   const box = boxRes.data ?? [];
   const stage = proxyStage(order.status, row);
-  const names = await nicknamesOf(service, [row?.arrived_by, row?.reshipped_by]);
+  const names = await nicknamesOf(service, [order.seller_id, order.buyer_id, row?.arrived_by, row?.reshipped_by]);
   const who = (id: string | null | undefined) => (id ? ` ${names.get(id) ?? "退会したユーザー"}` : "");
   const canOperate = order.status === "shipped" && !rowRes.error;
-  const boxNote = box.length
-    ? `同じ箱の注文（${box.map((b) => orderNo(b.order_no)).join("・")}）のうち、到着は同じ荷物（追跡番号が同じ）の物、再発送は到着済みの物もまとめて登録します。`
-    : "";
+  const boxNote = proxyBoxNote(box.map((b) => orderNo(b.order_no)));
 
   return (
     <Card icon="📦" tone="blue" title="代理配送の到着・再発送" right={<Badge b={PROXY_STAGE_BADGE[stage]} />}>
       <p className="adm-hint" style={{ marginBottom: 10 }}>
-        出品者は運営の転送先へ送ります。運営に届いたら「到着を登録」で中身を照らし合わせ、購入者の指定先へ運営の名義で送ってから「再発送を登録」を押してください。
-        再発送の追跡番号は購入者だけに届き、出品者には伝えません。再発送の前は、購入者の受け取りの連絡も自動の取引完了もありません（日数は再発送から数えます）。
+        出品者は運営の転送先へ送ります。運営に届いたら「到着を登録」で中身を照らし合わせ、購入者の指定先へ運営の名義で送ってから「発送を完了」を押してください。
+        完了すると、購入者と出品者の両方に知らせが届きます（追跡番号は購入者だけ）。再発送の前は、購入者の受け取りの連絡も自動の取引完了もありません（日数は再発送から数えます）。
       </p>
       {stage === "legacy" && (
         <div className="alert-banner warn">
@@ -51,6 +60,15 @@ export default async function ProxyReshipCard({
       )}
       <Dl
         rows={[
+          ["商品", order.title],
+          ["出品者（発送元）", names.get(order.seller_id) ?? "退会したユーザー"],
+          [
+            "出品者の荷物",
+            order.shipped_at
+              ? `${labelOf(CARRIERS, order.carrier ?? "") || order.carrier || "配送会社の記録なし"}　${order.tracking_no ? `追跡番号 ${order.tracking_no}` : "追跡番号は店舗で管理"}`
+              : "",
+          ],
+          ["購入者（お届け先）", `${names.get(order.buyer_id) ?? "退会したユーザー"} さん`],
           ["受け取り方", order.delivery === "post_office" ? "郵便局留め" : "自宅など"],
           ["出品者の発送", order.shipped_at ? dateTimeJst(order.shipped_at) : "まだです"],
           ["運営に到着", row?.arrived_at ? `${dateTimeJst(row.arrived_at)}${who(row.arrived_by)}` : "まだです"],

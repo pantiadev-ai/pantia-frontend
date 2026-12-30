@@ -17,9 +17,10 @@ import { mailWarning } from "@/lib/mail-config";
 import { takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
 import { parseNewOrders, type NewOrders } from "@/lib/new-orders";
+import { parseProxyList } from "@/lib/proxy-reship";
 import { SITE_NAME } from "@/lib/site";
 import { createClient } from "@/lib/supabase/server";
-import type { createServiceClient } from "@/lib/supabase/service";
+import { createServiceClient } from "@/lib/supabase/service";
 
 type Service = ReturnType<typeof createServiceClient>;
 
@@ -154,11 +155,14 @@ export type NavCounts = {
   refunds: number;
   payouts: number;
   newOrders: number;
+  proxyRequests: number;
+  proxyWaiting: number;
+  proxyArrived: number;
 };
 
 export async function navCounts(service: Service, adminId: string): Promise<NavCounts> {
   const head = { count: "exact" as const, head: true };
-  const [kyc, reports, posts, comments, messages, roles, refunds, payouts, fresh] = await Promise.all([
+  const [kyc, reports, posts, comments, messages, roles, refunds, payouts, fresh, proxy] = await Promise.all([
     service.from("kyc_applications").select("id", head).in("status", ["pending", "reviewing"]),
     service.from("reports").select("id", head).in("status", ["open", "reviewing"]),
     service.from("posts").select("id", head).eq("status", "held"),
@@ -169,7 +173,10 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     service.from("payouts").select("id", head).eq("status", "requested"),
     // 印に要るのは件数だけなので、一覧は1行に絞る
     newOrders(service, adminId, 1),
+    service.rpc("admin_proxy_counts", { p_admin: adminId }),
   ]);
+  if (proxy.error) console.error("[admin] proxy counts", proxy.error.message);
+  const proxyCounts = parseProxyList({ counts: proxy.data }).counts;
   return {
     kyc: kyc.count ?? 0,
     reports: reports.count ?? 0,
@@ -178,8 +185,18 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     refunds: refunds.count ?? 0,
     payouts: payouts.count ?? 0,
     newOrders: fresh.count,
+    proxyRequests: proxyCounts.requested,
+    proxyWaiting: proxyCounts.waiting,
+    proxyArrived: proxyCounts.arrived,
   };
 }
+
+/** 運営のキャラの通知（フォロー・いいね・お気に入り。0045）の未読を、キャラごとに。1回の表示の中では1回だけ数える */
+export const characterReactionUnread = cache(async (adminId: string): Promise<Map<string, number>> => {
+  const { data, error } = await createServiceClient().rpc("admin_reactions_unread", { p_admin: adminId });
+  if (error) console.error("[admin] reactions unread", error.message);
+  return new Map((data ?? []).map((r) => [r.owner_id, r.unread]));
+});
 
 /** 管理画面の上に出すメールの設定の警告（値がおかしい・本番なのに mock）。無ければ null。文は lib/mail-config.ts */
 export function mailSetupWarning(): string | null {

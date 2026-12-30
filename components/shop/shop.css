@@ -1,0 +1,155 @@
+/* 店舗の画面の部品（キャストの切り替え・印・早見）。マイページ・注文・メッセージの3つの囲いで使う */
+
+/* ── キャストの切り替え ── */
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-sw { min-width: 0; }
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-sw-strip { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px; }
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 200px;
+  min-height: 40px;
+  padding: 5px 14px 5px 6px;
+  border: 1px solid rgba(255, 75, 145, 0.2);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+}
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-chip:first-child { padding-left: 14px; }
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-chip:hover { border-color: var(--primary); }
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-chip.on { background: var(--primary-light); border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+:is(.pg-mypage, .pg-app, .pg-chat) :is(.cast-chip-name, .cast-tag-name) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-chip-badge {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: #d6246e;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-sw-select {
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 75, 145, 0.2);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 16px;
+}
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--primary-light);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 800;
+}
+:is(.pg-mypage, .pg-app, .pg-chat) .cast-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pg-app .cast-sw { margin: 0 0 14px; }
+/* 会話の一覧は幅がせまいので、いつも横に送る1段 */
+.pg-chat .cast-sw { padding: 0 16px 10px; }
+.pg-chat .cast-sw-strip { flex-wrap: nowrap; overflow-x: auto; }
+@media (max-width: 768px) {
+  :is(.pg-mypage, .pg-app) .cast-sw-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; }
+  :is(.pg-mypage, .pg-app, .pg-chat) .cast-chip { min-height: 44px; }
+}
+
+/* ── どのキャストの行か ── */
+:is(.pg-mypage, .pg-app) .cast-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 5px;
+  padding: 2px 10px 2px 2px;
+  border-radius: 9999px;
+  background: var(--primary-light);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 700;
+}
+:is(.pg-mypage, .pg-app) .cast-tag .cast-icon { width: 20px; height: 20px; font-size: 11px; background: #fff; }
+
+/* ── キャストを選ぶ窓 ── */
+.pg-mypage .cast-pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow-y: auto; margin: 12px 0; }
+.pg-mypage .cast-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 75, 145, 0.2);
+  border-radius: 12px;
+  color: var(--text-main);
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.pg-mypage .cast-pick-item:hover { background: var(--primary-light); }
+
+/* ── 箱と、キャストごとの早見 ── */
+.pg-mypage .shop-card {
+  padding: 20px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
+}
+.pg-mypage .shop-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 12px; }
+.pg-mypage .shop-card-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 800; color: var(--text-main); overflow-wrap: anywhere; }
+.pg-mypage a.shop-card-name { text-decoration: none; }
+.pg-mypage a.shop-card-name:hover { text-decoration: underline; }
+.pg-mypage .cast-board { display: flex; flex-direction: column; gap: 10px; }
+.pg-mypage .cast-board-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 75, 145, 0.14);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.8);
+}
+.pg-mypage .cast-board-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.pg-mypage .cast-board-nums dt { font-size: 11px; font-weight: 700; color: var(--text-sub); }
+.pg-mypage .cast-board-nums dd { margin: 0; font-size: 14px; font-weight: 800; color: var(--text-main); white-space: nowrap; }
+.pg-mypage .cast-board-nums dd.hot { color: #d6246e; }
+.pg-mypage .cast-board-nums dd a { color: inherit; }
+.pg-mypage .cast-board-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.pg-mypage .cast-board-note { grid-column: 1 / -1; font-size: 12px; color: var(--text-sub); }
+@media (max-width: 900px) {
+  .pg-mypage .cast-board-row { grid-template-columns: minmax(0, 1fr); }
+  .pg-mypage .cast-board-links .ia-btn { flex: 1 1 0; justify-content: center; min-height: 40px; }
+}
+
+/* ── つぶやきの履歴の写真 ── */
+.pg-mypage .cast-post-media { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-sub); }
+.pg-mypage .cast-post-media img { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; }
+
+/* ── 今月の売上などの表のキャストの欄 ── */
+.pg-mypage .cast-cell { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+.pg-mypage .shop-sales-wide { min-width: 560px; }
+.pg-mypage .shop-sales-swipe { display: none; margin: 0 0 8px; font-size: 12px; color: var(--text-sub); }
+@media (max-width: 700px) { .pg-mypage .shop-sales-swipe { display: block; } }
+
+/* ── 注文の一覧（/orders の型）を、店舗の左メニューの枠に入れたとき ── */
+.pg-mypage .pg-app.in-shell { min-width: 0; min-height: 0; padding: 0; background: none; }
+.pg-mypage :is(.cast-cell, .stat-card-sub, .ss-sub, .shop-text-link) a { color: #c2185b; font-weight: 700; }
+.pg-mypage .cast-posts-more { align-self: flex-start; }
+.pg-mypage .shop-title-row { flex-wrap: wrap; justify-content: space-between; margin-bottom: 12px; }

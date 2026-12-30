@@ -366,6 +366,7 @@ begin
   perform pg_temp.eq('S15zj 店はふつうの出品者の会話を読めない', app1, 'authenticated',
     format('select count(*)::text from public.threads where seller_id = %L', solo), '0');
   -- 会話を開く（購入者は今までどおり open_thread。受付はキャラのプロフィールで店が替える）
+  perform pg_temp.ok('S15zj2 店はキャストの受付を止められる（既定は ON。0046）', app1, 'authenticated', format('update public.profiles set accept_messages = false where id = %L', c2));
   perform pg_temp.ng('S15zk キャラが受付を止めていて取引も無ければ、購入者は新しく開けない', b1, 'authenticated', format('select public.open_thread(%L)', c2), 'messages_closed');
   perform pg_temp.ok('S15zl 店はキャラのメッセージの受付を替えられる', app1, 'authenticated', format('update public.profiles set accept_messages = true where id = %L', c2));
   perform pg_temp.ok('S15zm 受付を始めたキャラとは、購入者が会話を開ける', b1, 'authenticated', format('select public.open_thread(%L)', c2));

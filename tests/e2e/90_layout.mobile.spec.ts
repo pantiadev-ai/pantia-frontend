@@ -72,7 +72,7 @@ test.describe("横にはみ出さない（ログイン中）", () => {
     buyer = await freshUser("mob-buy", { role: "buyer" });
   });
 
-  for (const path of ["/mypage", "/settings", "/mypage/profile", "/notifications", "/timeline", "/messages", "/mypage/items", "/mypage/sales", "/listings/new", "/orders", "/kyc", "/payout"]) {
+  for (const path of ["/mypage", "/settings", "/mypage/profile", "/notifications", "/reactions", "/timeline", "/messages", "/mypage/items", "/mypage/sales", "/listings/new", "/orders", "/kyc", "/payout"]) {
     test(`出品者で ${path} をスマホで開くと、横にはみ出さない`, async ({ page, context }) => {
       await loginAs(context, seller);
       await expectNoOverflow(page, path);
@@ -105,6 +105,8 @@ test.describe("横にはみ出さない（ログイン中）", () => {
     await asAdmin(context);
     await expectNoOverflow(page, "/admin/ranking");
     await expectNoOverflow(page, "/admin/ranking?tab=listings&q=E2E");
+    await expectNoOverflow(page, "/admin/recommendations");
+    await expectNoOverflow(page, "/admin/recommendations?tab=listings&q=E2E");
     await page.getByRole("button", { name: /^お知らせ/ }).click();
     const pop = page.getByRole("region", { name: "未処理のお知らせ" });
     await expect(pop).toBeVisible();
@@ -575,7 +577,7 @@ test.describe("貼り付く欄と入力欄", () => {
     await asAdmin(context);
     for (const size of [page.viewportSize()!, { width: 814, height: 380 }]) {
       await page.setViewportSize(size);
-      for (const path of ["/admin/users", `/admin/users/${seller.id}`, "/admin/items", "/admin/proxy", "/admin/settings", "/admin/ranking"]) {
+      for (const path of ["/admin/users", `/admin/users/${seller.id}`, "/admin/items", "/admin/proxy", "/admin/settings", "/admin/ranking", "/admin/recommendations"]) {
         await page.goto(path);
         const r = await smallInputs(page);
         expect(r.count, `${size.width}px ${path} の入力欄の数`).toBeGreaterThan(0);
@@ -793,7 +795,8 @@ test.describe("選ぶ欄と有料オプションの行", () => {
 
     await expectNoOverflow(page, `/admin/characters?q=${encodeURIComponent(name)}`);
     const width = page.viewportSize()!.width;
-    // 作成の欄は画面の中に収まる
+    // 作成の欄は画面の中に収まる（メールの欄は「自分でログインするキャラ」を選ぶと出る）
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     for (const label of [/^メールアドレス/, /^キャラの名前/, /^年齢/, /^運営のメモ/]) {
       const b = (await page.getByLabel(label).boundingBox())!;
       expect(b.x, `${label} の左`).toBeGreaterThanOrEqual(0);
@@ -825,7 +828,8 @@ test.describe("選ぶ欄と有料オプションの行", () => {
     await page.goto("/admin/characters");
     // ハイフンがあるとそこで折り返せてしまうので、英数字だけの長いメールにする
     const email = `e2echaraconfirmverylongaddress${tok()}foriphonemini@example.test`;
-    await untilHydrated(page.getByLabel(/^メールアドレス/));
+    await untilHydrated(page.getByRole("radio", { name: /自分でログインするキャラ/ }));
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     await page.getByLabel(/^メールアドレス/).fill(email);
     await page.getByLabel(/^キャラの名前/).fill("E2E長いメール");
     await page.getByRole("button", { name: "キャラを作る", exact: true }).click();
@@ -1016,7 +1020,8 @@ test.describe("管理画面の表と保存ボタン", () => {
     await page.goto("/admin/characters");
     const save = page.getByRole("button", { name: "キャラを作る", exact: true });
     expect(await save.evaluate(contrastOf), "保存ボタン（.adm-save）の比").toBeGreaterThanOrEqual(4.5);
-    await untilHydrated(page.getByLabel(/^メールアドレス/));
+    await untilHydrated(page.getByRole("radio", { name: /自分でログインするキャラ/ }));
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     await page.getByLabel(/^メールアドレス/).fill(`e2e-contrast-${tok()}@example.test`.toLowerCase());
     await page.getByLabel(/^キャラの名前/).fill("E2E色の比");
     await save.click();

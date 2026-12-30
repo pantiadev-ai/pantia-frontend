@@ -383,11 +383,10 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       <div className="rank-info">
                         <div className="rank-title">{displayName(r.publicName)}</div>
                         <div className="rank-sub">
-                          {r.pinned ? <span className="cat-pin">運営のおすすめ</span> : null}
+                          {r.recommended ? <span className="cat-reco">おすすめ</span> : null}
                           {metaLine(r.occupation, r.age) || NBSP}
                         </div>
                       </div>
-                      <div className="rank-val">今週 {num(r.weekOrders)}件</div>
                     </Link>
                   ))}
                 </div>
@@ -406,7 +405,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                       <div className="rank-info">
                         <div className="rank-title">{r.title}</div>
                         <div className="rank-sub">
-                          {r.pinned ? <span className="cat-pin">運営のおすすめ</span> : null}
+                          {r.recommended ? <span className="cat-reco">おすすめ</span> : null}
                           {displayName(r.sellerName)} ・ {yen(r.price)}
                         </div>
                       </div>
@@ -417,9 +416,6 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
               )}
             </div>
           </div>
-          {topSellers.some((r) => r.pinned) || topListings.some((r) => r.pinned) ? (
-            <p className="cat-note cat-rank-pinned-note">運営のおすすめを含みます</p>
-          ) : null}
         </section>
 
         {/* 安心・安全 */}

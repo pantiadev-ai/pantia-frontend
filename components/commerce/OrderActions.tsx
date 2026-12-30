@@ -9,12 +9,13 @@ import { completeOrder, deliverMediaOrder, postReview, prepareOrder, sellerCance
 import { shipCarrierChoices } from "@/lib/labels";
 import { CANCEL_MONEY_UNREAD, cancelShownText, type CancelShown } from "@/lib/shipping";
 
-/** defaultCarrier: 購入者が選んだ配送方法の配送会社（郵便局留めなら日本郵便）。最初から選んでおく */
+/** defaultCarrier: 購入者が選んだ配送方法の配送会社（郵便局留めなら日本郵便）。最初から選んでおく（店舗のキャストの注文では、これがあれば配送会社の欄を出さない） */
 export function SellerActions({
   orderId,
   media,
   status,
   defaultCarrier,
+  shopCast = false,
   boxOthers = 0,
   cancelNote = null,
   cancelBlocked = null,
@@ -25,6 +26,8 @@ export function SellerActions({
   media: boolean;
   status: string;
   defaultCarrier?: string;
+  /** 店舗が自分の店のキャストの注文を扱っている（追跡番号は店舗が管理し、画面では入れない。0046） */
+  shopCast?: boolean;
   /** 同じ箱でまだ発送していない、ほかの注文の数（0030。1つの箱で送り、送料は1回） */
   boxOthers?: number;
   /** 取り消すと箱の料金（送料・代理配送料）が同じ箱の注文へ移るときの一言（0032。移る額と実際の返金の額）。移らなければ null */
@@ -51,9 +54,9 @@ export function SellerActions({
   function ship(e: FormEvent) {
     e.preventDefault();
     if (!carrier) return setError("配送会社を選んでください。");
-    if (!tracking.trim()) return setError("追跡番号を入れてください。");
+    if (!shopCast && !tracking.trim()) return setError("追跡番号を入れてください。");
     if (!window.confirm("発送の連絡をします。購入者にお知らせが届きます。よろしいですか？")) return;
-    run(() => shipOrder(orderId, carrier, tracking, together), refresh);
+    run(() => shipOrder(orderId, carrier, shopCast ? "" : tracking, together), refresh);
   }
 
   function deliver() {
@@ -129,41 +132,54 @@ export function SellerActions({
                   <span className="ship-step-title">商品を発送したら「発送を連絡する」</span>
                 </div>
                 <p className="hint">
-                  配送会社に商品を出したあと、配送会社と追跡番号を入れて押してください。購入者に「商品が発送されました」と届きます。
+                  {shopCast
+                    ? "配送会社に商品を出したあとに押してください。購入者に「商品が発送されました」と届きます。"
+                    : "配送会社に商品を出したあと、配送会社と追跡番号を入れて押してください。購入者に「商品が発送されました」と届きます。"}
                 </p>
+                {shopCast && (
+                  <p className="ship-step-wait" data-testid="shop-ship-note">
+                    追跡番号等は店舗様での管理をお願いします。
+                    <br />
+                    購入者側から届いていないと連絡があった場合に、売上をお渡しできなくなってしまうため、エビデンス（送る前の商品写真・伝票・追跡番号等）を保存しておいてください。
+                  </p>
+                )}
                 {status === "paid" ? <p className="ship-step-wait">先に ① の「発送の準備を始める」を押してください。</p> : null}
                 <form className="stack" onSubmit={ship} noValidate>
                   <fieldset className="ship-fieldset" disabled={status === "paid"}>
-                    <div className="grid-2">
-                      <div className="field">
-                        <label htmlFor="ship-carrier">
-                          配送会社<span className="req">必須</span>
-                        </label>
-                        <select id="ship-carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
-                          <option value="">選んでください</option>
-                          {shipCarrierChoices(defaultCarrier).map((c) => (
-                            <option key={c.value} value={c.value}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
+                    {(!shopCast || !defaultCarrier) && (
+                      <div className="grid-2">
+                        <div className="field">
+                          <label htmlFor="ship-carrier">
+                            配送会社<span className="req">必須</span>
+                          </label>
+                          <select id="ship-carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)}>
+                            <option value="">選んでください</option>
+                            {shipCarrierChoices(defaultCarrier).map((c) => (
+                              <option key={c.value} value={c.value}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {!shopCast && (
+                          <div className="field">
+                            <label htmlFor="ship-tracking">
+                              追跡番号<span className="req">必須</span>
+                            </label>
+                            <input
+                              id="ship-tracking"
+                              type="text"
+                              inputMode="text"
+                              autoComplete="off"
+                              maxLength={40}
+                              value={tracking}
+                              onChange={(e) => setTracking(e.target.value)}
+                            />
+                            <p className="hint">英数字とハイフン（4〜30文字）。</p>
+                          </div>
+                        )}
                       </div>
-                      <div className="field">
-                        <label htmlFor="ship-tracking">
-                          追跡番号<span className="req">必須</span>
-                        </label>
-                        <input
-                          id="ship-tracking"
-                          type="text"
-                          inputMode="text"
-                          autoComplete="off"
-                          maxLength={40}
-                          value={tracking}
-                          onChange={(e) => setTracking(e.target.value)}
-                        />
-                        <p className="hint">英数字とハイフン（4〜30文字）。</p>
-                      </div>
-                    </div>
+                    )}
                     <button type="submit" className="btn primary" disabled={pending}>
                       発送を連絡する
                     </button>

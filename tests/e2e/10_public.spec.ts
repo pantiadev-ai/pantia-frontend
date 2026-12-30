@@ -1,6 +1,6 @@
 /* 担当 A: 公開の画面（トップ・商品の検索・出品者・ランキング・つぶやき・静的ページ・お問い合わせ・robots・sitemap）。
    ほかの人の物が混ざるので、件数・並びは「自分で作った、乱数入りの名前の物」だけで確かめる */
-import { freshUser, lit, seedListing, sql, type Cast } from "./_db";
+import { admin, freshUser, lit, seedListing, sql, type Cast } from "./_db";
 import { expect, test } from "./_fixtures";
 import { RULES, anonClient, bulkListings, hidePosts, prefillHits, seedPost, setListingStatus, setProfile, tok, uniqueIp } from "./_a";
 import { seedPendingOrder } from "./_b";
@@ -328,6 +328,8 @@ test.describe("止まった出品者は出さない", () => {
       const t = tok();
       const id = await seedListing(seller, { title: `E2E止め${t}` });
       const postId = await seedPost(seller, `E2E止めのつぶやき ${t}`);
+      // sitemap はフォロワーの多い順に、一度に読める件数まで。検証用の DB には試験の出品者が大勢いるので、先頭に入れる
+      await sql(`update public.profiles set follower_count = 1000000 where id = '${seller.id}'`);
       try {
         // 前: 出ている
         expect((await page.goto(`/sellers/${seller.id}?tab=items`))?.status()).toBe(200);
@@ -452,7 +454,8 @@ test.describe("出品者・ランキング・つぶやき", () => {
     const buyers: Cast[] = [];
     try {
       // 50位の点を見て、それを抜く数だけお気に入りを付ける（同点はこれまでのお気に入りの数で並ぶので、それを大きくする）
-      const { data } = await anonClient().rpc("weekly_ranking", { p_kind: "listings", p_limit: 50 });
+      // 点数は公開の返り値に無いので、運営用の並びで読む（0044）
+      const { data } = await admin().rpc("weekly_ranking_rows", { p_kind: "listings", p_limit: 50 });
       const rows = (data ?? []) as { score: number }[];
       const need = rows.length >= 50 ? Number(rows[rows.length - 1]!.score) : 0;
       test.skip(need > 6, `50位の点が高すぎて、試験で抜けない（${need}点）`);
@@ -813,6 +816,8 @@ test.describe("robots.txt と sitemap.xml", () => {
 
   test("sitemap.xml には、公開中の商品と公開している出品者だけが入る", async ({ request }) => {
     const seller = await publicSeller("pub-map");
+    // 検証用の DB は公開の出品者が1000人を超え、1回で読める件数からこぼれるので先頭に置く
+    await sql(`update public.profiles set follower_count = 1000000 where id = ${lit(seller.id)}`);
     const hidden = await freshUser("pub-map-k", { role: "seller", kyc: "pending" });
     const buyer = await freshUser("pub-map-b", { role: "buyer" });
     const t = tok();

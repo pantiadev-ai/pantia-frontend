@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 import { publicEnv } from "@/lib/env";
 
 /** 検索エンジンに回らせない場所（/api/ と /listings/ は依頼の一覧に足した物。仮） */
-const PRIVATE_PATHS = ["/admin", "/mypage", "/messages", "/settings", "/kyc", "/checkout", "/cart", "/orders", "/payout", "/notifications", "/timeline", "/api/", "/listings/"];
+const PRIVATE_PATHS = ["/admin", "/mypage", "/messages", "/settings", "/kyc", "/checkout", "/cart", "/orders", "/payout", "/notifications", "/reactions", "/timeline", "/api/", "/listings/"];
 
 export default function robots(): MetadataRoute.Robots {
   return {

@@ -394,4 +394,31 @@ begin
   v := pg_temp.val(null, 'service_role', format('select public.admin_proxy_orders(%L, %L, 1)::text', adm, 'waiting'));
   perform pg_temp.chk('R20d 運営に未着の一覧に、再発送した注文は入らない',
     v not like 'ERR %' and not exists (select 1 from jsonb_array_elements(v::jsonb -> 'rows') x where (x ->> 'id')::uuid in (oe, ofx)), left(v, 200));
+
+  -- 運営あての知らせと、出品者への完了の知らせ（0047） ---------------------------------------------------------------
+  perform pg_temp.chk('R21 支払いで「依頼」、出品者の発送で「作業」が、注文ごとに1つずつ積まれる',
+    (select count(*) from public.admin_mail_queue q where q.dedupe_key = 'proxy_request:' || oe::text) = 1
+      and (select count(*) from public.admin_mail_queue q where q.dedupe_key = 'proxy_arrive:' || oe::text) = 1, '');
+  perform pg_temp.chk('R21b 知らせに購入者の住所・氏名・電話は書かない',
+    not exists (select 1 from public.admin_mail_queue q join public.order_addresses a on a.order_id = oe
+                where q.dedupe_key in ('proxy_request:' || oe::text, 'proxy_arrive:' || oe::text)
+                  and (position(a.address1 in q.body) > 0 or position(a.name in q.body) > 0 or (a.phone <> '' and position(a.phone in q.body) > 0))), '');
+  perform pg_temp.chk('R21c 代理配送でない注文では積まない',
+    not exists (select 1 from public.admin_mail_queue q join public.orders o on q.dedupe_key in ('proxy_request:' || o.id::text, 'proxy_arrive:' || o.id::text)
+                where not o.anonymous), '');
+  perform pg_temp.chk('R22 発送を完了すると、出品者にも1通届く（追跡番号は書かない）',
+    (select count(*) from public.notifications n join public.orders o on o.id = oe
+     where n.user_id = o.seller_id and n.title = '運営が購入者へ発送しました（代理配送）' and n.link = '/orders/' || oe::text
+       and n.body not like '%RS-0003%') = 1, '');
+  v := pg_temp.val(null, 'service_role', format('select public.admin_proxy_orders(%L, %L, 1)::text', adm, 'requested'));
+  perform pg_temp.chk('R23 依頼（出品者の発送待ち）の一覧は、支払い済み・準備中の注文だけ',
+    v not like 'ERR %' and v::jsonb -> 'counts' ? 'requested'
+      and not exists (select 1 from jsonb_array_elements(v::jsonb -> 'rows') x where x ->> 'status' not in ('paid', 'preparing')), left(v, 200));
+  v := pg_temp.val(null, 'service_role', format('select public.admin_proxy_counts(%L)::text', adm));
+  perform pg_temp.chk('R24 メニューの件数は、一覧の件数と同じ',
+    v not like 'ERR %' and v::jsonb = (pg_temp.val(null, 'service_role', format('select public.admin_proxy_orders(%L, %L, 1)::text', adm, 'waiting'))::jsonb -> 'counts') - 'reshipped', left(v, 200));
+  v := pg_temp.val(null, 'service_role', format('select public.admin_proxy_counts(%L)::text', x1));
+  perform pg_temp.chk('R24b 件数も管理者でない人の id では断る', v like 'ERR %pantia:not_admin%', v);
+  perform pg_temp.chk('R25 知らせの本文の . : / @ は全角（商品名やニックネームを押せるリンクにしない）',
+    not exists (select 1 from public.admin_mail_queue q where q.kind in ('proxy_request', 'proxy_arrive') and q.body ~ '(https?://|www\.|@)'), '');
 end $t$;

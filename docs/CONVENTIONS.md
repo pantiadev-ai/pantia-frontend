@@ -61,10 +61,14 @@
 | `/orders`、`/orders/[id]` | 注文の一覧・1件（発送・受取・キャンセル・レビューもここ） | 要 |
 | `/messages`、`/messages/[id]` | メッセージ（一覧・会話） | 要 |
 | `/notifications` | お知らせ | 要 |
+| `/reactions` | 通知（フォロー・いいね・お気に入り。店舗は `?cast=` で絞る） | 要（出品者。購入者はお知らせへ） |
+| `/admin/reactions` | 運営のキャラの通知 | 管理者 |
 | `/kyc` | 本人確認（18歳以上の確認） | 要 |
 | `/settings` | アカウント設定（メール・パスワード・お届け先・通知・ブロック一覧・役割の変更・退会） | 要 |
 | `/admin`、`/admin/[panel]` | 管理画面（MFA 必須） | 管理者 |
+| `/admin/characters`、`/admin/characters/[id]`（`?tab=items/tweets/orders/messages/profile`）、`/admin/characters/[id]/new`、`/admin/characters/[id]/listings/[lid]/edit` | 運営のキャラの登録（メール無し・メールつき）と、1人ずつの管理。管理者の権限のまま `actAs` で扱う（`lib/operated-character.ts`。DB は `acting_ids`。管理者自身の用事は `own_ids`） | 管理者 |
 | `/admin/proxy`、`/admin/proxy/[id]` | 代理登録（本人に頼まれて運営が代わりに登録する。一覧・リンクの作成。本人確認は省いて登録した時点で確認済み） | 管理者 |
+| `/admin/ranking`、`/admin/recommendations` | 週間ランキングの順位の操作（固定）と、「おすすめ」の札（順位とは別の機能）。公開の画面には、固定した順位も件数も出さない | 管理者 |
 | `/terms`、`/privacy`、`/legal`、`/help`、`/contact` | 規約・プライバシー・特商法・ヘルプ・お問い合わせ | 不要 |
 
 `proxy.ts` は一覧にないパスをログイン必須に倒す。ログインなしで見せるページを足したら `proxy.ts` の `PUBLIC_EXACT`／`PUBLIC_PATTERNS` も直す（担当は全体の取りまとめ役。報告に書く）。

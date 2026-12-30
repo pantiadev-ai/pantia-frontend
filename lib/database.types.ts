@@ -1712,6 +1712,103 @@ export type Database = {
         }
         Relationships: []
       }
+      reactions: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          id: string
+          kind: string
+          legacy_id: string | null
+          listing_id: string | null
+          note: string
+          owner_id: string
+          post_id: string | null
+          read_at: string | null
+        }
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          kind: string
+          legacy_id?: string | null
+          listing_id?: string | null
+          note?: string
+          owner_id: string
+          post_id?: string | null
+          read_at?: string | null
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          kind?: string
+          legacy_id?: string | null
+          listing_id?: string | null
+          note?: string
+          owner_id?: string
+          post_id?: string | null
+          read_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reactions_actor_id_fkey"
+            columns: ["actor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      recommendations: {
+        Row: {
+          created_at: string
+          created_by: string
+          kind: string
+          target_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by: string
+          kind: string
+          target_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          kind?: string
+          target_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recommendations_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       reports: {
         Row: {
           created_at: string
@@ -2336,6 +2433,16 @@ export type Database = {
         Args: { p_admin: string; p_amount: number; p_group: string }
         Returns: Json
       }
+      admin_character_stats: {
+        Args: { p_admin: string; p_ids: string[] }
+        Returns: {
+          listings: number
+          open_orders: number
+          published: number
+          unread_messages: number
+          user_id: string
+        }[]
+      }
       admin_create_character: {
         Args: { p_admin: string; p_note: string; p_user: string }
         Returns: undefined
@@ -2397,6 +2504,10 @@ export type Database = {
         Args: { p_admin: string; p_user: string }
         Returns: Json
       }
+      admin_create_managed_character: {
+        Args: { p_admin: string; p_note: string; p_user: string }
+        Returns: undefined
+      }
       admin_mark_character: {
         Args: { p_admin: string; p_note: string; p_user: string }
         Returns: undefined
@@ -2438,6 +2549,10 @@ export type Database = {
         Args: { p_admin: string; p_kind: string; p_position: number; p_target: string }
         Returns: undefined
       }
+      admin_recommend: {
+        Args: { p_admin: string; p_kind: string; p_target: string }
+        Returns: undefined
+      }
       admin_proxy_address: {
         Args: { p_admin: string; p_order: string }
         Returns: Json
@@ -2450,6 +2565,7 @@ export type Database = {
         Args: { p_admin: string; p_user: string }
         Returns: number
       }
+      admin_proxy_counts: { Args: { p_admin: string }; Returns: Json }
       admin_proxy_orders: {
         Args: { p_admin: string; p_page: number; p_state: string }
         Returns: Json
@@ -2466,6 +2582,31 @@ export type Database = {
           p_tracking: string
         }
         Returns: Json
+      }
+      admin_reactions: {
+        Args: { p_admin: string; p_limit?: number; p_offset?: number; p_owner?: string }
+        Returns: {
+          actor_name: string | null
+          actor_seller: string | null
+          kind: string
+          latest_at: string
+          listing_id: string | null
+          note: string
+          owner_id: string
+          owner_name: string | null
+          people: number
+          post_id: string | null
+          subject: string
+          unread: number
+        }[]
+      }
+      admin_reactions_mark_read: {
+        Args: { p_admin: string; p_before: string; p_owner: string | null }
+        Returns: number
+      }
+      admin_reactions_unread: {
+        Args: { p_admin: string }
+        Returns: { owner_id: string; unread: number }[]
       }
       admin_report_update: {
         Args: {
@@ -2544,6 +2685,10 @@ export type Database = {
       }
       admin_unpin_ranking: {
         Args: { p_admin: string; p_kind: string; p_position: number }
+        Returns: undefined
+      }
+      admin_unrecommend: {
+        Args: { p_admin: string; p_kind: string; p_target: string }
         Returns: undefined
       }
       admin_update_profile: {
@@ -2797,6 +2942,31 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      my_reactions: {
+        Args: { p_limit?: number; p_offset?: number; p_owner?: string }
+        Returns: {
+          actor_name: string | null
+          actor_seller: string | null
+          kind: string
+          latest_at: string
+          listing_id: string | null
+          note: string
+          owner_id: string
+          owner_name: string | null
+          people: number
+          post_id: string | null
+          subject: string
+          unread: number
+        }[]
+      }
+      my_reactions_mark_read: {
+        Args: { p_before: string; p_owner: string | null }
+        Returns: number
+      }
+      my_reactions_unread: {
+        Args: never
+        Returns: { owner_id: string; unread: number }[]
+      }
       my_threads: {
         Args: { p_as?: string }
         Returns: {
@@ -2818,6 +2988,32 @@ export type Database = {
         }[]
       }
       my_unread_messages: { Args: never; Returns: number }
+      my_unread_by_owner: { Args: never; Returns: { as_id: string; unread: number }[] }
+      is_admin_character: { Args: { p_actor: string; p_seller: string }; Returns: boolean }
+      operated_character_ids: { Args: never; Returns: string[] }
+      operated_character_profile: {
+        Args: { p_user: string }
+        Returns: {
+          accept_messages: boolean
+          age: number | null
+          avatar_path: string | null
+          bio: string
+          body_type: string | null
+          cover_path: string | null
+          height_cm: number | null
+          id: string
+          is_shop: boolean
+          kyc_status: string
+          ng_note: string
+          nickname: string
+          occupation: string | null
+          photo_paths: string[]
+          ship_estimate: string | null
+          status: string
+          supported_options: string[]
+        }[]
+      }
+      own_ids: { Args: never; Returns: string[] }
       notify: {
         Args: {
           p_body: string
@@ -3133,6 +3329,10 @@ export type Database = {
         }[]
       }
       weekly_ranking: {
+        Args: { p_kind?: string; p_limit?: number }
+        Returns: Json
+      }
+      weekly_ranking_rows: {
         Args: { p_kind?: string; p_limit?: number }
         Returns: Json
       }

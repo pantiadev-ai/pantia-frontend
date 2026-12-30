@@ -2,6 +2,7 @@
    店舗プランの販売では、販売業者は店舗。承認済みの店でなければ 404。運営の /legal と同じ部品（StaticShell・Section・Table）で出す。
    電話番号は、店舗が「出さない」を選んだときは「請求があれば遅滞なく開示します」と出す。 */
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -76,7 +77,8 @@ export default async function ShopLegalPage({ params }: PageProps<"/shops/[id]/l
           head={["項目", "内容"]}
           rows={[
             ["販売業者", pre("n", l.name)],
-            ["代表者", pre("r", l.rep_name)],
+            // 代表者名は登録で聞かない（0046）。空なら行を出さない
+            ...(l.rep_name ? [["代表者", pre("r", l.rep_name)] as [string, ReactNode]] : []),
             ["所在地", pre("a", l.address)],
             ["電話番号", pre("t", legalPhoneText(l.phone))],
             ["メールアドレス", pre("m", l.email)],

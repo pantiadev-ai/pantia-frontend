@@ -1,4 +1,4 @@
-/* つぶやきの URL を断る・承認済みの店舗のメニューの「つぶやく」「本人確認」を押せなくする（0041。先方の追加の依頼 ㊺㊻） */
+/* つぶやきの URL を断る・承認済みの店舗のメニュー（0041。先方の追加の依頼 ㊺㊻ → 2026-12-30 にキャストをまとめて扱うメニューへ。詳しくは 55_shop_menu.spec.ts） */
 import { cast, freshUser, lit, loginAs, sql } from "./_db";
 import { rand } from "./_b";
 import { expect, test } from "./_fixtures";
@@ -16,7 +16,7 @@ test("つぶやきに URL を入れると断られ、消すと投稿できる", 
   await expect.poll(async () => (await sql(`select 1 from public.posts where body = ${lit(body)}`)).length).toBe(1);
 });
 
-test("承認済みの店舗のメニューでは、つぶやくと本人確認が灰色でリンクにならない。ふつうの出品者は今までどおり", async ({ page, context, browser }) => {
+test("承認済みの店舗のメニューには本人確認が無く、つぶやくは押せる（キャストを選んで書く）。ふつうの出品者は今までどおり", async ({ page, context, browser }) => {
   const owner = await freshUser("u-shop", { role: "seller" });
   const a = await cast("admin");
   await sql(`
@@ -27,9 +27,7 @@ test("承認済みの店舗のメニューでは、つぶやくと本人確認�
   `);
   await loginAs(context, owner);
   await page.goto("/mypage");
-  const off = page.locator('[aria-disabled="true"]');
-  await expect(off.filter({ hasText: "つぶやく" })).toHaveCount(1);
-  await expect(off.filter({ hasText: "本人確認" })).toHaveCount(1);
+  await expect(page.locator('.side-nav a[href="/mypage/tweets"]')).toBeVisible();
   await expect(page.locator('a[href="/kyc"]')).toHaveCount(0);
 
   const sc = await browser.newContext();
@@ -38,7 +36,7 @@ test("承認済みの店舗のメニューでは、つぶやくと本人確認�
     const sp = await sc.newPage();
     await sp.goto("/mypage");
     await expect(sp.locator('a[href="/mypage/tweets"]').first()).toBeVisible();
-    await expect(sp.locator('[aria-disabled="true"]').filter({ hasText: "つぶやく" })).toHaveCount(0);
+    await expect(sp.locator('.side-nav a[href="/kyc"]')).toBeVisible();
   } finally {
     await sc.close();
   }

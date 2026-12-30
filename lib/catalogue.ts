@@ -653,7 +653,9 @@ export async function authorsOf(ids: string[]): Promise<Map<string, { publicName
   return out;
 }
 
-/* ───────── 週間ランキング（weekly_ranking） ───────── */
+/* ───────── 週間ランキング（weekly_ranking） ─────────
+   件数（販売数・今週の注文数）と、運営が固定した順位かどうかは、DB の返り値にも画面にも出さない（先方の依頼 2026-12-30。0044）。
+   順位の決め方の説明も公開の画面には書かない（社長の指示 2026-12-30。運営が順位を動かすので、集計だけのように読める文を足さない） */
 
 export type RankedSeller = {
   id: string;
@@ -661,15 +663,12 @@ export type RankedSeller = {
   avatarPath: string | null;
   age: number | null;
   occupation: string | null;
-  salesCount: number;
   followerCount: number;
   lastSeenAt: string | null;
   rating: number;
   ratingCount: number;
-  /** この1週間の注文数 */
-  weekOrders: number;
-  /** 運営が順位を固定した（0027。画面は「運営のおすすめ」と書く） */
-  pinned: boolean;
+  /** 運営がおすすめに選んだ（0044。順位の固定とは別） */
+  recommended: boolean;
 };
 
 export type RankedListing = {
@@ -682,9 +681,8 @@ export type RankedListing = {
   sellerId: string;
   sellerName: string | null;
   soldOut: boolean;
-  score: number;
-  /** 運営が順位を固定した（0027） */
-  pinned: boolean;
+  /** 運営がおすすめに選んだ（0044） */
+  recommended: boolean;
 };
 
 export async function rankingSellers(limit: number): Promise<{ ok: boolean; rows: RankedSeller[] }> {
@@ -704,13 +702,11 @@ export async function rankingSellers(limit: number): Promise<{ ok: boolean; rows
       avatarPath: strOrNull(o.avatar_path),
       age: o.age == null ? null : int(o.age),
       occupation: strOrNull(o.occupation),
-      salesCount: int(o.sales_count),
       followerCount: int(o.follower_count),
       lastSeenAt: strOrNull(o.last_seen_at),
       rating: int(o.rating),
       ratingCount: int(o.rating_count),
-      weekOrders: int(o.n),
-      pinned: bool(o.pinned),
+      recommended: bool(o.recommended),
     });
   }
   return { ok: true, rows };
@@ -737,8 +733,7 @@ export async function rankingListings(limit: number): Promise<{ ok: boolean; row
       sellerId: o.seller_id,
       sellerName: strOrNull(o.seller_name),
       soldOut: str(o.status) === "sold",
-      score: int(o.score),
-      pinned: bool(o.pinned),
+      recommended: bool(o.recommended),
     });
   }
   return { ok: true, rows };

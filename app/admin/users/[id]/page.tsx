@@ -67,7 +67,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     .limit(1)
     .maybeSingle()
     .then((r) => r);
-  // 店舗プラン（0037）。この人の店（店舗のとき）と、持ち主の店（店のキャラのとき）
+  // 店舗プラン（0037）。この人の店（店舗のとき）と、持ち主の店（店のキャストのとき）
   const shopQuery = Promise.all([
     service.from("shops").select("user_id, name, status").eq("user_id", id).maybeSingle(),
     service.from("shop_casts").select("shop_id, shop:shops!shop_casts_shop_id_fkey(name, status)").eq("cast_id", id).maybeSingle(),
@@ -98,7 +98,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     // 運営が代理で登録した人か（lib/actions/proxy.ts）
     service.from("proxy_registrations").select("user_id, handed_over_at").eq("user_id", id).maybeSingle(),
     // 運営で入れたキャラか（印の付け外しはこの画面。lib/actions/admin.ts の markCharacter）
-    service.from("character_accounts").select("user_id, marked_at").eq("user_id", id).maybeSingle(),
+    service.from("character_accounts").select("user_id, marked_at, created_via").eq("user_id", id).maybeSingle(),
     // 管理者にはキャラの印を付けない（DB の admin_mark_character も断る）
     service.from("admin_users").select("user_id").eq("user_id", id).maybeSingle(),
     // 利用者同士の会話の一覧（相手・どちら側か・最後の時刻・開けるか。中身は返さず、記録もしない。0023）
@@ -129,6 +129,8 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     p.is_shop && !!ownShop.data && (ownShop.data.status === "rejected" || ownShop.data.status === "revoked") && !castOf.data && !castOf.error;
   const name = p.nickname || "（名前なし）";
   const isCharacter = character.data !== null;
+  // メール無しで作ったキャラ（ログインできない。0043）。印は外せない（外すとだれも操作できない。DB も断る）
+  const managed = character.data?.created_via === "managed";
   // 印・代理登録・管理者の表を読めなかったときは「キャラにする」を出さない（重ねて押させない・本物の売手に出さない）
   const characterUnread = Boolean(character.error || adminRow.error || proxy.error);
   const candidate: CharacterCandidate = {
@@ -184,9 +186,9 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
       {character.data && (
         <div className="alert-banner warn">
           <span>
-            🎭 運営で入れたキャラです（{dateJst(character.data.marked_at)}に印を付けました）。取引と出品の編集は、このキャラでログインして行います。{" "}
-            <Link href={`/admin/characters/${p.id}/new`} className="adm-link">
-              キャラの名前で出品する
+            🎭 運営で入れたキャラです（{dateJst(character.data.marked_at)}に印を付けました）。出品・つぶやき・注文・メッセージは、キャラの管理の画面で扱います。{" "}
+            <Link href={`/admin/characters/${p.id}`} className="adm-link">
+              キャラを管理する
             </Link>
           </span>
         </div>
@@ -217,7 +219,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
               ["ユーザーID", <span className="adm-mono" key="id">{p.id}</span>],
               ["ロール", <Badge b={roleBadge(p.role)} key="role" />],
               ["本人確認", <Badge b={kycBadge(p.kyc_status)} key="kyc" />],
-              ["メールアドレス", user?.email ?? (auth.error ? "読めませんでした" : "")],
+              ["メールアドレス", managed ? "なし（運営が管理するキャラ）" : user?.email ?? (auth.error ? "読めませんでした" : "")],
               ["メールの確認", user ? (user.email_confirmed_at ? `済み（${dateJst(user.email_confirmed_at)}）` : "まだ") : ""],
               ["登録日", dateTimeJst(p.created_at)],
               ["最後のログイン", user?.last_sign_in_at ? dateTimeJst(user.last_sign_in_at) : ""],
@@ -292,7 +294,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
               <Link href={`/admin/shops/${id}`} className="adm-link">
                 {ownShop.data.name}
               </Link>
-              」のアカウントです（{shopStatusLabel(ownShop.data.status)}）。承認・キャラの上限・メールの変更は店舗の詳細で行います。
+              」のアカウントです（{shopStatusLabel(ownShop.data.status)}）。承認・キャストの上限・メールの変更は店舗の詳細で行います。
             </p>
           ) : castOf.data ? (
             <p style={{ margin: 0 }}>
@@ -300,7 +302,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
               <Link href={`/admin/shops/${castOf.data.shop_id}`} className="adm-link">
                 {castOf.data.shop?.name ?? "（読めませんでした）"}
               </Link>
-              」のキャラです。ログインはせず、店舗が代わりに出品・投稿します。年齢と本人の確認は店舗の記録によります。
+              」のキャストです。ログインはせず、店舗が代わりに出品・投稿します。年齢と本人の確認は店舗の記録によります。
             </p>
           ) : null}
         </Card>
@@ -328,7 +330,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
           ) : (ownShop.data && !markOffOnly) || castOf.data || ownShop.error || castOf.error ? (
             // 店舗プランの店とキャラの印は、承認・取り消し・直接の作成だけが替える（DB の admin_set_shop も断る）
             <p className="adm-muted" style={{ marginTop: 10, fontSize: 12 }}>
-              店舗プランの{castOf.data ? "キャラ" : "店舗"}です。店舗の印は、店舗の画面の承認・取り消しで替わります。{" "}
+              店舗プランの{castOf.data ? "キャスト" : "店舗"}です。店舗の印は、店舗の画面の承認・取り消しで替わります。{" "}
               <Link href={`/admin/shops/${ownShop.data ? id : (castOf.data?.shop_id ?? "")}`} className="adm-link">
                 店舗の画面へ
               </Link>
@@ -403,6 +405,8 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                     "本人のアカウントを運営が使ってしまいます。",
                     "キャラにすると、振込先の口座を",
                     "全桁で見られるようになります。",
+                    "管理者の全員が、注文・お届け先・会話を見て、",
+                    "この人として返事や発送ができます。",
                     "代理登録の記録は残ります。",
                     "「キャラを外す」で戻せます。",
                   ].join("\n")}
@@ -419,14 +423,14 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                   label="キャラにする"
                   className="approve"
                   title={`${san(name)}をキャラにする`}
-                  body={"運営で入れた売手として印を付けます。本人確認は省いて「確認済み」になり、アクティビティログに残ります。\nキャラの取引と出品の編集は、このキャラでログインして行います。"}
+                  body={"運営で入れた売手として印を付けます。本人確認は省いて「確認済み」になり、アクティビティログに残ります。\nキャラにすると、管理者の全員が、この人の出品・注文（購入者のお届け先を含む）・メッセージを見て、この人として返事や発送ができるようになります。本人が自分で使っているアカウントには使わないでください。"}
                   reason="optional"
                   reasonLabel="メモ"
                   reasonMax={200}
                   confirmLabel="キャラにする"
                 />
               )}
-              {isCharacter && (
+              {isCharacter && !managed && (
                 <ActionButton
                   op="character.unmark"
                   id={p.id}

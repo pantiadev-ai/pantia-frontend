@@ -30,6 +30,7 @@ const DEFS = [
   { key: "order.shipped", kind: "order", title: "商品が発送されました", to: "購入者", when: "売手が発送の連絡をしたとき" },
   { key: "order.media_delivered", kind: "order", title: "画像・動画が送られました", to: "購入者", when: "売手が、画像・動画を取引のメッセージで送ったと連絡したとき" },
   { key: "order.proxy_reshipped", kind: "order", title: "運営から商品を発送しました", to: "購入者", when: "代理配送の注文を、運営が中身を確かめて購入者へ発送したとき（追跡番号は画面のお知らせと注文のページで見る）" },
+  { key: "order.proxy_reshipped_seller", kind: "order", title: "運営が購入者へ発送しました（代理配送）", to: "売手", when: "代理配送の注文を、運営が購入者へ発送したとき（追跡番号とお届け先は書かない）" },
   { key: "order.completed", kind: "order", title: "取引が完了しました", to: "売手", when: "取引が完了して、売上が残高に入ったとき" },
   { key: "order.auto_completed", kind: "order", title: "取引が自動で完了しました", to: "購入者", when: "発送から日数が過ぎて、取引が自動で完了したとき" },
   { key: "order.cancelled", kind: "order", title: "注文がキャンセルされました", to: "購入者", when: "売手か運営が注文をキャンセルしたとき" },
