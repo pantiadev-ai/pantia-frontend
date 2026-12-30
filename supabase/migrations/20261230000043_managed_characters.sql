@@ -125,6 +125,9 @@ language sql
 stable
 set search_path = ''
 as $$
+  -- 新しい200件と、それより古くても未読のある会話（未読の数と、未読のタブの中身を合わせる）
+  with q (thread_id, other_id, other_name, other_avatar, other_role, other_last_seen, other_verified, last_message_at, preview, unread, muted,
+          other_read_at, negotiating, as_id, as_name, rn) as (
   select t.id,
          o.id,
          coalesce(o.public_name, '退会したユーザー'),
@@ -141,7 +144,8 @@ as $$
          case when s.as_buyer then t.seller_last_read_at else t.buyer_last_read_at end,
          t.negotiating,
          s.me,
-         case when s.me <> (select auth.uid()) then coalesce(a.public_name, case when s.me in (select public.own_ids()) then 'キャスト' else 'キャラ' end) end
+         case when s.me <> (select auth.uid()) then coalesce(a.public_name, case when s.me in (select public.own_ids()) then 'キャスト' else 'キャラ' end) end,
+         row_number() over (order by t.last_message_at desc, t.id)
   from public.threads t
   cross join lateral (
     select t.buyer_id = (select auth.uid()) as as_buyer,
@@ -152,8 +156,13 @@ as $$
   where case when p_as is null
              then t.seller_id in (select public.own_ids()) or t.buyer_id = (select auth.uid())
              else t.seller_id = p_as and (select public.acts_for(p_as)) end
-  order by t.last_message_at desc
-  limit 200;
+  )
+  select q.thread_id, q.other_id, q.other_name, q.other_avatar, q.other_role, q.other_last_seen, q.other_verified, q.last_message_at, q.preview, q.unread, q.muted,
+         q.other_read_at, q.negotiating, q.as_id, q.as_name
+  from q
+  where q.rn <= 200 or q.unread > 0
+  order by q.last_message_at desc, q.thread_id
+  limit 1000;
 $$;
 revoke all on function public.my_threads(uuid) from public, anon;
 grant execute on function public.my_threads(uuid) to authenticated;

@@ -4,6 +4,7 @@
    注文・返事は注文と会話の詳しいページ（/orders/<id>・/messages/<id>）で行う。 */
 import "server-only";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import type { UploadedImage } from "@/components/ImageUploader";
 import MyItemRow, { MY_LISTING_COLUMNS, type MyListing } from "@/components/mypage/MyItemRow";
 import ProfileForm, { type ProfileInitial } from "@/components/mypage/ProfileForm";
@@ -17,7 +18,7 @@ import { createClient } from "@/lib/supabase/server";
 import ActionButton from "./ActionButton";
 import { orderBadge } from "./badges";
 import CharacterPostComposer from "./CharacterPostComposer";
-import { Badge, Card, Empty, Pager } from "./parts";
+import { Badge, Card, Empty, hrefOf, Pager } from "./parts";
 
 const LIST_LIMIT = 100;
 const POST_LIMIT = 30;
@@ -184,6 +185,10 @@ export async function CharacterOrders({ c, list, page }: Props & { list: "open" 
     base().in("status", ["paid", "preparing"]).order("created_at", { ascending: true }).order("id").range(...rangeOf(openPage, ORDER_LIMIT)),
     base().not("status", "in", "(paid,preparing,pending)").order("created_at", { ascending: false }).order("id").range(...rangeOf(donePage, ORDER_LIMIT)),
   ]);
+  // 最後のページの最後の1件が片づいたときは、残っている最後のページへ
+  const cur = list === "open" ? open : rest;
+  if (page > 1 && (cur.error ? cur.error.code === "PGRST103" : cur.data.length === 0))
+    redirect(hrefOf(characterHref(c.id), { tab: "orders", list, page: Math.max(1, Math.ceil((cur.count ?? 0) / ORDER_LIMIT)) }));
   if (open.error) console.error("[admin] character orders", open.error.code);
   if (rest.error) console.error("[admin] character orders", rest.error.code);
   const pager = (key: "open" | "done", at: number, total: number | null) =>

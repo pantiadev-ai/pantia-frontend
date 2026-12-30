@@ -54,6 +54,8 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
   const cast = casts.find((c) => c.id === asked)?.id ?? null;
   // 絞る相手を確かめられないとき（別の id・キャストの一覧を読めない）は、全員分を既読にしない
   const sure = asked === "" || cast !== null;
+  // ページ送りでも元の指定を残す（落とすと、次のページで全員分が既読になる）
+  const keep = sure ? cast : asked;
   const supabase = await createClient();
 
   const [listRes, unreadBy] = await Promise.all([
@@ -95,7 +97,7 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
           <span className="acc-empty-icon">💗</span>
           {page > 1 ? (
             <>
-              このページには通知がありません。<Link href={hrefOf(cast)}>最初のページへ</Link>
+              このページには通知がありません。<Link href={hrefOf(keep)}>最初のページへ</Link>
             </>
           ) : (
             "通知はまだありません。フォローやいいねをされると、ここに出ます。"
@@ -110,9 +112,9 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
 
       {page > 1 || hasNext ? (
         <nav className="acc-pager" aria-label="ページ送り">
-          {page > 1 ? <Link href={hrefOf(cast, page - 1)}>← 新しい通知</Link> : null}
+          {page > 1 ? <Link href={hrefOf(keep, page - 1)}>← 新しい通知</Link> : null}
           <span>{page} ページ目</span>
-          {hasNext ? <Link href={hrefOf(cast, page + 1)}>古い通知 →</Link> : null}
+          {hasNext ? <Link href={hrefOf(keep, page + 1)}>古い通知 →</Link> : null}
         </nav>
       ) : null}
     </MypageShell>

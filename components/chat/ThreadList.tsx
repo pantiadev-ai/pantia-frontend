@@ -119,7 +119,8 @@ export default function ThreadList({
           const [list, counts] = await Promise.all([supabase.rpc("my_threads"), hasCasts ? supabase.rpc("my_unread_by_owner") : null]);
           if (disposed) return;
           if (Array.isArray(list.data)) setRows(list.data.map(toThreadRow));
-          if (Array.isArray(counts?.data)) setUnreadBy(counts.data);
+          // 数え直せなかったら古い数を残さず、一覧から数える
+          if (hasCasts) setUnreadBy(Array.isArray(counts?.data) ? counts.data : null);
         }
         // キャストで絞っていれば、同じ道で p_as を付けて読み直す
         const castAs = castAsRef.current;

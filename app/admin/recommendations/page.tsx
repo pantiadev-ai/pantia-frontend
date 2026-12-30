@@ -4,8 +4,9 @@
    表（recommendations）は service_role だけが読め、書けるのは admin_recommend / admin_unrecommend だけ（0044）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import AdminShell from "@/components/admin/AdminShell";
-import { Card, Empty, FilterBar, Pager, Tabs } from "@/components/admin/parts";
+import { Card, Empty, FilterBar, hrefOf, Pager, Tabs } from "@/components/admin/parts";
 import type { RankKind } from "@/components/admin/RankingPin";
 import { RecommendButton } from "@/components/admin/Recommend";
 import { pageOf, param, pick, rangeOf, requireAdminPage } from "@/lib/admin";
@@ -42,6 +43,9 @@ export default async function AdminRecommendationsPage({ searchParams }: PagePro
   if (listRes.error) console.error("[admin] recommendations", listRes.error.message);
   const list = listRes.data ?? [];
   const total = listRes.count ?? list.length;
+  // 最後のページの最後の1件を外したときは、残っている最後のページへ
+  if (page > 1 && list.length === 0 && (!listRes.error || listRes.error.code === "PGRST103"))
+    redirect(hrefOf("/admin/recommendations", { tab: kind === "listings" ? kind : "", q, page: Math.max(1, Math.ceil(total / LIST_SIZE)) }));
   // 探した相手がもう選んであるか（一覧の上限より古い物も見落とさないよう、別に読む）
   const chosenRes = found.length ? await service.from("recommendations").select("target_id").eq("kind", kind).in("target_id", found) : null;
   if (chosenRes?.error) console.error("[admin] recommendations chosen", chosenRes.error.message);

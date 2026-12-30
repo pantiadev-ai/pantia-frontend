@@ -44,6 +44,8 @@ export default async function AdminReactionsPage({ searchParams }: PageProps<"/a
   const owner = chars.find((c) => c.id === asked)?.id ?? "";
   // 絞る相手を確かめられないときは、全キャラの分を既読にしない
   const sure = asked === "" || owner !== "";
+  // ページ送りでも元の指定を残す（落とすと、次のページで全キャラが既読になる）
+  const keep = sure ? owner : asked;
   const { data, error } = await service.rpc("admin_reactions", {
     p_admin: me.id,
     p_owner: owner || undefined,
@@ -87,12 +89,12 @@ export default async function AdminReactionsPage({ searchParams }: PageProps<"/a
           <div className="table-footer">
             <nav className="adm-actions" aria-label="ページ送り">
               {page > 1 ? (
-                <Link className="action-btn" href={hrefOf("/admin/reactions", { owner, page: page - 1 })}>
+                <Link className="action-btn" href={hrefOf("/admin/reactions", { owner: keep, page: page - 1 })}>
                   ← 新しい通知
                 </Link>
               ) : null}
               {hasNext ? (
-                <Link className="action-btn" href={hrefOf("/admin/reactions", { owner, page: page + 1 })}>
+                <Link className="action-btn" href={hrefOf("/admin/reactions", { owner: keep, page: page + 1 })}>
                   古い通知 →
                 </Link>
               ) : null}
