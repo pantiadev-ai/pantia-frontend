@@ -816,6 +816,8 @@ test.describe("robots.txt と sitemap.xml", () => {
 
   test("sitemap.xml には、公開中の商品と公開している出品者だけが入る", async ({ request }) => {
     const seller = await publicSeller("pub-map");
+    // 検証用の DB は公開の出品者が1000人を超え、1回で読める件数からこぼれるので先頭に置く
+    await sql(`update public.profiles set follower_count = 1000000 where id = ${lit(seller.id)}`);
     const hidden = await freshUser("pub-map-k", { role: "seller", kyc: "pending" });
     const buyer = await freshUser("pub-map-b", { role: "buyer" });
     const t = tok();
