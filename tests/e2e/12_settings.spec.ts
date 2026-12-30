@@ -28,7 +28,9 @@ test.describe("通知の設定", () => {
   test("出品者と購入者で、出る通知のスイッチが違う", async ({ page, context }) => {
     await loginAs(context, await cast("seller"));
     await page.goto("/settings");
-    await expect(page.getByRole("checkbox", { name: "フォローの通知" })).toHaveCount(1);
+    await expect(page.getByRole("checkbox", { name: "注文の通知" })).toHaveCount(1);
+    // フォローは通知（/reactions）に必ず出すので、切り替えは無い（0045）
+    await expect(page.getByRole("checkbox", { name: "フォローの通知" })).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: "新しい出品" })).toHaveCount(0);
     await loginAs(context, await cast("buyer"));
     await page.goto("/settings");

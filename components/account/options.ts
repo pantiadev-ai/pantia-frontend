@@ -52,7 +52,7 @@ export const PREFECTURES = [
   "沖縄県",
 ] as const;
 
-export type NotifyKey = "notify_order" | "notify_message" | "notify_follow" | "notify_news" | "notify_new_post" | "notify_new_listing";
+export type NotifyKey = "notify_order" | "notify_message" | "notify_news" | "notify_new_post" | "notify_new_listing";
 
 export type NotifyItem = { key: NotifyKey; name: string; desc: string };
 
@@ -61,7 +61,6 @@ export const NOTIFY_ITEMS: Record<"seller" | "buyer", NotifyItem[]> = {
   seller: [
     { key: "notify_order", name: "注文の通知", desc: "購入が入ったとき・取引が進んだとき" },
     { key: "notify_message", name: "メッセージの通知", desc: "新しいメッセージが届いたとき" },
-    { key: "notify_follow", name: "フォローの通知", desc: "新しくフォローされたとき" },
     { key: "notify_news", name: "運営からのお知らせ", desc: "キャンペーンや大事なお知らせ" },
   ],
   buyer: [

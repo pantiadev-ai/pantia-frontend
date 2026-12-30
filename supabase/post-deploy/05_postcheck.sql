@@ -1053,4 +1053,26 @@ select 50, 'カテゴリ「画像・動画」（0042）',
          or has_function_privilege('authenticated', to_regprocedure('public.listings_media()'), 'EXECUTE') then 'NG'
        else 'OK' end,
   '画像・動画の出品: ' || (select count(*)::text from public.listings where category = 'media') || ' 件'
+union all
+-- 番号は 0045 に合わせて飛ばしてある（ほかの枝の 51〜 とぶつけない）
+select 60, 'フォロー・いいねの通知（0045）',
+  case when to_regclass('public.reactions') is null then 'NG'
+       when not (select relrowsecurity from pg_class where oid = to_regclass('public.reactions'))
+         or has_table_privilege('anon', to_regclass('public.reactions'), 'SELECT')
+         or has_table_privilege('authenticated', to_regclass('public.reactions'), 'SELECT')
+         or has_table_privilege('service_role', to_regclass('public.reactions'), 'INSERT')
+         or (select count(*) from pg_trigger t where t.tgenabled = 'O' and not t.tgisinternal
+               and t.tgname in ('follows_reaction', 'post_likes_reaction', 'favorites_reaction', 'blocks_reactions', 'profiles_withdrawn_reactions', 'listings_deleted_reactions')) <> 6
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.follows_count()')) like '%notify(%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.cleanup_retention()')) not like '%public.reactions%'
+         or has_function_privilege('anon', to_regprocedure('public.my_reactions(uuid,integer,integer)'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.my_reactions(uuid,integer,integer)'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.my_reactions_unread()'), 'EXECUTE')
+         or not has_function_privilege('authenticated', to_regprocedure('public.my_reactions_mark_read(uuid,timestamp with time zone)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.reactions_grouped(uuid[],integer,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions(uuid,uuid,integer,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions_unread(uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions_mark_read(uuid,uuid,timestamp with time zone)'), 'EXECUTE') then 'NG'
+       else 'OK' end,
+  '表の権限・trigger 6本・関数の権限'
 order by no;

@@ -6,6 +6,7 @@ import MobileMenu from "@/components/MobileMenu";
 import { mobileMenuLinks } from "@/components/SiteHeader";
 import type { Viewer } from "@/lib/auth";
 import { SITE_NAME } from "@/lib/site";
+import { badgeText } from "@/lib/reactions";
 import { getUnread } from "@/lib/unread";
 import { san } from "@/lib/format";
 
@@ -30,6 +31,11 @@ export default async function ChatHeaderBar({ viewer }: { viewer: Viewer }) {
         >
           🔔{unread.notifications ? <span className="pt-dot" /> : null}
         </Link>
+        {viewer.role === "seller" ? (
+          <Link href="/reactions" className={"hbtn pt-bell"} aria-label={`通知${unread.reactions ? `（未読 ${unread.reactions}件）` : ""}`} title="通知（フォロー・いいね）">
+            💗{unread.reactions ? <span className="pt-count">{badgeText(unread.reactions)}</span> : null}
+          </Link>
+        ) : null}
         <Link href="/mypage" className="hbtn nav-login chat-hide-sm pt-name" title={san(viewer.nickname)}>
           {san(viewer.nickname)}
         </Link>

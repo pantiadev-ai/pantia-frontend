@@ -6,8 +6,9 @@ import Form from "next/form";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import Heartbeat from "@/components/Heartbeat";
-import { navCounts, requireAdminPage } from "@/lib/admin";
+import { characterReactionUnread, navCounts, requireAdminPage } from "@/lib/admin";
 import { bellItems, bellTotal } from "@/lib/admin-bell";
+import { unreadTotal } from "@/lib/reactions";
 import { SITE_NAME } from "@/lib/site";
 import { createServiceClient } from "@/lib/supabase/service";
 import AdminBell from "./AdminBell";
@@ -18,6 +19,7 @@ export type AdminPanel =
   | "users"
   | "proxy"
   | "characters"
+  | "reactions"
   | "tweets"
   | "items"
   | "orders"
@@ -66,7 +68,7 @@ function NavLink({ item, active }: { item: NavItem; active: AdminPanel }) {
 
 export default async function AdminShell({ active, title, children }: { active: AdminPanel; title: string; children: ReactNode }) {
   const me = await requireAdminPage();
-  const c = await navCounts(createServiceClient(), me.id);
+  const [c, reactions] = await Promise.all([navCounts(createServiceClient(), me.id), characterReactionUnread(me.id)]);
   const pending = bellTotal(c);
 
   const sections: { label: string; items: NavItem[] }[] = [
@@ -79,6 +81,8 @@ export default async function AdminShell({ active, title, children }: { active: 
         { key: "shops", href: "/admin/shops", icon: "🏪", label: "店舗", sub: "店舗プラン" },
         { key: "proxy", href: "/admin/proxy", icon: "🤝", label: "代理登録" },
         { key: "characters", href: "/admin/characters", icon: "🎭", label: "キャラ" },
+        // キャラあてのフォロー・いいね・お気に入り（0045）
+        { key: "reactions", href: "/admin/reactions", icon: "💗", label: "キャラの通知", badges: [{ count: unreadTotal(reactions.values()), tone: "blue", label: "未読" }] },
         { key: "tweets", href: "/admin/tweets", icon: "💭", label: "つぶやき", sub: "キャラとして" },
         { key: "items", href: "/admin/items", icon: "📦", label: "商品管理" },
         // 先方の声 ㉝ 2026-12-01「週間ランキングを手動で変更できるように」

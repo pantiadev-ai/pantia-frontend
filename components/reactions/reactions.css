@@ -1,0 +1,59 @@
+/* 通知（フォロー・いいね・お気に入り）の一覧。マイページ（明るい地）と管理画面（暗い地）で同じ形、色だけ替える */
+.pg-mypage .rx-list,
+.pg-admin .rx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pg-admin .rx-list { padding: 14px; }
+.pg-mypage .rx-item,
+.pg-admin .rx-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  color: inherit;
+  text-decoration: none;
+}
+.pg-mypage .rx-item { background: var(--glass-bg); border: 1px solid var(--glass-border); box-shadow: var(--glass-shadow); }
+.pg-mypage .rx-item:hover { border-color: rgba(255, 75, 145, 0.45); }
+.pg-mypage .rx-item.unread { background: #fff; border-color: rgba(255, 75, 145, 0.35); }
+.pg-admin .rx-item { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); }
+.pg-admin .rx-item:hover { border-color: var(--pk3); }
+.pg-admin .rx-item.unread { background: rgba(196, 85, 232, 0.12); border-color: rgba(196, 85, 232, 0.4); }
+.pg-mypage .rx-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.pg-admin .rx-item:focus-visible { outline: 2px solid var(--pk4); outline-offset: 2px; }
+
+.pg-mypage .rx-icon,
+.pg-admin .rx-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 18px;
+}
+.pg-mypage .rx-icon { background: var(--primary-light); }
+.pg-admin .rx-icon { background: rgba(196, 85, 232, 0.2); }
+
+.pg-mypage .rx-main,
+.pg-admin .rx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.pg-mypage .rx-owner,
+.pg-admin .rx-owner { max-width: 100%; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; }
+.pg-mypage .rx-owner { background: rgba(232, 67, 147, 0.1); color: #9d174d; }
+.pg-admin .rx-owner { background: rgba(196, 85, 232, 0.2); color: var(--pk4); }
+.pg-mypage .rx-text,
+.pg-admin .rx-text { font-size: 13px; font-weight: 700; line-height: 1.6; overflow-wrap: anywhere; }
+.pg-mypage .rx-subject,
+.pg-admin .rx-subject { max-width: 100%; font-size: 12px; line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-mypage .rx-subject { color: var(--text-sub); }
+.pg-admin .rx-subject { opacity: 0.75; }
+
+.pg-mypage .rx-side,
+.pg-admin .rx-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; font-size: 11px; font-weight: 600; }
+.pg-mypage .rx-side { color: var(--text-sub); }
+.pg-admin .rx-side { opacity: 0.85; }
+.pg-mypage .rx-dot,
+.pg-admin .rx-dot { width: 9px; height: 9px; border-radius: 50%; }
+.pg-mypage .rx-dot { background: var(--primary); }
+.pg-admin .rx-dot { background: var(--pk3); }
+.pg-mypage .rx-tabs { display: flex; flex-wrap: wrap; gap: 6px; }

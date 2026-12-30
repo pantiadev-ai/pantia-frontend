@@ -10,7 +10,7 @@ import "./mypage-extra.css";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import { getViewer, type Viewer } from "@/lib/auth";
-import { getUnread } from "@/lib/unread";
+import { getUnread, type Unread } from "@/lib/unread";
 import { getSettings } from "@/lib/settings";
 import { avatarImage } from "@/lib/storage";
 import { num, ratingAvg } from "@/lib/format";
@@ -32,6 +32,7 @@ export type MypageTab =
   | "settings"
   | "kyc"
   | "notifications"
+  | "reactions"
   | "shop";
 
 export type MypageShellProps = {
@@ -42,7 +43,7 @@ export type MypageShellProps = {
 
 type NavItem = { tab: MypageTab; href: string; icon: string; label: string; badge?: number };
 
-function navFor(v: Viewer, unread: { notifications: number; messages: number }, openOrders: number): NavItem[] {
+function navFor(v: Viewer, unread: Unread, openOrders: number): NavItem[] {
   const messages: NavItem = { tab: "messages", href: "/messages", icon: "✉️", label: "メッセージ", badge: unread.messages };
   const tail: NavItem[] = [
     { tab: "profile", href: "/mypage/profile", icon: "🌸", label: "プロフィール" },
@@ -60,6 +61,8 @@ function navFor(v: Viewer, unread: { notifications: number; messages: number }, 
       { tab: "payout", href: "/payout", icon: "🏦", label: "振込" },
       messages,
       { tab: "orders", href: "/orders", icon: "🛍", label: "注文", badge: openOrders },
+      // フォロー・いいね・お気に入り（0045）。お知らせとは別の画面
+      { tab: "reactions", href: "/reactions", icon: "💗", label: "通知", badge: unread.reactions },
       ...tail,
     ];
   }
