@@ -147,6 +147,11 @@ begin
   perform pg_temp.chk('L06 キャラとしてつぶやける', v not like 'ERR%', v);
   perform pg_temp.ok('L07 プロフィールを直せる', adm, 'authenticated', format('update public.profiles set bio = %L where id = %L', 'よろしく', c1));
   perform pg_temp.eq('L08 プロフィールの記録', null, 'postgres', format('select count(*)::text from public.audit_logs where action = %L and actor_id = %L and target_id = %L', 'character.profile_update', adm, c1), '1');
+  perform pg_temp.ok('L08b 管理者が自分のアカウントでキャラをフォローする', adm, 'authenticated', format('insert into public.follows (seller_id) values (%L)', c1));
+  perform pg_temp.ok('L08c 管理者が自分のアカウントでキャラのつぶやきにいいねする', adm, 'authenticated', format('insert into public.post_likes (post_id) values (%L)', v));
+  perform pg_temp.eq('L08d 件数が動いた', null, 'postgres', format('select (select follower_count from public.profiles where id = %L)::text || (select like_count from public.posts where id = %L)::text', c1, v), '11');
+  perform pg_temp.eq('L08e 件数が動いただけの更新は、編集の記録に残さない', null, 'postgres',
+    format('select count(*)::text from public.audit_logs where actor_id = %L and action in (%L, %L)', adm, 'character.profile_update', 'character.post_update'), '1');
   perform pg_temp.eq('L09 ふつうの出品者のプロフィールは直せない', adm, 'authenticated',
     format('with u as (update public.profiles set bio = %L where id = %L returning 1) select count(*)::text from u', 'x', solo), '0');
   perform pg_temp.eq('L10 編集の画面が読む行', adm, 'authenticated', format('select bio from public.operated_character_profile(%L)', c1), 'よろしく');

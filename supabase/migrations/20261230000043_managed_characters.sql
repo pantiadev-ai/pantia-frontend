@@ -293,8 +293,14 @@ declare
   v_owner uuid;
   v_what  text := case tg_table_name when 'listings' then 'listing' when 'posts' then 'post' else 'profile' end;
   v_by    text;
+  -- いいね・フォロー・閲覧などで trigger が動かす列。これだけの更新は、本人に代わった編集ではない
+  v_auto  constant text[] := array['follower_count', 'following_count', 'like_count', 'comment_count', 'view_count', 'sales_count', 'purchase_count',
+                                   'rating_sum', 'rating_count', 'last_seen_at', 'updated_at'];
 begin
   if v_uid is null then
+    return null;
+  end if;
+  if tg_op = 'UPDATE' and (to_jsonb(new) - v_auto) = (to_jsonb(old) - v_auto) then
     return null;
   end if;
   v_row := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;

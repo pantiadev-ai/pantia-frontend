@@ -405,6 +405,8 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                     "本人のアカウントを運営が使ってしまいます。",
                     "キャラにすると、振込先の口座を",
                     "全桁で見られるようになります。",
+                    "管理者の全員が、注文・お届け先・会話を見て、",
+                    "この人として返事や発送ができます。",
                     "代理登録の記録は残ります。",
                     "「キャラを外す」で戻せます。",
                   ].join("\n")}
@@ -421,7 +423,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                   label="キャラにする"
                   className="approve"
                   title={`${san(name)}をキャラにする`}
-                  body={"運営で入れた売手として印を付けます。本人確認は省いて「確認済み」になり、アクティビティログに残ります。\nキャラの出品・注文・メッセージは、「キャラ」の管理の画面で扱えます。"}
+                  body={"運営で入れた売手として印を付けます。本人確認は省いて「確認済み」になり、アクティビティログに残ります。\nキャラにすると、管理者の全員が、この人の出品・注文（購入者のお届け先を含む）・メッセージを見て、この人として返事や発送ができるようになります。本人が自分で使っているアカウントには使わないでください。"}
                   reason="optional"
                   reasonLabel="メモ"
                   reasonMax={200}
