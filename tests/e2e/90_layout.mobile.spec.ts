@@ -795,7 +795,8 @@ test.describe("選ぶ欄と有料オプションの行", () => {
 
     await expectNoOverflow(page, `/admin/characters?q=${encodeURIComponent(name)}`);
     const width = page.viewportSize()!.width;
-    // 作成の欄は画面の中に収まる
+    // 作成の欄は画面の中に収まる（メールの欄は「自分でログインするキャラ」を選ぶと出る）
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     for (const label of [/^メールアドレス/, /^キャラの名前/, /^年齢/, /^運営のメモ/]) {
       const b = (await page.getByLabel(label).boundingBox())!;
       expect(b.x, `${label} の左`).toBeGreaterThanOrEqual(0);
@@ -827,7 +828,8 @@ test.describe("選ぶ欄と有料オプションの行", () => {
     await page.goto("/admin/characters");
     // ハイフンがあるとそこで折り返せてしまうので、英数字だけの長いメールにする
     const email = `e2echaraconfirmverylongaddress${tok()}foriphonemini@example.test`;
-    await untilHydrated(page.getByLabel(/^メールアドレス/));
+    await untilHydrated(page.getByRole("radio", { name: /自分でログインするキャラ/ }));
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     await page.getByLabel(/^メールアドレス/).fill(email);
     await page.getByLabel(/^キャラの名前/).fill("E2E長いメール");
     await page.getByRole("button", { name: "キャラを作る", exact: true }).click();
@@ -1018,7 +1020,8 @@ test.describe("管理画面の表と保存ボタン", () => {
     await page.goto("/admin/characters");
     const save = page.getByRole("button", { name: "キャラを作る", exact: true });
     expect(await save.evaluate(contrastOf), "保存ボタン（.adm-save）の比").toBeGreaterThanOrEqual(4.5);
-    await untilHydrated(page.getByLabel(/^メールアドレス/));
+    await untilHydrated(page.getByRole("radio", { name: /自分でログインするキャラ/ }));
+    await page.getByRole("radio", { name: /自分でログインするキャラ/ }).check();
     await page.getByLabel(/^メールアドレス/).fill(`e2e-contrast-${tok()}@example.test`.toLowerCase());
     await page.getByLabel(/^キャラの名前/).fill("E2E色の比");
     await save.click();

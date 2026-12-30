@@ -71,8 +71,9 @@ export default async function ShopSales({ scope, viewerId, tab }: { scope: ShopS
                   まだキャストはいません。<Link href="/shop">キャストを登録する →</Link>
                 </div>
               ) : (
+                <>
+                <p className="shop-sales-swipe">表は横に動かせます（残高・対応中は右）。</p>
                 <div className="mp-table-wrap">
-                  <p className="shop-sales-swipe">表は横に動かせます（残高・対応中は右にあります）。</p>
                   <table className="payout-table shop-sales-wide" data-testid="shop-sales-table">
                     <thead>
                       <tr>
@@ -91,6 +92,7 @@ export default async function ShopSales({ scope, viewerId, tab }: { scope: ShopS
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
               <p className="mp-hint">
                 売上は、小計と出品者が受け取る送料の合計です（代理配送の送料のうち運営の分は入りません）。残高は、取引が完了した売上の残りです。

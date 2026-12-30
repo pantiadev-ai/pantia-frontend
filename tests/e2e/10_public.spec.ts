@@ -328,6 +328,8 @@ test.describe("止まった出品者は出さない", () => {
       const t = tok();
       const id = await seedListing(seller, { title: `E2E止め${t}` });
       const postId = await seedPost(seller, `E2E止めのつぶやき ${t}`);
+      // sitemap はフォロワーの多い順に、一度に読める件数まで。検証用の DB には試験の出品者が大勢いるので、先頭に入れる
+      await sql(`update public.profiles set follower_count = 1000000 where id = '${seller.id}'`);
       try {
         // 前: 出ている
         expect((await page.goto(`/sellers/${seller.id}?tab=items`))?.status()).toBe(200);
