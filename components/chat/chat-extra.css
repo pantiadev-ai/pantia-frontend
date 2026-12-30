@@ -125,19 +125,6 @@
   background: rgba(253, 242, 248, 0.95);
   border-bottom: 1px solid var(--glass-border);
 }
-.pg-chat .tl-as {
-  padding: 0 16px 10px;
-}
-.pg-chat .tl-as select {
-  width: 100%;
-  border: 1px solid var(--glass-border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.8);
-  padding: 6px 8px;
-  font-size: 12px;
-  font-family: inherit;
-  color: var(--text-main);
-}
 .pg-chat .ch-status .chat-nego-badge {
   margin-right: 6px;
   vertical-align: 1px;

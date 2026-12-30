@@ -1,5 +1,5 @@
 /* /mypage/tweets 自分のつぶやきの管理（見本 mypage.html の panel-tweet）。出品者だけ。
-   上に投稿欄（本人確認済みのとき。使える店舗にはキャラでつぶやく案内）、下に自分の投稿の一覧（固定・編集・削除）。
+   上に投稿欄（本人確認済みのとき。使える店舗は components/shop/ShopTweets.tsx）、下に自分の投稿の一覧（固定・編集・削除）。
    自分の投稿は状態（確認中・非表示）に関係なく RLS で読める。閲覧数は作らない（CONVENTIONS §5）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -9,13 +9,14 @@ import MypageShell from "@/components/mypage/MypageShell";
 import MyPostItem, { type MyPost } from "@/components/posts/MyPostItem";
 import PostComposer from "@/components/posts/PostComposer";
 import PostKycGuide from "@/components/posts/PostKycGuide";
-import PostShopGuide from "@/components/posts/PostShopGuide";
+import CastSwitch from "@/components/shop/CastSwitch";
+import ShopTweets, { tweetsHref } from "@/components/shop/ShopTweets";
 import { PAGE_SIZE, pageOf } from "@/components/posts/data";
 import { requireViewer } from "@/lib/auth";
 import { dateTimeJst } from "@/lib/format";
 import { postImage, postVideo } from "@/lib/storage";
-import { getMyShop } from "@/lib/shop";
-import { shopNavOff } from "@/lib/shop-labels";
+import { castSwitchItems, getShopScope } from "@/lib/shop-scope";
+import { CAST_OWN } from "@/lib/shop-labels";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "つぶやきの管理" };
@@ -41,7 +42,6 @@ const TITLE_STYLE = {
 
 type Sp = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
-const pageHref = (n: number) => (n > 1 ? `/mypage/tweets?page=${n}` : "/mypage/tweets");
 
 function toStatus(s: string): MyPost["status"] {
   return s === "held" || s === "hidden" ? s : "visible";
@@ -53,8 +53,18 @@ export default async function MypageTweetsPage({ searchParams }: PageProps<"/myp
   const sp = (await searchParams) as Sp;
   const page = pageOf(one(sp.page));
   const canPost = viewer.kycStatus === "approved";
-  const asShop = shopNavOff("tweets", await getMyShop());
   const supabase = await createClient();
+  // 使える店舗: キャストの分をまとめて出す。店舗のアカウント自身のつぶやき（店舗になる前の物）は、あるときだけ「店舗」で見る
+  const scope = await getShopScope(viewer, sp.cast);
+  if (scope && scope.pick !== CAST_OWN) {
+    const own = await supabase.from("posts").select("id", { count: "exact", head: true }).eq("author_id", viewer.id);
+    return (
+      <MypageShell active="tweets">
+        <ShopTweets scope={scope} hasOwn={(own.count ?? 0) > 0} all={one(sp.all) === "1"} page={page} />
+      </MypageShell>
+    );
+  }
+  const pageHref = (n: number) => tweetsHref(scope ? CAST_OWN : "", false, n);
 
   const from = (page - 1) * PAGE_SIZE;
   const [{ data: rows, count, error }, { data: published }] = await Promise.all([
@@ -112,13 +122,14 @@ export default async function MypageTweetsPage({ searchParams }: PageProps<"/myp
 
   return (
     <MypageShell active="tweets">
-      {/* 投稿フォーム */}
-      <div style={CARD_STYLE}>
+      {scope && <CastSwitch items={castSwitchItems(scope, (c) => tweetsHref(c), true)} active={CAST_OWN} />}
+      {/* 投稿フォーム（店舗のアカウント自身では書かない） */}
+      {!scope && <div style={CARD_STYLE}>
         <div style={{ ...TITLE_STYLE, marginBottom: 14 }}>
           <span className="icon-pill">✏️</span> 新しいつぶやき
         </div>
-        {asShop ? <PostShopGuide /> : canPost ? <PostComposer listings={listings} className="pp-in-card" /> : <PostKycGuide status={viewer.kycStatus} />}
-      </div>
+        {canPost ? <PostComposer listings={listings} className="pp-in-card" /> : <PostKycGuide status={viewer.kycStatus} />}
+      </div>}
 
       {/* 過去のつぶやき一覧 */}
       <div>

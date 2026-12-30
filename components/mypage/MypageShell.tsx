@@ -1,7 +1,7 @@
 /* マイページの枠（見本 mypage.html の上の帯＋左のメニュー＋中身＋下の帯）。役割（出品者・購入者）でメニューを替える。
    /mypage/*・/settings・/kyc・/notifications・/payout・/orders で共通に使う。
    本人確認が済んでいなければ、上に /kyc への帯を出す。
-   使える店舗（承認済み）には「つぶやく」「本人確認」を灰色にして押せなくし、/kyc への帯と札も出さない（shopNavOff）。
+   使える店舗（承認済み）には、全キャストの分をまとめて扱うメニュー（shopNav）を出し、/kyc への帯と札は出さない（shopNavOff）。
    中身（children）はここで見本の <div className="panel show"> に入れる（縦に並べて間を空ける）。 */
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -15,7 +15,7 @@ import { getSettings } from "@/lib/settings";
 import { avatarImage } from "@/lib/storage";
 import { num, ratingAvg } from "@/lib/format";
 import { getMyProfile, getOpenOrderCount } from "./data";
-import { getMyShop } from "@/lib/shop";
+import { getMyShop, getShopCasts, type MyShop } from "@/lib/shop";
 import { shopNavOff } from "@/lib/shop-labels";
 
 export type MypageTab =
@@ -33,7 +33,8 @@ export type MypageTab =
   | "kyc"
   | "notifications"
   | "reactions"
-  | "shop";
+  | "shop"
+  | "shop-info";
 
 export type MypageShellProps = {
   /** 左のメニューで今いる所 */
@@ -43,14 +44,36 @@ export type MypageShellProps = {
 
 type NavItem = { tab: MypageTab; href: string; icon: string; label: string; badge?: number };
 
-function navFor(v: Viewer, unread: Unread, openOrders: number): NavItem[] {
+/** 使える店舗のメニュー。各ページは店舗のキャスト全員の分をまとめて出す（?cast= で絞る）。
+    本人確認（店の承認で済ませる）と、店舗自身のプロフィール（店舗情報から開く）は出さない。tail のほかの項目はそのまま並べる */
+function shopNav(messages: NavItem, reactions: NavItem, tail: NavItem[], openOrders: number): NavItem[] {
+  return [
+    { tab: "dashboard", href: "/mypage", icon: "📊", label: "ダッシュボード" },
+    { tab: "shop", href: "/shop", icon: "🎀", label: "キャスト" },
+    { tab: "tweets", href: "/mypage/tweets", icon: "✏️", label: "つぶやく" },
+    { tab: "items", href: "/mypage/items", icon: "📦", label: "出品管理" },
+    { tab: "orders", href: "/orders", icon: "🛍", label: "注文", badge: openOrders },
+    { tab: "sales", href: "/mypage/sales", icon: "💰", label: "売上" },
+    { tab: "payout", href: "/payout", icon: "🏦", label: "振込" },
+    messages,
+    reactions,
+    ...tail.filter((t) => t.tab !== "profile" && t.tab !== "kyc" && t.tab !== "settings"),
+    { tab: "shop-info", href: "/shop/legal", icon: "🏪", label: "店舗情報" },
+    ...tail.filter((t) => t.tab === "settings"),
+  ];
+}
+
+function navFor(v: Viewer, unread: Unread, openOrders: number, shop: MyShop | null): NavItem[] {
   const messages: NavItem = { tab: "messages", href: "/messages", icon: "✉️", label: "メッセージ", badge: unread.messages };
+  // フォロー・いいね・お気に入り（0045）。お知らせとは別の画面。出品者と店舗だけ
+  const reactions: NavItem = { tab: "reactions", href: "/reactions", icon: "💗", label: "通知", badge: unread.reactions };
   const tail: NavItem[] = [
     { tab: "profile", href: "/mypage/profile", icon: "🌸", label: "プロフィール" },
     { tab: "settings", href: "/settings", icon: "⚙️", label: "設定" },
     { tab: "kyc", href: "/kyc", icon: "🪪", label: "本人確認" },
     { tab: "notifications", href: "/notifications", icon: "🔔", label: "お知らせ", badge: unread.notifications },
   ];
+  if (v.role === "seller" && shop?.ok) return shopNav(messages, reactions, tail, openOrders);
   if (v.role === "seller") {
     return [
       { tab: "dashboard", href: "/mypage", icon: "📊", label: "ダッシュボード" },
@@ -61,8 +84,7 @@ function navFor(v: Viewer, unread: Unread, openOrders: number): NavItem[] {
       { tab: "payout", href: "/payout", icon: "🏦", label: "振込" },
       messages,
       { tab: "orders", href: "/orders", icon: "🛍", label: "注文", badge: openOrders },
-      // フォロー・いいね・お気に入り（0045）。お知らせとは別の画面
-      { tab: "reactions", href: "/reactions", icon: "💗", label: "通知", badge: unread.reactions },
+      reactions,
       ...tail,
     ];
   }
@@ -117,18 +139,19 @@ export default async function MypageShell({ active, children }: MypageShellProps
     );
   }
 
-  const [unread, me, openOrders, settings, shop] = await Promise.all([
+  const shop = await getMyShop();
+  const casts = shop?.ok ? await getShopCasts() : [];
+  const [unread, me, openOrders, settings] = await Promise.all([
     getUnread(),
     getMyProfile(),
-    viewer.role === "seller" ? getOpenOrderCount(viewer.id) : Promise.resolve(0),
+    viewer.role === "seller" ? getOpenOrderCount([viewer.id, ...casts.map((c) => c.id)]) : Promise.resolve(0),
     getSettings(),
-    getMyShop(),
   ]);
-  const items = navFor(viewer, unread, openOrders);
-  // 店舗プラン（0037）。申し込んだ人（店の行がある人）には、2番目に「店舗の管理」を出す。
+  const items = navFor(viewer, unread, openOrders, shop);
+  // 店舗プラン（0037）。申し込んだ人（店の行がある人。まだ使えない店）には、2番目に「店舗の管理」を出す。
   // is_shop だけで決めると、0034 で印だけ付いた人に申込みの画面が出て、店の状態と印が食い違った店には出なかった
-  if (shop) items.splice(1, 0, { tab: "shop", href: "/shop", icon: "🏪", label: "店舗の管理" });
-  const name = me?.nickname || viewer.nickname;
+  if (shop && !shop.ok) items.splice(1, 0, { tab: "shop", href: "/shop", icon: "🏪", label: "店舗の管理" });
+  const name = (shop?.ok && shop.name) || me?.nickname || viewer.nickname;
   const avatar = avatarImage(me ? me.avatar_path : viewer.avatarPath);
   const initial = Array.from(name.trim())[0] ?? "♡";
 
@@ -148,10 +171,25 @@ export default async function MypageShell({ active, children }: MypageShellProps
               {settings.showPresence ? <div className="pm-online"></div> : null}
             </div>
             <div className="pm-name">{name}</div>
-            <div className="pm-handle">{viewer.role === "seller" ? "出品者アカウント" : "購入者アカウント"}</div>
+            <div className="pm-handle">{shop?.ok ? "店舗アカウント" : viewer.role === "seller" ? "出品者アカウント" : "購入者アカウント"}</div>
             {me && (
               <div className="pm-stats">
-                {viewer.role === "seller" ? (
+                {shop?.ok ? (
+                  <>
+                    <div>
+                      <div className="pm-stat-num">{num(casts.length)}</div>
+                      <div className="pm-stat-label">キャスト</div>
+                    </div>
+                    <div>
+                      <div className="pm-stat-num">{num(openOrders)}</div>
+                      <div className="pm-stat-label">対応中</div>
+                    </div>
+                    <div>
+                      <div className="pm-stat-num">{num(casts.reduce((n, c) => n + c.publishedCount, 0))}</div>
+                      <div className="pm-stat-label">公開中</div>
+                    </div>
+                  </>
+                ) : viewer.role === "seller" ? (
                   <>
                     <div>
                       <div className="pm-stat-num">{num(me.follower_count)}</div>
@@ -180,10 +218,10 @@ export default async function MypageShell({ active, children }: MypageShellProps
                 )}
               </div>
             )}
-            {viewer.kycStatus === "approved" ? (
-              <div className="kyc-badge">✅ 本人確認済み</div>
-            ) : shopNavOff("kyc", shop) ? (
+            {shopNavOff("kyc", shop) ? (
               <div className="kyc-badge">🏪 承認済みの店舗</div>
+            ) : viewer.kycStatus === "approved" ? (
+              <div className="kyc-badge">✅ 本人確認済み</div>
             ) : viewer.kycStatus === "pending" ? (
               <div className="kyc-badge mp-kyc-badge-wait">⏳ 本人確認の確認中</div>
             ) : (
@@ -194,23 +232,17 @@ export default async function MypageShell({ active, children }: MypageShellProps
           </div>
 
           <nav className="side-nav" aria-label="マイページのメニュー">
-            {items.map((it) =>
-              shopNavOff(it.tab, shop) ? (
-                <span key={it.tab} className="side-nav-item mp-nav-off" role="link" aria-disabled="true" title="店舗のアカウントでは使いません">
-                  <span className="side-nav-icon">{it.icon}</span> {it.label}
-                </span>
-              ) : (
-                <Link
-                  key={it.tab}
-                  href={it.href}
-                  className={`side-nav-item${active === it.tab ? " active" : ""}`}
-                  aria-current={active === it.tab ? "page" : undefined}
-                >
-                  <span className="side-nav-icon">{it.icon}</span> {it.label}
-                  {it.badge ? <span className="side-nav-badge">{it.badge > 99 ? "99+" : it.badge}</span> : null}
-                </Link>
-              ),
-            )}
+            {items.map((it) => (
+              <Link
+                key={it.tab}
+                href={it.href}
+                className={`side-nav-item${active === it.tab ? " active" : ""}`}
+                aria-current={active === it.tab ? "page" : undefined}
+              >
+                <span className="side-nav-icon">{it.icon}</span> {it.label}
+                {it.badge ? <span className="side-nav-badge">{it.badge > 99 ? "99+" : it.badge}</span> : null}
+              </Link>
+            ))}
           </nav>
         </aside>
 

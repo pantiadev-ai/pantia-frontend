@@ -56,4 +56,3 @@
 .pg-admin .rx-dot { width: 9px; height: 9px; border-radius: 50%; }
 .pg-mypage .rx-dot { background: var(--primary); }
 .pg-admin .rx-dot { background: var(--pk3); }
-.pg-mypage .rx-tabs { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -1,7 +1,7 @@
 "use client";
-/* キャラ（キャスト）を登録する（/shop）。登録の前に、店舗が「18歳以上・本人」を確かめたことを必ず確認してもらう。
+/* キャストを登録する（/shop）。登録の前に、店舗が「18歳以上・本人」を確かめたことを必ず確認してもらう。
    確かめた日・方法・メモは記録に残る（0037 の shop_casts・監査ログ kyc.shop_confirm）。パンティアは個別に確かめない。
-   登録できたら、そのキャラの管理（/shop/casts/<id>）へ移る。 */
+   登録できたら、そのキャストの管理（/shop/casts/<id>）へ移る。 */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createCast } from "@/lib/actions/shop";
@@ -45,7 +45,7 @@ export default function CastCreateForm({ today, full }: { today: string; full: b
       <div className="mp-row">
         <div className="mp-field">
           <label className="mp-label" htmlFor="cc-nickname">
-            キャラの名前<span className="mp-req">必須</span>
+            キャストの名前<span className="mp-req">必須</span>
           </label>
           <input
             id="cc-nickname"
@@ -135,7 +135,7 @@ export default function CastCreateForm({ today, full }: { today: string; full: b
       <FormMessage error={error} />
       <div className="mp-actions">
         <button type="submit" className="mp-btn primary" disabled={busy}>
-          {pending ? "登録しています…" : "キャラを登録する"}
+          {pending ? "登録しています…" : "キャストを登録する"}
         </button>
       </div>
     </form>

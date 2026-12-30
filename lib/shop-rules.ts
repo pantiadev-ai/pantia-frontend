@@ -76,7 +76,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const CastCreateSchema = z
   .object({
-    nickname: text("キャラの名前", 20),
+    nickname: text("キャストの名前", 20),
     age: z.number().int().min(18, "年齢は18〜99で入力してください。").max(99, "年齢は18〜99で入力してください。"),
     checkedOn: z.string().regex(DATE_RE, "確認した日を選んでください。"),
     method: z.enum(["in_person_id", "id_copy", "other"], { error: "確認の方法を選んでください。" }),

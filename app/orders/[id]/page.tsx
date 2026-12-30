@@ -340,7 +340,11 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                       <ContactButton otherUserId={otherId} label="メッセージ" asCast={actAs ?? undefined} />
                     )}
                   </div>
-                  {actAs && <p className="sub">{viewer.isAdmin ? "運営のキャラの注文です。" : "店舗のキャラの注文です。"}「メッセージ」はキャラとして購入者に送ります。</p>}
+                  {actAs && (
+                    <p className="sub">
+                      {viewer.isAdmin ? "運営のキャラの注文です。「メッセージ」はキャラとして購入者に送ります。" : "店舗のキャストの注文です。「メッセージ」はキャストとして購入者に送ります。"}
+                    </p>
+                  )}
                 </section>
 
 {media ? (

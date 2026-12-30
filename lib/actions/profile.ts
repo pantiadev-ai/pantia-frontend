@@ -4,7 +4,7 @@
    出品者だけの項目（カバー・プロフィール写真・年齢・職業・身長・体型・発送目安・対応オプション・NG・
    メッセージの受け付け）は、購入者からは受け取っても書かない。
    actAs（キャラの id）を渡すと、店舗がそのキャラのプロフィールを書く（承認済みの自分の店のキャラだけ。lib/shop.ts と DB の acting_ids）。
-   キャラ宛てのメッセージは店舗が読めないので、キャラの「メッセージを受け付ける」は常に OFF で書く。 */
+   キャストの「メッセージを受け付ける」は作ったときから ON（0046）で、店舗が替えられる。送られなければ今の値のまま。 */
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
@@ -110,8 +110,8 @@ export async function updateProfile(input: ProfileInput, actAs?: string | null):
               // 代理配送（前の値）は受けても保存しない（選択肢から外した。開いたままの前の画面から来ても止めない）
               supported_options: shownProfileOptions(Array.from(new Set(d.supported_options ?? []))),
               ng_note: d.ng_note ?? "",
-              // 店のキャラも、店舗が受付を替えられる（店舗がキャラとして読み・返す。0040）。送られなければ、キャラは止めたまま・本人は受け付ける
-              accept_messages: d.accept_messages ?? !who.viaShop,
+              // 店のキャラも、店舗が受付を替えられる（店舗がキャラとして読み・返す。0040）。送られなければ、店のキャストは今の値のまま・ほかは受け付ける
+              accept_messages: d.accept_messages ?? (who.viaShop ? undefined : true),
             })
             .eq("id", target)
         : await supabase

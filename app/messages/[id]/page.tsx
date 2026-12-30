@@ -144,7 +144,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   }));
   const muted = isSeller ? t.seller_muted : t.buyer_muted;
   const threads = (threadsRes.data ?? []).map(toThreadRow);
-  const shopCasts = character ? [{ id: character.id, name: character.nickname }] : await threadListCasts(viewer);
+  const shopCasts = character ? [{ id: character.id, name: character.nickname, icon: avatarImage(character.avatar_path) }] : await threadListCasts(viewer);
   const empty = listEmpty(character ? "seller" : viewer.role);
 
   // 送れないときの理由（DB でも断られるが、先に分かる物は欄の代わりに案内を出す）
@@ -153,7 +153,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   else if (blocked) closed = { text: "この相手をブロックしています。送るには、上の 🚫 でブロックを外してください。" };
   else if (cast) {
     // 店舗がキャラとして送る。本人確認はキャラ（店舗の確認の記録）で見る（DB の send_message）
-    if (cast.kyc_status !== "approved") closed = { text: character ? "このキャラは、本人確認が済みになっていないため、送れません。" : "このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
+    if (cast.kyc_status !== "approved") closed = { text: character ? "このキャラは、本人確認が済みになっていないため、送れません。" : "このキャストは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
   } else if (viewer.kycStatus !== "approved")
     closed =
       viewer.kycStatus === "pending"
@@ -246,7 +246,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
 
             {cast && (
               <p className="chat-acting" data-testid="chat-acting">
-                🎀 キャラ「{me.name}」として返事をします{character ? "（運営が管理するキャラ）。" : "（店舗の代理）。困った相手は 🚩 で運営に知らせてください。"}
+                🎀 {character ? "キャラ" : "キャスト"}「{me.name}」として返事をします{character ? "（運営が管理するキャラ）。" : "（店舗の代理）。困った相手は 🚩 で運営に知らせてください。"}
                 {character && (
                   <>
                     {" "}

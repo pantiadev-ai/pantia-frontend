@@ -10,6 +10,7 @@ import { ActionError, assertKyc, type Viewer } from "@/lib/auth";
 import { displayName } from "@/lib/format";
 import { getOperatedCharacter } from "@/lib/operated-character";
 import { isUuid } from "@/lib/search";
+import { avatarImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import type { ShopStatus } from "@/lib/shop-rules";
 
@@ -161,7 +162,7 @@ export async function actingSeller(v: Viewer, actAs: unknown): Promise<Acting> {
     return { sellerId: v.id, viaShop: false, viaAdmin: false, characterIsShop: false, kycOk: v.kycStatus === "approved" };
   }
   if (typeof actAs !== "string" || !isUuid(actAs) || actAs === v.id) {
-    throw new ActionError("キャラが見つかりません。画面を読み込み直してください。");
+    throw new ActionError("キャストが見つかりません。画面を読み込み直してください。");
   }
   // 管理者は運営のキャラだけを見る（管理者は店舗になれない。DB の admin_approve_shop）
   if (v.isAdmin) {
@@ -171,7 +172,7 @@ export async function actingSeller(v: Viewer, actAs: unknown): Promise<Acting> {
   }
   const cast = await getCastProfile(actAs);
   if (!cast || cast.status !== "active") {
-    throw new ActionError("このキャラは操作できません。店舗の承認の状態を確かめ、画面を読み込み直してください。");
+    throw new ActionError("このキャストは操作できません。店舗の承認の状態を確かめ、画面を読み込み直してください。");
   }
   return { sellerId: cast.id, viaShop: true, viaAdmin: false, characterIsShop: false, kycOk: cast.kyc_status === "approved" };
 }
@@ -183,7 +184,7 @@ export function assertActingKyc(v: Viewer, who: Acting): void {
     return;
   }
   if (!who.kycOk && who.viaAdmin) throw new ActionError("このキャラは、本人確認が済みになっていません。ユーザーの詳細で確かめてください。");
-  if (!who.kycOk) throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
+  if (!who.kycOk) throw new ActionError("このキャストは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
 }
 
 /** ログイン中の人が「その人として」扱える出品者の id（本人＋承認済みの自分の店のキャラ。DB の own_ids。0043）。
@@ -217,9 +218,9 @@ export async function noticeOwnerIds(v: Pick<Viewer, "id" | "role">): Promise<st
 }
 
 /** 会話の一覧の「キャラで絞る」に出す店のキャラ（店舗のときだけ。会話の無いキャラも出す。出品者でなければ問い合わせない） */
-export async function threadListCasts(v: Pick<Viewer, "role">): Promise<{ id: string; name: string }[]> {
+export async function threadListCasts(v: Pick<Viewer, "role">): Promise<{ id: string; name: string; icon: string | null }[]> {
   if (v.role !== "seller") return [];
-  return (await getShopCasts()).map((c) => ({ id: c.id, name: displayName(c.nickname) }));
+  return (await getShopCasts()).map((c) => ({ id: c.id, name: displayName(c.nickname), icon: avatarImage(c.avatarPath) }));
 }
 
 export type ShopSale = {

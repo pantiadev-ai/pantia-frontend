@@ -84,7 +84,7 @@ test("店舗が開いたキャラの会話の「相手の既読」は購入者�
   assert.equal(threadStateOf(t, sideOf(t, SHOP)).otherReadAt, thread.buyer_last_read_at);
 });
 
-// 「キャラで絞る」（/messages?as=<キャラ>）。店のキャラなら会話が無くても絞る（ほかのキャラの会話を出さない）
+// 「キャストで絞る」（/messages?as=<キャラ>）。店のキャラなら会話が無くても絞る（ほかのキャラの会話を出さない）
 const C1 = "00000000-0000-4000-8000-0000000000c1";
 const C2 = "00000000-0000-4000-8000-0000000000c2";
 const rowsAs = [

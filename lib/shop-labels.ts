@@ -25,7 +25,7 @@ export function checkMethodLabel(v: string): string {
   return CHECK_METHODS.find((m) => m.value === v)?.label ?? v;
 }
 
-/** キャラの上限の幅（DB の shops.cast_limit の check と同じ。社長の決め: 店舗は5人まで・運営のテストは10人まで。既定は5） */
+/** キャストの上限の幅（DB の shops.cast_limit の check と同じ。社長の決め: 店舗は5人まで・運営のテストは10人まで。既定は5） */
 export const CAST_LIMIT_MIN = 1;
 export const CAST_LIMIT_MAX = 10;
 export const CAST_LIMIT_RANGE = `${CAST_LIMIT_MIN}〜${CAST_LIMIT_MAX}人`;
@@ -49,20 +49,20 @@ export const LEGAL_FIELDS = [
 ] as const;
 export type LegalKey = (typeof LEGAL_FIELDS)[number]["key"];
 
-/** 止め: 店舗のキャラを人前に出さない（出品は下書きだけ・つぶやけない）。DB の shop_cast_held と同じ（画面の止めはここ1か所）。
+/** 止め: 店舗のキャストを人前に出さない（出品は下書きだけ・つぶやけない）。DB の shop_cast_held と同じ（画面の止めはここ1か所）。
     第1段（0037）で入れ、第2段（0040）で注文・売上・入金の作りを足して外した（false）。また止めるときは、DB と一緒に true にする */
 export const SHOP_CAST_HOLD: boolean = false;
-export const SHOP_CAST_HOLD_TEXT = "店舗のキャラの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
-export const SHOP_CAST_POST_HOLD_TEXT = "店舗のキャラのつぶやきは、準備ができしだい始まります。";
+export const SHOP_CAST_HOLD_TEXT = "店舗のキャストの公開は、準備ができしだい始まります。今は下書きとして保存できます。";
+export const SHOP_CAST_POST_HOLD_TEXT = "店舗のキャストのつぶやきは、準備ができしだい始まります。";
 
-/** マイページのメニューのうち、使える店舗（承認済み。DB の shop_ok）には灰色にして押せなくする項目。
-    店舗のつぶやきはキャラごとに /shop から書き、18歳以上の確認は店の承認とキャラごとの記録で済ませるので、店のアカウントでは使わない。
+/** 使える店舗（承認済み。DB の shop_ok）が、店のアカウント自身ではしない事（つぶやく・本人確認）。
+    つぶやきはキャストを選んで /mypage/tweets から書き、18歳以上の確認は店の承認とキャストごとの記録で済ませる。
     申込み中・却下・取り消しの人は、ふつうの出品者として使うので止めない */
 export function shopNavOff(tab: string, shop: { ok: boolean } | null): boolean {
   return shop?.ok === true && (tab === "tweets" || tab === "kyc");
 }
 
-/** キャラ別の売上（DB の shop_sales の1行）のうち、店舗の合計に足す物 */
+/** キャスト別の売上（DB の shop_sales の1行）のうち、店舗の合計に足す物 */
 export type ShopSaleSum = {
   balance: number;
   salesMonth: number;
@@ -73,7 +73,7 @@ export type ShopSaleSum = {
   openOrders: number;
 };
 
-/** 店舗の合計（キャラ別の行を足す）。残高にはマイナス（返金で引かれた分）もそのまま足す */
+/** 店舗の合計（キャスト別の行を足す）。残高にはマイナス（返金で引かれた分）もそのまま足す */
 export function shopSalesTotal(rows: readonly ShopSaleSum[]): ShopSaleSum {
   const t: ShopSaleSum = { balance: 0, salesMonth: 0, netMonth: 0, countMonth: 0, salesTotal: 0, countTotal: 0, openOrders: 0 };
   for (const r of rows) {
@@ -88,5 +88,20 @@ export function shopSalesTotal(rows: readonly ShopSaleSum[]): ShopSaleSum {
   return t;
 }
 
-/** 店のアカウント自身の出品の画面に出す案内（「本人確認」を押せなくしたので、/kyc へは誘導しない） */
-export const SHOP_LIST_FROM_CAST = "店舗の出品は「店舗の管理」でキャラを選び、キャラの画面から行ってください。";
+/** 店のアカウント自身の出品の画面に出す案内（店舗は本人確認をしないので、/kyc へは誘導しない） */
+export const SHOP_LIST_FROM_CAST = "店舗の出品は、「出品管理」でキャストを選んで行ってください。";
+
+/** キャストの切り替え（?cast=）で、店舗のアカウント自身の分を指す値（会話の一覧の AS_OWN と同じ） */
+export const CAST_OWN = "own";
+
+/** ?cast= の値を確かめる。自分の店のキャスト（castIds）の id か CAST_OWN のときだけ返し、よその店のキャスト・壊れた値は ""（すべて） */
+export function pickCast(v: unknown, castIds: readonly string[]): string {
+  const one: unknown = Array.isArray(v) ? v[0] : v;
+  if (typeof one !== "string") return "";
+  if (one === CAST_OWN) return CAST_OWN;
+  const id = one.toLowerCase();
+  return castIds.includes(id) ? id : "";
+}
+
+/** 店舗の画面に出す、キャストごとのつぶやきの数（先方「最新の3つまで」）。古い物は消さず、「前のつぶやきも見る」で開く */
+export const CAST_POST_LATEST = 3;

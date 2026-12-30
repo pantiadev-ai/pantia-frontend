@@ -7,10 +7,12 @@ import { redirect } from "next/navigation";
 import MypageShell from "@/components/mypage/MypageShell";
 import MarkReactionsSeen from "@/components/reactions/MarkReactionsSeen";
 import ReactionList from "@/components/reactions/ReactionList";
+import CastSwitch from "@/components/shop/CastSwitch";
 import { requireViewer } from "@/lib/auth";
 import { displayName } from "@/lib/format";
-import { badgeText, unreadTotal } from "@/lib/reactions";
+import { unreadTotal } from "@/lib/reactions";
 import { getShopCasts } from "@/lib/shop";
+import { avatarImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { getReactionUnread } from "@/lib/unread";
 import "@/components/account/account.css";
@@ -61,12 +63,11 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
   const hasNext = rows.length > PER && page < MAX_PAGE;
   const total = unreadTotal(unreadBy.values());
   const unread = cast ? (unreadBy.get(cast) ?? 0) : total;
-  const tab = (id: string | null, label: string, n: number) => (
-    <Link key={id ?? "all"} href={hrefOf(id)} className={`mp-tab${cast === id ? " active" : ""}`} aria-current={cast === id ? "page" : undefined}>
-      {label}
-      {n > 0 ? <small aria-label={`未読 ${n}件`}>{badgeText(n)}</small> : null}
-    </Link>
-  );
+  // ほかの店舗の画面と同じ切り替え。札の数は、そのキャストの未読
+  const switchItems = [
+    { key: "", name: "すべて", icon: null, href: hrefOf(null), badge: total },
+    ...casts.map((c) => ({ key: c.id, name: displayName(c.nickname), icon: avatarImage(c.avatarPath), href: hrefOf(c.id), badge: unreadBy.get(c.id) ?? 0 })),
+  ];
 
   return (
     <MypageShell active="reactions">
@@ -80,12 +81,7 @@ export default async function ReactionsPage({ searchParams }: PageProps<"/reacti
         </div>
       </div>
 
-      {casts.length > 0 ? (
-        <nav className="rx-tabs" aria-label="キャストで絞る">
-          {tab(null, "すべて", total)}
-          {casts.map((c) => tab(c.id, displayName(c.nickname), unreadBy.get(c.id) ?? 0))}
-        </nav>
-      ) : null}
+      {casts.length > 0 ? <CastSwitch items={switchItems} active={cast ?? ""} /> : null}
 
       {listRes.error ? (
         <p className="pt-msg error" role="alert">
