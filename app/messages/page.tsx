@@ -1,6 +1,6 @@
 /* メッセージの一覧（見本 chat.html の左の欄）。広い画面では右に「会話を選んでください」、狭い画面では一覧だけ。
    会話の画面は /messages/<会話の id>。古いお知らせの住所 /messages?t=<id> はそちらへ送る。
-   店舗の画面から来たとき（/messages?as=<キャラの id>）は、そのキャラあての会話に絞って開く（絞るのは画面の上だけ。読める範囲は RLS） */
+   店舗の画面から来たとき（/messages?as=<キャストの id>）は、そのキャストあての会話に絞って開く（絞るのは画面の上だけ。読める範囲は RLS） */
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import ChatHeaderBar from "@/components/chat/ChatHeaderBar";
@@ -24,7 +24,9 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const t = Array.isArray(sp.t) ? sp.t[0] : sp.t;
   // ログインの前に送る（ログインの後に、その会話へ戻れるように）
   if (isUuid(t)) redirect(`/messages/${t.toLowerCase()}`);
-  const asParam = Array.isArray(sp.as) ? sp.as[0] : sp.as;
+  // ほかの店舗の画面と同じ ?cast= でも開ける
+  const asRaw = sp.as ?? sp.cast;
+  const asParam = Array.isArray(asRaw) ? asRaw[0] : asRaw;
   const initialAs = isUuid(asParam) ? asParam.toLowerCase() : null;
 
   const [viewer, settings] = await Promise.all([requireViewer("/messages"), getSettings()]);
@@ -34,7 +36,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const rows = (data ?? []).map(toThreadRow);
   const empty = listEmpty(viewer.role);
   const shopCasts = await threadListCasts(viewer);
-  // 店のキャラで絞って開いたときは、そのキャラの会話を DB の側で絞って読む（店全体の新しい200件で切られないように）
+  // 店のキャストで絞って開いたときは、そのキャストの会話を DB の側で絞って読む（店全体の新しい200件で切られないように）
   const asCast = initialAs && shopCasts.some((c) => c.id === initialAs) ? initialAs : null;
   const asRes = asCast ? await supabase.rpc("my_threads", { p_as: asCast }) : null;
   if (asRes?.error) console.error("[messages] my_threads as", asRes.error.code);

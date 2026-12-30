@@ -68,10 +68,10 @@ export async function createCast(input: unknown): Promise<ActionResult<{ id: str
     if (dayError) throw new ActionError(dayError);
     // DB の trigger でも止まるが、先に確かめてわかる文を出す（アカウントを作る前に）
     if (!canAddCast(shop.castCount, shop.castLimit)) {
-      throw new ActionError(`キャラの登録の上限（${shop.castLimit}人）に達しています。上限を増やすときは運営にご相談ください。`);
+      throw new ActionError(`キャストの登録の上限（${shop.castLimit}人）に達しています。上限を増やすときは運営にご相談ください。`);
     }
     if (!(await getSettings()).registrationOpen) {
-      throw new ActionError("ただいま新規登録の受付を止めているため、キャラを登録できません。時間をおいてお試しください。");
+      throw new ActionError("ただいま新規登録の受付を止めているため、キャストを登録できません。時間をおいてお試しください。");
     }
     await limit(RULES.shopCastUser, v.id);
 
@@ -85,8 +85,8 @@ export async function createCast(input: unknown): Promise<ActionResult<{ id: str
       ban_duration: "876000h",
     });
     if (error || !data.user) {
-      console.error("[shop] キャラのアカウントを作れませんでした", error?.code ?? error?.status);
-      throw new ActionError("キャラを登録できませんでした。時間をおいて、もう一度お試しください。");
+      console.error("[shop] キャストのアカウントを作れませんでした", error?.code ?? error?.status);
+      throw new ActionError("キャストを登録できませんでした。時間をおいて、もう一度お試しください。");
     }
     const id = data.user.id;
     const { error: linkError } = await service.rpc("shop_create_cast", {
@@ -99,10 +99,10 @@ export async function createCast(input: unknown): Promise<ActionResult<{ id: str
     if (linkError) {
       // 結べなかったアカウントは残さない（作ったばかりで、何も持っていない。ログインもできない）
       await removeNewAccount(() => service.auth.admin.deleteUser(id), "shop");
-      throwDb(linkError, "キャラを登録できませんでした。時間をおいて、もう一度お試しください。");
+      throwDb(linkError, "キャストを登録できませんでした。時間をおいて、もう一度お試しください。");
     }
     revalidatePath("/shop", "layout");
-    return { ok: true, data: { id }, message: "キャラを登録しました。プロフィールを整えてから出品できます。" };
+    return { ok: true, data: { id }, message: "キャストを登録しました。プロフィールを整えてから出品できます。" };
   });
 }
 

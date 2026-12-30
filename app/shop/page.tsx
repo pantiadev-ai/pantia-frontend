@@ -1,19 +1,20 @@
 /* 店舗の管理（店舗プラン・0037）。ログイン中の人の店の状態で中身を替える。
    ・まだ申し込んでいない／お受けできなかった／取り消し → 申込みのフォーム
    ・審査中 → 申し込んだ内容と「お待ちください」
-   ・承認済み → 店の概要・キャラの一覧・キャラの登録・注文と売上へのリンク（0040）
-   キャラはログインしない。店舗がこの画面でキャラを選び、代わりに出品・投稿・プロフィールの編集をする（なりすましはしない）。 */
+   ・承認済み → キャストの一覧と登録（出品・つぶやき・注文・売上は、左のメニューの各ページで全キャストの分をまとめて扱う）
+   キャストはログインしない。店舗がキャストを選び、代わりに出品・投稿・プロフィールの編集をする（なりすましはしない）。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import MypageShell from "@/components/mypage/MypageShell";
+import { CastIcon } from "@/components/shop/CastSwitch";
 import CastCreateForm from "@/components/shop/CastCreateForm";
 import ShopApplyForm from "@/components/shop/ShopApplyForm";
 import { requireViewer } from "@/lib/auth";
 import { dateJst } from "@/lib/format";
 import { getMyShop, getShopCasts } from "@/lib/shop";
 import { canAddCast, castLimitText, checkMethodLabel, shopStatusLabel, todayJst } from "@/lib/shop-rules";
+import { castFace } from "@/lib/shop-scope";
 import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
-import { avatarImage } from "@/lib/storage";
 
 export const metadata: Metadata = { title: "店舗の管理", robots: { index: false, follow: false } };
 
@@ -113,103 +114,62 @@ export default async function ShopPage() {
 
   return (
     <MypageShell active="shop">
-      <div className="mp-section-head">
+      <div className="mp-section-head mp-head-wrap">
         <h1 className="mp-section-title">
-          <span className="icon-pill">🏪</span> {shop.name}
+          <span className="icon-pill">🎀</span> {shop.name}のキャスト
         </h1>
-        <Link href="/shop/legal" className="mp-more">
-          特定商取引法の表記 →
-        </Link>
+        <span className="mp-muted">{castLimitText(shop.castCount, shop.castLimit)}</span>
       </div>
 
       {SHOP_CAST_HOLD && <div className="pt-closed-box">{SHOP_CAST_HOLD_TEXT}</div>}
 
-      <div className="mp-hint" style={{ display: "flex", gap: 16, flexWrap: "wrap", margin: "0 0 12px" }} data-testid="shop-links">
-        <Link href="/orders" className="mp-more">
-          キャラの注文（発送の手続き） →
-        </Link>
-        <Link href="/shop/sales" className="mp-more">
-          キャラ別の売上と振込 →
-        </Link>
-      </div>
-
-      <div className="sales-summary">
-        <div className="ss-card">
-          <div className="ss-label">キャラ</div>
-          <div className="ss-num">{castLimitText(shop.castCount, shop.castLimit)}</div>
-          <div className="ss-sub">上限を増やすときは運営にご相談ください</div>
+      {casts.length === 0 ? (
+        <div className="mp-empty">まだキャストはいません。下の「キャストを登録する」から登録します。</div>
+      ) : (
+        <div className="cast-board" data-testid="cast-list">
+          {casts.map((c) => {
+            const face = castFace(c);
+            const usable = c.status === "active";
+            return (
+              <div className="cast-board-row" key={c.id}>
+                {usable ? (
+                  <Link href={`/shop/casts/${c.id}`} className="shop-card-name">
+                    <CastIcon {...face} /> {face.name}
+                  </Link>
+                ) : (
+                  <span className="shop-card-name">
+                    <CastIcon {...face} /> {face.name}（{c.status === "withdrawn" ? "退会" : "停止中"}）
+                  </span>
+                )}
+                <span className="mp-muted">
+                  出品 {c.publishedCount} 件公開 / {c.listingCount} 件
+                </span>
+                {usable && (
+                  <div className="cast-board-links">
+                    <Link href={`/shop/casts/${c.id}?tab=profile`} className="ia-btn">
+                      プロフィールの編集
+                    </Link>
+                    <Link href={`/shop/casts/${c.id}`} className="ia-btn">
+                      管理する
+                    </Link>
+                  </div>
+                )}
+                <span className="cast-board-note">
+                  18歳以上・本人の確認: {dateJst(c.checkedOn)}・{checkMethodLabel(c.checkMethod)}
+                </span>
+              </div>
+            );
+          })}
         </div>
-        <div className="ss-card">
-          <div className="ss-label">状態</div>
-          <div className="ss-num" style={{ fontSize: 18 }}>
-            {shopStatusLabel(shop.status)}
-          </div>
-          <div className="ss-sub">{shop.decidedAt ? `${dateJst(shop.decidedAt)} から` : ""}</div>
-        </div>
-      </div>
-
-      <div style={CARD}>
-        <div className="settings-title" style={{ marginBottom: 12 }}>
-          <span className="icon-pill">👥</span> キャラの一覧
-        </div>
-        {casts.length === 0 ? (
-          <div className="mp-empty">まだキャラはいません。下の「キャラを登録する」から登録します。</div>
-        ) : (
-          <div className="mp-table-wrap">
-            <table className="payout-table">
-              <thead>
-                <tr>
-                  <th>キャラ</th>
-                  <th>出品</th>
-                  <th>確認</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {casts.map((c) => {
-                  const icon = avatarImage(c.avatarPath);
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          {icon ? (
-                            <img src={icon} alt="" width={28} height={28} style={{ borderRadius: "50%", objectFit: "cover" }} />
-                          ) : null}
-                          <span style={{ fontWeight: 700 }}>{c.nickname || "（名前なし）"}</span>
-                          {c.status !== "active" && <span className="mp-muted">（{c.status === "withdrawn" ? "退会" : "停止中"}）</span>}
-                        </span>
-                      </td>
-                      <td>
-                        {c.publishedCount} 件公開 / {c.listingCount} 件
-                      </td>
-                      <td className="mp-muted">
-                        {dateJst(c.checkedOn)}・{checkMethodLabel(c.checkMethod)}
-                      </td>
-                      <td>
-                        {c.status === "active" ? (
-                          <Link href={`/shop/casts/${c.id}`} className="mp-more">
-                            管理する →
-                          </Link>
-                        ) : (
-                          <span className="mp-muted">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      )}
 
       <div style={CARD}>
         <div className="settings-title" style={{ marginBottom: 12 }}>
-          <span className="icon-pill">✨</span> キャラを登録する
+          <span className="icon-pill">✨</span> キャストを登録する
         </div>
         {!room && (
           <p className="pt-msg error" role="alert">
-            キャラの登録の上限（{shop.castLimit}人）に達しています。上限を増やすときは運営にご相談ください。
+            キャストの登録の上限（{shop.castLimit}人）に達しています。上限を増やすときは運営にご相談ください。
           </p>
         )}
         <CastCreateForm today={todayJst()} full={!room} />

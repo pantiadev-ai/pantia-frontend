@@ -1,11 +1,11 @@
-/* 店舗のキャラなら、その店舗の特定商取引法の表記へのリンクを小さく出す（出品者のページ・商品のページの下）。
-   店舗の販売では、販売業者は店舗（メルカリShops と同じ考え方）。承認済みの店のキャラでなければ何も出さない（0037 の seller_shop）。 */
+/* 店舗のキャストなら、その店舗の特定商取引法の表記へのリンクを小さく出す（出品者のページ・商品のページの下）。
+   店舗の販売では、販売業者は店舗（メルカリShops と同じ考え方）。承認済みの店のキャストでなければ何も出さない（0037 の seller_shop）。 */
 import "server-only";
 import Link from "next/link";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 
-/** 出品者が承認済みの店のキャラなら、その店（id と店名）。ほかは null */
+/** 出品者が承認済みの店のキャストなら、その店（id と店名）。ほかは null */
 export const sellerShop = cache(async (sellerId: string): Promise<{ id: string; name: string } | null> => {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("seller_shop", { p_seller: sellerId });

@@ -1,4 +1,4 @@
-/* 店舗がキャラとして出品するときの、出品のフォームのはじめの値（/shop/casts/<id>/listings/…）。
+/* 店舗がキャストとして出品するときの、出品のフォームのはじめの値（/shop/casts/<id>/listings/…）。
    作りは app/listings/new と app/listings/[id]/edit と同じ（フォームの形が替わったら、ここも合わせる。型で気づける）。 */
 import "server-only";
 import type { ListingFormValues } from "@/components/listings/ListingForm";
@@ -13,7 +13,7 @@ function pick<T extends string>(list: readonly { value: T }[], v: string | null)
   return list.find((x) => x.value === v)?.value ?? null;
 }
 
-/** 新しく出品するときの値。発送目安は、キャラのプロフィールの設定に合わせる。代理配送は「購入者の希望に合わせる」から（app/listings/new と同じ） */
+/** 新しく出品するときの値。発送目安は、キャストのプロフィールの設定に合わせる。代理配送は「購入者の希望に合わせる」から（app/listings/new と同じ） */
 export function newCastListing(cast: { ship_estimate: string | null; supported_options: string[] | null }): ListingFormValues {
   const ship = pick(SHIP_ESTIMATES, cast.ship_estimate) ?? "same_next";
   return {

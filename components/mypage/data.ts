@@ -17,20 +17,20 @@ export const getMyProfile = cache(async () => {
 
 export type MyProfile = NonNullable<Awaited<ReturnType<typeof getMyProfile>>>;
 
-/** 出品者が対応する注文（新規注文・発送準備中）の件数 */
-export const getOpenOrderCount = cache(async (sellerId: string): Promise<number> => {
+/** 出品者が対応する注文（新規注文・発送準備中）の件数。店舗は、店舗とキャスト全員の id を渡す */
+export async function getOpenOrderCount(sellerIds: readonly string[]): Promise<number> {
   const supabase = await createClient();
   const { count, error } = await supabase
     .from("orders")
     .select("id", { count: "exact", head: true })
-    .eq("seller_id", sellerId)
+    .in("seller_id", [...sellerIds])
     .in("status", ["paid", "preparing"]);
   if (error) {
     console.error("[mypage] open orders", error.message);
     return 0;
   }
   return count ?? 0;
-});
+}
 
 /** 売上の残高（振込申請できる額） */
 export const getMyBalance = cache(async (): Promise<number> => {

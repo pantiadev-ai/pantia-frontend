@@ -14,7 +14,7 @@ import {
   shopStatusLabel,
   todayJst,
 } from "../../lib/shop-rules.ts";
-import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE, shopNavOff } from "../../lib/shop-labels.ts";
+import { CAST_LIMIT_MAX, CAST_LIMIT_MIN, CAST_LIMIT_RANGE, CAST_OWN, pickCast, shopNavOff } from "../../lib/shop-labels.ts";
 
 const apply = {
   name: "テスト店",
@@ -111,7 +111,7 @@ test("キャラの上限の幅は 1〜10人（DB の shops.cast_limit の check 
   assert.equal(CAST_LIMIT_RANGE, "1〜10人");
 });
 
-test("マイページのメニュー: 使える店舗だけ「つぶやく」「本人確認」を押せなくする", () => {
+test("使える店舗だけ、店のアカウント自身では「つぶやく」「本人確認」をしない", () => {
   for (const tab of ["tweets", "kyc"]) {
     assert.equal(shopNavOff(tab, { ok: true }), true, tab);
     assert.equal(shopNavOff(tab, { ok: false }), false, `${tab}（申込み中・却下・取り消し）`);
@@ -120,4 +120,14 @@ test("マイページのメニュー: 使える店舗だけ「つぶやく」「
   for (const tab of ["dashboard", "shop", "items", "sales", "payout", "messages", "orders", "profile", "settings", "notifications"]) {
     assert.equal(shopNavOff(tab, { ok: true }), false, tab);
   }
+});
+
+test("キャストの切り替え（?cast=）: 自分の店のキャストと own だけを受け、ほかは「すべて」", () => {
+  const mine = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  assert.equal(pickCast(mine, [mine]), mine);
+  assert.equal(pickCast(mine.toUpperCase(), [mine]), mine);
+  assert.equal(pickCast([mine, other], [mine]), mine);
+  assert.equal(pickCast(CAST_OWN, []), CAST_OWN);
+  for (const v of [other, "", "x", undefined, null, 1, []]) assert.equal(pickCast(v, [mine]), "", String(v));
 });

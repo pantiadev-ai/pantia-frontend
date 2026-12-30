@@ -1,17 +1,26 @@
 "use client";
 /* 出品の一覧の上の帯（検索・並び順・新規出品）。条件は URL に入れる（読み直しても同じ一覧） */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-type Props = { q: string; status: string; sort: string };
+type Props = {
+  q: string;
+  status: string;
+  sort: string;
+  /** 店舗: 今のキャストの絞り（検索・並び替えで外れないように URL へ残す） */
+  cast?: string;
+  /** 「＋ 新規出品」の代わりに出すボタン（店舗はキャストを選んで出品する） */
+  newItem?: ReactNode;
+};
 
-export default function ItemsToolbar({ q, status, sort }: Props) {
+export default function ItemsToolbar({ q, status, sort, cast, newItem }: Props) {
   const router = useRouter();
   const [text, setText] = useState(q);
 
   function go(next: { q?: string; sort?: string }) {
     const p = new URLSearchParams();
+    if (cast) p.set("cast", cast);
     if (status !== "all") p.set("status", status);
     const qq = (next.q ?? text).trim().slice(0, 50);
     if (qq) p.set("q", qq);
@@ -49,9 +58,11 @@ export default function ItemsToolbar({ q, status, sort }: Props) {
         <option value="sales">売上順</option>
         <option value="views">閲覧数順</option>
       </select>
-      <Link href="/listings/new" className="btn-new-item">
-        ＋ 新規出品
-      </Link>
+      {newItem ?? (
+        <Link href="/listings/new" className="btn-new-item">
+          ＋ 新規出品
+        </Link>
+      )}
     </form>
   );
 }

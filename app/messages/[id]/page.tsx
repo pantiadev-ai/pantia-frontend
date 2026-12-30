@@ -148,7 +148,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   else if (blocked) closed = { text: "この相手をブロックしています。送るには、上の 🚫 でブロックを外してください。" };
   else if (cast) {
     // 店舗がキャラとして送る。本人確認はキャラ（店舗の確認の記録）で見る（DB の send_message）
-    if (cast.kyc_status !== "approved") closed = { text: "このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
+    if (cast.kyc_status !== "approved") closed = { text: "このキャストは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
   } else if (viewer.kycStatus !== "approved")
     closed =
       viewer.kycStatus === "pending"
@@ -239,7 +239,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
 
             {cast && (
               <p className="chat-acting" data-testid="chat-acting">
-                🎀 キャラ「{me.name}」として返事をします（店舗の代理）。困った相手は 🚩 で運営に知らせてください。
+                🎀 キャスト「{me.name}」として返事をします（店舗の代理）。困った相手は 🚩 で運営に知らせてください。
               </p>
             )}
 

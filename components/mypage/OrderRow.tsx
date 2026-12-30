@@ -3,6 +3,7 @@ import Link from "next/link";
 import { dateTimeJst, yen } from "@/lib/format";
 import { orderStatusLabel } from "@/lib/labels";
 import { listingImage } from "@/lib/storage";
+import CastTag from "@/components/shop/CastTag";
 import { orderStatusClass } from "./ui";
 
 type Props = {
@@ -18,9 +19,11 @@ type Props = {
   who: string;
   /** 金額の内訳の1行（売上の画面。lib/order-money.ts の salesBreakdown）。無ければ出さない */
   detail?: string;
+  /** 店舗の一覧での、だれの注文かの印 */
+  cast?: { name: string; icon: string | null; own?: boolean };
 };
 
-export default function OrderRow({ id, title, imagePath, price, status, category, createdAt, who, detail }: Props) {
+export default function OrderRow({ id, title, imagePath, price, status, category, createdAt, who, detail, cast }: Props) {
   const img = listingImage(imagePath);
   return (
     <Link href={`/orders/${id}`} className="order-item">
@@ -29,6 +32,7 @@ export default function OrderRow({ id, title, imagePath, price, status, category
       </div>
       <div className="order-info">
         <div className="order-name">{title}</div>
+        {cast && <CastTag name={cast.name} icon={cast.icon} own={cast.own} />}
         <div className="order-meta">
           {who} ・ {dateTimeJst(createdAt)}
         </div>

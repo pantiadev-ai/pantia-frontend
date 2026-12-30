@@ -232,7 +232,7 @@ export default async function SettingsPage() {
             <span className="icon-pill">🏪</span> 店舗プラン
           </h2>
           <p className="acc-note">
-            店舗の方は、1つのアカウントで複数のキャスト（キャラ）を持ち、スタッフが代わりに出品できます。運営の審査のあとに使えます。{" "}
+            店舗の方は、1つのアカウントで複数のキャストを持ち、スタッフが代わりに出品できます。運営の審査のあとに使えます。{" "}
             <Link href="/shop">店舗プランに申し込む</Link>
           </p>
         </section>

@@ -44,9 +44,9 @@ async function limit(rule: LimitRule, id: string) {
 /** だれとしてつぶやくか（キャラ）を確かめる。actAs は必須（本人としてつぶやくときは lib/actions/posts.ts） */
 async function castOf(actAs: unknown): Promise<{ viewerId: string; who: Acting }> {
   const v = await actionViewer();
-  if (!actAs) throw new ActionError("キャラを選んでください。");
+  if (!actAs) throw new ActionError("キャストを選んでください。");
   const who = await actingSeller(v, actAs);
-  if (!who.viaShop) throw new ActionError("キャラを選んでください。");
+  if (!who.viaShop) throw new ActionError("キャストを選んでください。");
   // 止め: 店舗のキャラはつぶやかない（DB の posts_shop_hold でも止める。lib/shop-labels.ts）
   if (SHOP_CAST_HOLD) throw new ActionError(SHOP_CAST_POST_HOLD_TEXT);
   assertActingKyc(v, who);
@@ -56,6 +56,7 @@ async function castOf(actAs: unknown): Promise<{ viewerId: string; who: Acting }
 function refresh(castId: string, postId?: string) {
   revalidatePath("/tweets");
   revalidatePath("/timeline");
+  revalidatePath("/mypage/tweets");
   revalidatePath(`/shop/casts/${castId}`);
   revalidatePath(`/sellers/${castId}`);
   if (postId) revalidatePath(`/tweets/${postId}`);
@@ -139,10 +140,10 @@ export async function shopDiscardCastVideo(input: unknown, actAs?: string): Prom
 export async function deleteCastPost(postId: unknown, actAs?: string): Promise<ActionResult> {
   return runAction(async () => {
     const v = await actionViewer();
-    if (!actAs) throw new ActionError("キャラを選んでください。");
+    if (!actAs) throw new ActionError("キャストを選んでください。");
     if (!isUuid(postId)) throw new ActionError("見つかりませんでした。");
     const who = await actingSeller(v, actAs);
-    if (!who.viaShop) throw new ActionError("キャラを選んでください。");
+    if (!who.viaShop) throw new ActionError("キャストを選んでください。");
     await limit(RULES.reactUser, v.id);
     const supabase = await createClient();
     const { data, error } = await supabase

@@ -322,7 +322,7 @@ export default async function OrderDetailPage({ params }: PageProps<"/orders/[id
                       <ContactButton otherUserId={otherId} label="メッセージ" asCast={viaShop && order.seller_id ? order.seller_id : undefined} />
                     )}
                   </div>
-                  {viaShop && <p className="sub">店舗のキャラの注文です。「メッセージ」はキャラとして購入者に送ります。</p>}
+                  {viaShop && <p className="sub">店舗のキャストの注文です。「メッセージ」はキャストとして購入者に送ります。</p>}
                 </section>
 
 {media ? (

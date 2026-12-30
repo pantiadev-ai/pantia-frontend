@@ -46,7 +46,7 @@ export async function startThreadAs(castId: string, buyerId: string): Promise<Ac
     const supabase = await createClient();
     const { data, error } = await supabase.rpc("shop_open_thread", { p_cast: castId.toLowerCase(), p_buyer: buyerId.toLowerCase() });
     if (error && (dbCode(error) === "unavailable" || dbCode(error) === "not_allowed")) throw new ActionError(CANT_SEND);
-    if (error && dbCode(error) === "kyc_required") throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
+    if (error && dbCode(error) === "kyc_required") throw new ActionError("このキャストは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
     throwDb(error);
     if (!isUuid(data)) throw new ActionError("会話を開けませんでした。");
     return { ok: true, data };
@@ -140,7 +140,7 @@ export async function sendMessage(threadId: string, input: unknown): Promise<Act
     if (error && dbCode(error) === "unavailable") throw new ActionError(CANT_SEND);
     if (error && dbCode(error) === "message_consent_required") throw new ActionError(CONSENT_REQUIRED);
     if (error && dbCode(error) === "kyc_required" && sideOf(t, v.id) !== v.id) {
-      throw new ActionError("このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
+      throw new ActionError("このキャストは、店舗の確認（18歳以上・本人）の記録が済んでいません。");
     }
     // 禁止ワードは、どの言葉かを本人にだけ知らせる（相手には届かず、どこにも残らない）
     if (error && dbCode(error) === "banned_word" && error.hint) {

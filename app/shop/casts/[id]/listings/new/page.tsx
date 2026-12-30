@@ -1,5 +1,5 @@
-/* 店舗がキャラとして新しく出品する（店舗プラン・0037）。今の出品のフォームに actAs（キャラの id）を渡す。
-   販売手数料は店舗の率（site_settings.shop_fee_rate）。承認済みの自分の店のキャラでなければ 404。 */
+/* 店舗がキャストとして新しく出品する（店舗プラン・0037）。今の出品のフォームに actAs（キャストの id）を渡す。
+   販売手数料は店舗の率（site_settings.shop_fee_rate）。承認済みの自分の店のキャストでなければ 404。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -14,7 +14,7 @@ import { getSettings } from "@/lib/settings";
 import { getCastProfile, getMyShop } from "@/lib/shop";
 import { SHOP_CAST_HOLD, SHOP_CAST_HOLD_TEXT } from "@/lib/shop-labels";
 
-export const metadata: Metadata = { title: "キャラで出品する", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "キャストで出品する", robots: { index: false, follow: false } };
 
 export default async function ShopCastNewListingPage({ params }: PageProps<"/shop/casts/[id]/listings/new">) {
   const { id } = await params;
@@ -28,7 +28,7 @@ export default async function ShopCastNewListingPage({ params }: PageProps<"/sho
     <div className="pg-item-form">
       <SiteHeader variant="form" />
       <div className="breadcrumb">
-        <Link href="/shop">店舗の管理</Link>
+        <Link href="/shop">キャスト</Link>
         <span className="bc-sep">›</span>
         <Link href={`/shop/casts/${cast.id}`}>{displayName(cast.nickname)}</Link>
         <span className="bc-sep">›</span>

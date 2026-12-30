@@ -1,10 +1,12 @@
 /* /orders 注文の一覧（見本なし。pg-app の型）。購入者は買った注文、出品者は売れた注文（売上の管理は /mypage/sales）。
-   店舗（店舗プラン・0040）は、店のキャラの売れた注文もここに出す（行にキャラの名前を出す）。
+   店舗（店舗プラン・0040）は、店のキャストの売れた注文もここに出す（行にキャストの印を出し、?cast= で絞る。lib/shop-scope.ts）。
    ?group=<id> は決済の画面から戻ってきたとき。購入者本人なら決済会社に聞き直して結果を出す。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import "@/styles/app.css";
 import PendingGroupActions from "@/components/commerce/PendingGroupActions";
+import CastSwitch from "@/components/shop/CastSwitch";
+import CastTag from "@/components/shop/CastTag";
 import { publicNames } from "@/components/mypage/data";
 import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
@@ -14,6 +16,7 @@ import { ORDER_STATUS, orderStatusLabel } from "@/lib/labels";
 import { refreshGroupForBuyer, resumeUrlForBuyer, type GroupState } from "@/lib/order-view";
 import { isUuid } from "@/lib/search";
 import { getActingIds } from "@/lib/shop";
+import { castSwitchItems, getShopScope } from "@/lib/shop-scope";
 import { listingImage } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 
@@ -44,6 +47,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const qs = new URLSearchParams();
   if (filter !== "all") qs.set("status", filter);
   if (page > 1) qs.set("page", String(page));
+  const castParam = one(sp.cast);
+  if (castParam) qs.set("cast", castParam.slice(0, 40));
   if (group) qs.set("group", group);
   const viewer = await requireViewer(`/orders${qs.size ? `?${qs}` : ""}`);
   const asSeller = viewer.role === "seller";
@@ -57,8 +62,13 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   }
 
   const supabase = await createClient();
-  // 出品者として読む出品者（本人と、店舗なら店のキャラ）。RLS も同じ範囲（orders_party_read の acting_ids）
-  const sellerIds = asSeller ? [...(await getActingIds(viewer.id))] : [];
+  // 出品者として読む出品者（本人と、店舗なら店のキャスト）。RLS も同じ範囲（orders_party_read の acting_ids）
+  const scope = await getShopScope(viewer, castParam);
+  const sellerIds = scope?.sellerIds ?? (asSeller ? [...(await getActingIds(viewer.id))] : []);
+  // 店舗のアカウント自身の注文（店舗になる前の物）があるときだけ、切り替えに「店舗」を出す
+  const ownRes = scope
+    ? await supabase.from("orders").select("id", { count: "exact", head: true }).eq("seller_id", viewer.id).neq("status", "pending")
+    : null;
   let q = supabase
     .from("orders")
     .select("id, order_no, group_id, title, category, image_path, total, status, buyer_id, seller_id, payment_method, expires_at, needs_refund, refunded_at, created_at", {
@@ -73,12 +83,11 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const { data: rows, count, error } = await q.order("created_at", { ascending: false }).range((page - 1) * PAGE, page * PAGE - 1);
   if (error) throw new Error(error.message);
   const orders = rows ?? [];
-  // 店のキャラの注文には、キャラの名前も出す
-  const castIds = asSeller ? orders.map((o) => o.seller_id).filter((v): v is string => !!v && v !== viewer.id) : [];
-  const names = await publicNames([...orders.map((o) => (asSeller ? o.buyer_id : o.seller_id)), ...castIds].filter((v): v is string => !!v));
+  const names = await publicNames(orders.map((o) => (asSeller ? o.buyer_id : o.seller_id)).filter((v): v is string => !!v));
   const pages = Math.max(1, Math.ceil((count ?? 0) / PAGE));
-  const href = (p: number, f: Filter = filter) => {
+  const href = (p: number, f: Filter = filter, cast = scope?.pick ?? "") => {
     const u = new URLSearchParams();
+    if (cast) u.set("cast", cast);
     if (f !== "all") u.set("status", f);
     if (p > 1) u.set("page", String(p));
     return `/orders${u.size ? `?${u}` : ""}`;
@@ -104,6 +113,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
 
         {groupState && <GroupBanner state={groupState} back={back} groupId={group!} resume={resume} />}
 
+        {scope && <CastSwitch items={castSwitchItems(scope, (c) => href(1, filter, c), (ownRes?.count ?? 0) > 0)} active={scope.pick} />}
+
         <div className="tabs" role="tablist">
           {FILTERS.filter((f) => !(asSeller && f.value === "pending")).map((f) => (
             <Link key={f.value} href={href(1, f.value)} role="tab" aria-selected={f.value === filter} className={f.value === filter ? "active" : undefined}>
@@ -114,7 +125,7 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
 
         {orders.length === 0 ? (
           <div className="card empty">
-            <p>注文はまだありません。</p>
+            <p>{scope && (scope.pick || filter !== "all") ? "条件に合う注文はありません。" : "注文はまだありません。"}</p>
             {!asSeller && (
               <Link className="btn primary" href="/items">
                 商品を探す
@@ -138,8 +149,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
                     <div className="strong ellipsis">{o.title}</div>
                     <div className="muted">
                       {orderNo(o.order_no)}・{other}・{dateTimeJst(o.created_at)}
-                      {asSeller && o.seller_id && o.seller_id !== viewer.id && <>・キャラ {displayName(names.get(o.seller_id))}</>}
                     </div>
+                    {scope && <CastTag {...scope.faceOf(o.seller_id)} own={o.seller_id === viewer.id} />}
                     {o.status === "pending" && o.expires_at && <div className="sub">お支払いの期限: {dateTimeJst(o.expires_at)}</div>}
                     {o.status === "cancelled" && (o.needs_refund || o.refunded_at) && (
                       <div className="sub">{o.refunded_at ? "返金済み" : "返金の手続き中"}</div>

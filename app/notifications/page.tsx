@@ -52,7 +52,7 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
   const supabase = await createClient();
   const owners = await noticeOwnerIds(viewer);
   // 店のキャラの呼び名（キャラあての印に使う。店でなければ読まない）
-  const castNames = new Map(owners.length > 1 ? (await getShopCasts()).map((c) => [c.id, c.nickname || "キャラ"] as const) : []);
+  const castNames = new Map(owners.length > 1 ? (await getShopCasts()).map((c) => [c.id, c.nickname || "キャスト"] as const) : []);
 
   const [listRes, unreadRes] = await Promise.all([
     supabase
@@ -109,7 +109,7 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
         <div className="msg-list">
           {list.map((n) => {
             const href = innerLink(n.link);
-            const castName = n.user_id !== viewer.id ? (castNames.get(n.user_id) ?? "キャラ") : null;
+            const castName = n.user_id !== viewer.id ? (castNames.get(n.user_id) ?? "キャスト") : null;
             const text = (
               <>
                 {castName && <div className="acc-noti-as">🎀 {castName}あて</div>}

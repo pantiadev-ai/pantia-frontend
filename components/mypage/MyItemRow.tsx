@@ -2,10 +2,12 @@
 import { num, yen } from "@/lib/format";
 import { categoryLabel, LISTING_STATUS } from "@/lib/labels";
 import { listingImage } from "@/lib/storage";
+import CastTag from "@/components/shop/CastTag";
 import ListingActions from "./ListingActions";
 
 export type MyListing = {
   id: string;
+  seller_id: string;
   title: string;
   price: number | null;
   image_paths: string[] | null;
@@ -17,10 +19,13 @@ export type MyListing = {
 };
 
 /** 一覧で読む列（自分の出品なので、全部の列が読める。要る物だけ） */
-export const MY_LISTING_COLUMNS = "id, title, price, image_paths, status, category, view_count, like_count, sales_count";
+export const MY_LISTING_COLUMNS = "id, seller_id, title, price, image_paths, status, category, view_count, like_count, sales_count";
 
-/** actAs … 店舗がキャラとして操作するときのキャラの id（0037。/shop/casts/<id>） */
-export default function MyItemRow({ item, kycOk, actAs }: { item: MyListing; kycOk: boolean; actAs?: string }) {
+/** 店舗の一覧での、だれの行かの印。locked はそのキャストが停止中・退会で操作できないとき */
+export type RowCast = { name: string; icon: string | null; own?: boolean; locked?: boolean };
+
+/** actAs … 店舗がキャストとして操作するときのキャストの id（0037。/shop/casts/<id>） */
+export default function MyItemRow({ item, kycOk, actAs, cast }: { item: MyListing; kycOk: boolean; actAs?: string; cast?: RowCast }) {
   const img = listingImage(item.image_paths?.[0]);
   const cat = categoryLabel(item.category);
   return (
@@ -30,6 +35,7 @@ export default function MyItemRow({ item, kycOk, actAs }: { item: MyListing; kyc
       </div>
       <div className="my-item-info">
         <div className="my-item-name">{item.title || "（タイトル未入力の下書き）"}</div>
+        {cast && <CastTag name={cast.name} icon={cast.icon} own={cast.own} />}
         <div className="my-item-meta">
           <span>👁 {num(item.view_count)}</span>
           <span>♡ {num(item.like_count)}</span>
@@ -42,7 +48,7 @@ export default function MyItemRow({ item, kycOk, actAs }: { item: MyListing; kyc
         </div>
       </div>
       <div className="my-item-price">{item.price != null ? yen(item.price) : "¥ ---"}</div>
-      <ListingActions id={item.id} title={item.title} status={item.status} kycOk={kycOk} actAs={actAs} />
+      {cast?.locked ? <span className="mp-muted">停止中のキャスト</span> : <ListingActions id={item.id} title={item.title} status={item.status} kycOk={kycOk} actAs={actAs} />}
     </div>
   );
 }
