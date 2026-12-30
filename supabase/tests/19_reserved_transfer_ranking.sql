@@ -143,8 +143,8 @@ begin
   perform pg_temp.chk('K01 ひなたを1位に固定できる', pg_temp.pin(adm, 'sellers', 1, s4) = 'ok', pg_temp.pin(adm, 'sellers', 1, s4));
   perform pg_temp.eq('K01b 1位がひなた', null, 'anon', pg_temp.rank_at('sellers', 1), s4::text);
   perform pg_temp.eq('K01c ひなたは1回だけ出る（自動の分に重ならない）', null, 'anon', pg_temp.rank_count('sellers', s4), '1');
-  perform pg_temp.eq('K01d 固定の行は pinned=true', null, 'anon',
-    format('select public.weekly_ranking(%L, 50)->0->>%L', 'sellers', 'pinned'), 'true');
+  perform pg_temp.eq('K01d 固定の行は、運営用の並びでは pinned=true（公開の返り値には出さない。35 で見る）', null, 'service_role',
+    format('select public.weekly_ranking_rows(%L, 50)->0->>%L', 'sellers', 'pinned'), 'true');
   perform pg_temp.chk('K02 あおいを3位に固定できる', pg_temp.pin(adm, 'sellers', 3, s3) = 'ok', '');
   perform pg_temp.eq('K02b 3位があおい', null, 'anon', pg_temp.rank_at('sellers', 3), s3::text);
   perform pg_temp.eq('K02c 2位は自動の人（固定の人ではない）', null, 'anon',
@@ -186,7 +186,7 @@ begin
         = (select jsonb_agg(x ->> 'id' order by i) from jsonb_array_elements(public.weekly_ranking('listings', 50)) with ordinality t(x, i) where i <= 3),
       (select string_agg(x ->> 'id', ',') from jsonb_array_elements(public.weekly_ranking('listings', 3)) x));
     perform pg_temp.chk('K13c 5件で取ると5件目が固定した商品',
-      public.weekly_ranking('listings', 5) -> 4 ->> 'id' = top::text and (public.weekly_ranking('listings', 5) -> 4 ->> 'pinned')::boolean, '');
+      public.weekly_ranking('listings', 5) -> 4 ->> 'id' = top::text and (public.weekly_ranking_rows('listings', 5) -> 4 ->> 'pinned')::boolean, '');
   end;
 
   -- 固定の操作の決まり ------------------------------------------------------------------

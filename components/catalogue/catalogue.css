@@ -368,8 +368,9 @@ a.page-btn { text-decoration: none; color: inherit; }
 .cat-rank-sub { font-size: 11px; color: var(--text-muted); font-weight: 600; margin-top: 2px; }
 .cat-rank-val { font-size: 13px; font-weight: 900; color: var(--primary); white-space: nowrap; }
 .cat-note { font-size: 11px; color: var(--text-muted); font-weight: 600; }
-/* 運営が固定した順位の印（0027。集計だけに見せない） */
-.cat-pin {
+/* 運営が選んだ「おすすめ」の札（0044。順位の固定とは別）。.cat-pin は出品者のページの「📌 固定」（つぶやき） */
+.cat-pin,
+.cat-reco {
   display: inline-block;
   margin-right: 6px;
   padding: 0 7px;
@@ -381,7 +382,6 @@ a.page-btn { text-decoration: none; color: inherit; }
   line-height: 1.6;
   vertical-align: 1px;
 }
-.cat-rank-pinned-note { margin-top: 10px; text-align: right; }
 
 /* ── 入口（index） ── */
 .pg-base a.cat-chip { text-decoration: none; }

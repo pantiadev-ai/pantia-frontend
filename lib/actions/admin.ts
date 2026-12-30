@@ -602,7 +602,7 @@ const RankPosition = z.coerce
   .min(1, "順位は1〜10位から選んでください。")
   .max(10, "順位は1〜10位から選んでください。");
 
-/** 公開のランキング（/ranking とトップの週間ランキング）を作り直す */
+/** 公開のランキング（/ranking とトップの週間ランキング）を作り直す（順位の固定・おすすめの両方で使う） */
 function refreshRanking() {
   refresh();
   revalidatePath("/ranking");
@@ -643,6 +643,44 @@ export async function unpinRanking(kind: unknown, position: unknown): Promise<Ac
     adminThrowDb(error);
     refreshRanking();
     return { ok: true, message: `${pos}位の固定を外しました。` };
+  });
+}
+
+/* ───────────── おすすめ（先方の依頼 2026-12-30。順位の固定とは別の機能。0044） ───────────── */
+
+/** 女の子・商品をおすすめに選ぶ。ランキングに出ているとき「おすすめ」の札が付く（順位は動かない） */
+export async function recommend(kind: unknown, targetId: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin();
+    const k = parse(RankKind, kind);
+    const id = parse(Id, targetId);
+    const { error } = await createServiceClient().rpc("admin_recommend", { p_admin: v.id, p_kind: k, p_target: id });
+    if (error && dbCode(error) === "not_found") {
+      throw new ActionError(`${k === "sellers" ? "その女の子" : "その商品"}が見つかりません。画面を読み込み直してください。`);
+    }
+    if (error && dbCode(error) === "bad_state") {
+      throw new ActionError(
+        k === "sellers"
+          ? "おすすめにできるのは、利用中で本人確認が済んだ女の子だけです。"
+          : "おすすめにできるのは、公開中か売り切れの商品（フォロワー限定と、出品者が利用中でない物を除く）だけです。",
+      );
+    }
+    adminThrowDb(error);
+    refreshRanking();
+    return { ok: true, message: "おすすめにしました。" };
+  });
+}
+
+/** おすすめから外す。出せなくなった相手（停止・非公開など）も外せる */
+export async function unrecommend(kind: unknown, targetId: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const v = await begin();
+    const k = parse(RankKind, kind);
+    const id = parse(Id, targetId);
+    const { error } = await createServiceClient().rpc("admin_unrecommend", { p_admin: v.id, p_kind: k, p_target: id });
+    adminThrowDb(error);
+    refreshRanking();
+    return { ok: true, message: "おすすめから外しました。" };
   });
 }
 

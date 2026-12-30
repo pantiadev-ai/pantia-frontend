@@ -11,8 +11,8 @@ export type RankKind = "sellers" | "listings";
 
 const SLOTS = Array.from({ length: 10 }, (_, i) => i + 1);
 
-/** 確認の窓を開いて、action を1回だけ走らせる */
-function useConfirmRun() {
+/** 確認の窓を開いて、action を1回だけ走らせる（おすすめのボタン Recommend.tsx でも使う） */
+export function useConfirmRun() {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -42,7 +42,7 @@ function useConfirmRun() {
   return { open, setOpen, close, error, pending, run };
 }
 
-function Footer({ pending, onCancel, onConfirm, label }: { pending: boolean; onCancel: () => void; onConfirm: () => void; label: string }) {
+export function ConfirmFooter({ pending, onCancel, onConfirm, label }: { pending: boolean; onCancel: () => void; onConfirm: () => void; label: string }) {
   return (
     <div className="adm-modal-actions">
       <button type="button" className="adm-btn" onClick={onCancel} disabled={pending}>
@@ -79,14 +79,14 @@ export function RankingPinForm({ kind, targetId, name, initial }: { kind: RankKi
       {c.open && (
         <Modal title="順位を固定しますか？" onClose={c.close} busy={c.pending}>
           <p className="adm-pre">
-            {`「${name}」を週間ランキングの${position}位に固定します。\n${position}位に固定していた相手は外れます。別の順位に固定していたなら、${position}位へ移します。\n公開のランキングには「運営のおすすめ」と出ます。`}
+            {`「${name}」を週間ランキングの${position}位に固定します。\n${position}位に固定していた相手は外れます。別の順位に固定していたなら、${position}位へ移します。\n公開の画面には、固定したことは出ません（「おすすめ」の札も付きません）。`}
           </p>
           {c.error && (
             <p className="adm-msg error" role="alert">
               {c.error}
             </p>
           )}
-          <Footer pending={c.pending} onCancel={c.close} onConfirm={() => c.run(() => pinRanking(kind, position, targetId))} label="固定する" />
+          <ConfirmFooter pending={c.pending} onCancel={c.close} onConfirm={() => c.run(() => pinRanking(kind, position, targetId))} label="固定する" />
         </Modal>
       )}
     </div>
@@ -109,7 +109,7 @@ export function RankingUnpinButton({ kind, position, name }: { kind: RankKind; p
               {c.error}
             </p>
           )}
-          <Footer pending={c.pending} onCancel={c.close} onConfirm={() => c.run(() => unpinRanking(kind, position))} label="外す" />
+          <ConfirmFooter pending={c.pending} onCancel={c.close} onConfirm={() => c.run(() => unpinRanking(kind, position))} label="外す" />
         </Modal>
       )}
     </>

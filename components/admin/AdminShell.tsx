@@ -26,6 +26,7 @@ export type AdminPanel =
   | "reports"
   | "moderation"
   | "ranking"
+  | "recommendations"
   | "settings"
   | "logs"
   | "search"
@@ -82,7 +83,9 @@ export default async function AdminShell({ active, title, children }: { active: 
         { key: "tweets", href: "/admin/tweets", icon: "💭", label: "つぶやき", sub: "キャラとして" },
         { key: "items", href: "/admin/items", icon: "📦", label: "商品管理" },
         // 先方の声 ㉝ 2026-12-01「週間ランキングを手動で変更できるように」
-        { key: "ranking", href: "/admin/ranking", icon: "👑", label: "ランキング", sub: "順位の固定" },
+        { key: "ranking", href: "/admin/ranking", icon: "👑", label: "ランキング", sub: "順位の操作" },
+        // 先方の依頼 2026-12-30「おススメは順位の操作と別の機能に」
+        { key: "recommendations", href: "/admin/recommendations", icon: "⭐", label: "おすすめ", sub: "ランキングの札" },
         {
           key: "orders",
           href: "/admin/orders",

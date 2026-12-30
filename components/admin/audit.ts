@@ -76,6 +76,8 @@ export const AUDIT_KINDS = [
   { value: "message_terms.", label: "メッセージの同意" },
   { value: "review.", label: "レビュー" },
   { value: "settings.", label: "設定" },
+  { value: "ranking.", label: "ランキング" },
+  { value: "recommendation.", label: "おすすめ" },
   { value: "shop.", label: "店舗" },
   { value: "character.", label: "キャラとしての操作" },
 ] as const;
@@ -263,6 +265,18 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
       return v("✅", "green", "モデレ", `${by}保留の${REPORT_TYPES[row.target_type ?? ""] ?? "投稿"}を公開しました`);
     case "moderation.hide":
       return v("🙈", "red", "モデレ", `${by}${REPORT_TYPES[row.target_type ?? ""] ?? "投稿"}を非表示にしました`);
+    // 週間ランキングの順位の操作（0027）と、おすすめ（0044）。detail は {kind, position?, target}
+    case "ranking.pin":
+    case "ranking.unpin": {
+      const what = d.kind === "listings" ? "商品" : "女の子";
+      return row.action === "ranking.pin"
+        ? v("👑", "blue", "ランキング", `${by}${what}を${int(d.position) ?? "?"}位に固定しました`)
+        : v("👑", "yellow", "ランキング", `${by}${int(d.position) ?? "?"}位の${what}の固定を外しました`);
+    }
+    case "recommendation.add":
+      return v("⭐", "blue", "おすすめ", `${by}${d.kind === "listings" ? "商品" : "女の子"}をおすすめに選びました`);
+    case "recommendation.remove":
+      return v("⭐", "yellow", "おすすめ", `${by}${d.kind === "listings" ? "商品" : "女の子"}をおすすめから外しました`);
     default:
       if (row.action.startsWith("shop.") || row.action === "kyc.shop_confirm") {
         const shop = describeShopAudit(row.action, d, by, v);
