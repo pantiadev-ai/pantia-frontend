@@ -1,5 +1,5 @@
 /* マイページの枠（見本 mypage.html の上の帯＋左のメニュー＋中身＋下の帯）。役割（出品者・購入者）でメニューを替える。
-   /mypage/*・/settings・/kyc・/notifications・/payout・/orders で共通に使う。
+   /mypage/*・/settings・/kyc・/notifications・/payout で共通に使う。/orders は店舗のときだけ。
    本人確認が済んでいなければ、上に /kyc への帯を出す。
    使える店舗（承認済み）には、全キャストの分をまとめて扱うメニュー（shopNav）を出し、/kyc への帯と札は出さない（shopNavOff）。
    中身（children）はここで見本の <div className="panel show"> に入れる（縦に並べて間を空ける）。 */

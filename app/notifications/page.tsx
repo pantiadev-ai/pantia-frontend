@@ -115,7 +115,8 @@ export default async function NotificationsPage({ searchParams }: PageProps<"/no
               <>
                 {castName && <div className="acc-noti-as">🎀 {castName}あて</div>}
                 <div className="msg-name">{n.title}</div>
-                {n.body && <div className="msg-preview acc-noti-body">{n.body}</div>}
+                {/* 0046 より前に届いた店舗の承認のお知らせは、前の呼び方のまま残っている */}
+                {n.body && <div className="msg-preview acc-noti-body">{n.body.replace("キャラを登録できます", "キャストを登録できます")}</div>}
               </>
             );
             return (

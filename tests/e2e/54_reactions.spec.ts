@@ -96,6 +96,13 @@ test.describe("通知（フォロー・いいね・お気に入り）", () => {
     await expect.poll(() => unreadOf(a.id)).toBe(0);
     expect(await unreadOf(b.id)).toBe(1);
 
+    // 大文字の id でも、その人だけに絞る。知らない id なら全員分が出るが、既読にはしない
+    await page.goto(`/reactions?cast=${a.id.toUpperCase()}`);
+    await expect(page.locator(".rx-item")).toHaveCount(1);
+    await page.goto(`/reactions?cast=${crypto.randomUUID()}`, { waitUntil: "networkidle" });
+    await expect(page.locator(".rx-item")).toHaveCount(2);
+    expect(await unreadOf(b.id)).toBe(1);
+
     await page.goto("/reactions");
     await expect(page.locator(".rx-item")).toHaveCount(2);
     await expect.poll(() => unreadOf(b.id)).toBe(0);

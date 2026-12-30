@@ -145,6 +145,11 @@
 /* ── 今月の売上などの表のキャストの欄 ── */
 .pg-mypage .cast-cell { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
 .pg-mypage .shop-sales-wide { min-width: 560px; }
+.pg-mypage .shop-sales-swipe { display: none; position: sticky; left: 0; width: max-content; margin: 0 0 8px; font-size: 12px; color: var(--text-sub); }
+@media (max-width: 700px) { .pg-mypage .shop-sales-swipe { display: block; } }
+
+/* ── 注文の一覧（/orders の型）を、店舗の左メニューの枠に入れたとき ── */
+.pg-mypage .pg-app.in-shell { min-width: 0; min-height: 0; padding: 0; background: none; }
 .pg-mypage :is(.cast-cell, .stat-card-sub, .ss-sub, .shop-text-link) a { color: #c2185b; font-weight: 700; }
 .pg-mypage .cast-posts-more { align-self: flex-start; }
 .pg-mypage .shop-title-row { flex-wrap: wrap; justify-content: space-between; margin-bottom: 12px; }

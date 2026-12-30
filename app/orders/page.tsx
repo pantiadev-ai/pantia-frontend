@@ -8,6 +8,7 @@ import PendingGroupActions from "@/components/commerce/PendingGroupActions";
 import CastSwitch from "@/components/shop/CastSwitch";
 import CastTag from "@/components/shop/CastTag";
 import { publicNames } from "@/components/mypage/data";
+import MypageShell from "@/components/mypage/MypageShell";
 import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import { requireViewer } from "@/lib/auth";
@@ -93,13 +94,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
     return `/orders${u.size ? `?${u}` : ""}`;
   };
 
-  return (
-    <div className="pg-app">
-      <SiteHeader variant="app" />
-      <main className="app-main">
-        <nav className="breadcrumb" aria-label="パンくず">
-          <Link href="/">ホーム</Link>›<Link href="/mypage">マイページ</Link>›<span>注文</span>
-        </nav>
+  const body = (
+    <>
         <h1 className="page-title">{asSeller ? "売れた注文" : "購入した注文"}</h1>
         <p className="page-sub">
           {asSeller ? (
@@ -175,6 +171,24 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
             {page < pages ? <Link href={href(page + 1)}>次へ</Link> : <span />}
           </nav>
         )}
+    </>
+  );
+
+  // 店舗は、出品管理・売上などと同じ左メニューの枠の中に出す
+  if (scope)
+    return (
+      <MypageShell active="orders">
+        <div className="pg-app in-shell">{body}</div>
+      </MypageShell>
+    );
+  return (
+    <div className="pg-app">
+      <SiteHeader variant="app" />
+      <main className="app-main">
+        <nav className="breadcrumb" aria-label="パンくず">
+          <Link href="/">ホーム</Link>›<Link href="/mypage">マイページ</Link>›<span>注文</span>
+        </nav>
+        {body}
       </main>
       <SiteFooter variant="app" />
     </div>

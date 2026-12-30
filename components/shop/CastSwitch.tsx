@@ -45,7 +45,7 @@ export default function CastSwitch({ items, active, onPick, many = MANY }: Props
         <select className="cast-sw-select" aria-label="キャストを一覧から選ぶ" value={active} onChange={(e) => pick(e.target.value)}>
           {items.map((i) => (
             <option key={i.key} value={i.key}>
-              {i.name}
+              {i.key === "" ? "すべてのキャスト" : i.name}
             </option>
           ))}
         </select>

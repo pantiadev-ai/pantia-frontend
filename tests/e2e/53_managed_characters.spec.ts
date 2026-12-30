@@ -156,6 +156,8 @@ test.describe("管理者がキャラを管理する", () => {
     await tab(page, /^メッセージ/).click();
     await rowOf(page, hello).getByRole("link", { name: "読む・返事" }).click();
     await expect(page).toHaveURL(new RegExp(`/messages/${thread}$`));
+    // キャラとして開いた会話の一覧には、切り替え（管理者自身の会話を含む「すべて」）を出さない
+    await expect(page.getByRole("group", { name: "キャストで絞る" })).toHaveCount(0);
     await expect(page.getByTestId("chat-acting")).toContainText(`キャラ「${c.nickname}」として返事をします（運営が管理するキャラ）`);
     const reply = `キャラからの返事 ${rid()}`;
     await sendReply(page, reply);

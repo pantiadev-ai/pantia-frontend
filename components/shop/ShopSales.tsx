@@ -72,6 +72,7 @@ export default async function ShopSales({ scope, viewerId, tab }: { scope: ShopS
                 </div>
               ) : (
                 <div className="mp-table-wrap">
+                  <p className="shop-sales-swipe">表は横に動かせます（残高・対応中は右にあります）。</p>
                   <table className="payout-table shop-sales-wide" data-testid="shop-sales-table">
                     <thead>
                       <tr>
