@@ -1712,6 +1712,74 @@ export type Database = {
         }
         Relationships: []
       }
+      reactions: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          id: string
+          kind: string
+          legacy_id: string | null
+          listing_id: string | null
+          note: string
+          owner_id: string
+          post_id: string | null
+          read_at: string | null
+        }
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          kind: string
+          legacy_id?: string | null
+          listing_id?: string | null
+          note?: string
+          owner_id: string
+          post_id?: string | null
+          read_at?: string | null
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          kind?: string
+          legacy_id?: string | null
+          listing_id?: string | null
+          note?: string
+          owner_id?: string
+          post_id?: string | null
+          read_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reactions_actor_id_fkey"
+            columns: ["actor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_listing_id_fkey"
+            columns: ["listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reactions_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       recommendations: {
         Row: {
           created_at: string
@@ -2514,6 +2582,31 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_reactions: {
+        Args: { p_admin: string; p_limit?: number; p_offset?: number; p_owner?: string }
+        Returns: {
+          actor_name: string | null
+          actor_seller: string | null
+          kind: string
+          latest_at: string
+          listing_id: string | null
+          note: string
+          owner_id: string
+          owner_name: string | null
+          people: number
+          post_id: string | null
+          subject: string
+          unread: number
+        }[]
+      }
+      admin_reactions_mark_read: {
+        Args: { p_admin: string; p_before: string; p_owner: string | null }
+        Returns: number
+      }
+      admin_reactions_unread: {
+        Args: { p_admin: string }
+        Returns: { owner_id: string; unread: number }[]
+      }
       admin_report_update: {
         Args: {
           p_admin: string
@@ -2847,6 +2940,31 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      my_reactions: {
+        Args: { p_limit?: number; p_offset?: number; p_owner?: string }
+        Returns: {
+          actor_name: string | null
+          actor_seller: string | null
+          kind: string
+          latest_at: string
+          listing_id: string | null
+          note: string
+          owner_id: string
+          owner_name: string | null
+          people: number
+          post_id: string | null
+          subject: string
+          unread: number
+        }[]
+      }
+      my_reactions_mark_read: {
+        Args: { p_before: string; p_owner: string | null }
+        Returns: number
+      }
+      my_reactions_unread: {
+        Args: never
+        Returns: { owner_id: string; unread: number }[]
       }
       my_threads: {
         Args: { p_as?: string }

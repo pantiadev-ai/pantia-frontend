@@ -14,6 +14,7 @@ import AdminShell from "@/components/admin/AdminShell";
 import { characterBadge, kycBadge, userStatusBadge } from "@/components/admin/badges";
 import { CharacterItems, CharacterMessages, CharacterOrders, CharacterProfile, CharacterTweets } from "@/components/admin/CharacterPanels";
 import { Badge, Empty, Initial, Tabs } from "@/components/admin/parts";
+import CharacterReactions from "@/components/reactions/CharacterReactions";
 import { param, pick, requireAdminPage } from "@/lib/admin";
 import { characterHref, getOperatedCharacter } from "@/lib/operated-character";
 import { isUuid } from "@/lib/search";
@@ -94,8 +95,10 @@ export default async function AdminCharacterPage({ params, searchParams }: PageP
         </div>
       ) : (
         <>
-          {/* キャラの「通知」（フォロー・いいね）の差し込み場所。中身は通知の部品を作る側が入れる */}
-          <section data-slot="character-notices" />
+          {/* キャラの「通知」（フォロー・いいね。0045）。新しい3件だけ。ここでは既読にしない */}
+          <section data-slot="character-notices">
+            <CharacterReactions adminId={me.id} characterId={id} />
+          </section>
 
           <div className="adm-chara-tabs">
             <Tabs

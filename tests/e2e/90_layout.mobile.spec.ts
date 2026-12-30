@@ -72,7 +72,7 @@ test.describe("横にはみ出さない（ログイン中）", () => {
     buyer = await freshUser("mob-buy", { role: "buyer" });
   });
 
-  for (const path of ["/mypage", "/settings", "/mypage/profile", "/notifications", "/timeline", "/messages", "/mypage/items", "/mypage/sales", "/listings/new", "/orders", "/kyc", "/payout"]) {
+  for (const path of ["/mypage", "/settings", "/mypage/profile", "/notifications", "/reactions", "/timeline", "/messages", "/mypage/items", "/mypage/sales", "/listings/new", "/orders", "/kyc", "/payout"]) {
     test(`出品者で ${path} をスマホで開くと、横にはみ出さない`, async ({ page, context }) => {
       await loginAs(context, seller);
       await expectNoOverflow(page, path);

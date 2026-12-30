@@ -85,31 +85,19 @@ test.describe("お知らせが届く", () => {
     expect(await unreadOf(seller.id, "message")).toBe(0);
   });
 
-  test("フォローの通知をオンにした出品者はフォローされるとお知らせが届き、既定（オフ）の出品者には届かない", async ({ page, context }) => {
-    const on = await freshSeller("no-fol");
-    const off = await freshSeller("no-fol-off");
+  test("フォローされても、お知らせには入らない（通知 /reactions の側に出る。0045）", async ({ page, context }) => {
+    const seller = await freshSeller("no-fol");
     const buyer = await freshBuyer("no-fol");
-    await sql(`update public.profiles set notify_follow = true where id = ${lit(on.id)}`);
-    await loginAs(context, buyer);
-    for (const s of [on, off]) {
-      await page.goto(`/sellers/${s.id}`);
-      const btn = page.getByRole("button", { name: `${s.nickname}をフォロー` });
-      await btn.click();
-      await expect(btn).toHaveAttribute("aria-pressed", "true");
-      // ボタンは先に切り替わるので、DB に入るのを待ってから次へ移る
-      await expect
-        .poll(async () => (await sql<{ n: number }>(`select count(*)::int as n from public.follows where follower_id = ${lit(buyer.id)} and seller_id = ${lit(s.id)}`))[0]!.n)
-        .toBe(1);
-    }
-    await expect.poll(() => unreadOf(on.id, "follow")).toBe(1);
-    expect(await unreadOf(off.id, "follow")).toBe(0);
-
-    await loginAs(context, on);
+    // 前の設定（notify_follow）がオンのままの人でも同じ
+    await sql(`update public.profiles set notify_follow = true where id = ${lit(seller.id)}`);
+    await sql(`insert into public.follows (follower_id, seller_id) values (${lit(buyer.id)}, ${lit(seller.id)})`);
+    expect(await unreadOf(seller.id, "follow")).toBe(0);
+    // 0045 より前に入ったフォローのお知らせも、お知らせの一覧・未読の数には出さない（行は残っている）
+    await seedNotification(seller, "フォローされました", "/mypage", "follow");
+    await loginAs(context, seller);
     await page.goto("/notifications");
-    const item = page.locator(".acc-noti", { hasText: "フォローされました" });
-    await expect(item).toContainText("K***さんがあなたをフォローしました。");
-    await item.getByRole("link").click();
-    await expect(page).toHaveURL(/\/mypage$/);
+    await expect(page.getByText("未読のお知らせはありません。")).toBeVisible();
+    await expect(page.locator(".acc-noti", { hasText: "フォローされました" })).toHaveCount(0);
   });
 
   test("フォロー中の出品者がつぶやくと、フォロワーにお知らせが届き、リンクからタイムラインでそのつぶやきが見える", async ({ page, context }) => {

@@ -127,6 +127,22 @@ body {
 .pt-bell {
   position: relative;
 }
+/* 通知（💗）の未読の数。お知らせの点と見分けられるよう、数で出す */
+.pt-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #d6246e;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
 .pt-dot {
   position: absolute;
   top: 4px;
@@ -331,6 +347,10 @@ header .pt-name {
   header nav.pt-nav a {
     padding: 8px 10px;
     white-space: nowrap;
+  }
+  /* 💬 🔔 💗 の3つが並んでも「☰ メニュー」が右へはみ出さない幅（マイページの見本の指定に勝つよう !important） */
+  header nav.pt-nav a.pt-bell {
+    padding: 8px clamp(4px, 2vw, 8px) !important;
   }
   header > a.logo {
     font-size: 17px !important;

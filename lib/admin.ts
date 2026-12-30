@@ -19,7 +19,7 @@ import type { LimitRule } from "@/lib/rate-limit-rules";
 import { parseNewOrders, type NewOrders } from "@/lib/new-orders";
 import { SITE_NAME } from "@/lib/site";
 import { createClient } from "@/lib/supabase/server";
-import type { createServiceClient } from "@/lib/supabase/service";
+import { createServiceClient } from "@/lib/supabase/service";
 
 type Service = ReturnType<typeof createServiceClient>;
 
@@ -180,6 +180,13 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     newOrders: fresh.count,
   };
 }
+
+/** 運営のキャラの通知（フォロー・いいね・お気に入り。0045）の未読を、キャラごとに。1回の表示の中では1回だけ数える */
+export const characterReactionUnread = cache(async (adminId: string): Promise<Map<string, number>> => {
+  const { data, error } = await createServiceClient().rpc("admin_reactions_unread", { p_admin: adminId });
+  if (error) console.error("[admin] reactions unread", error.message);
+  return new Map((data ?? []).map((r) => [r.owner_id, r.unread]));
+});
 
 /** 管理画面の上に出すメールの設定の警告（値がおかしい・本番なのに mock）。無ければ null。文は lib/mail-config.ts */
 export function mailSetupWarning(): string | null {
