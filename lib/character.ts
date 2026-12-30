@@ -45,12 +45,25 @@ export function characterBlockReason(c: CharacterCandidate): string | null {
 
 /** キャラの印を付けられなかったとき、作ったばかりのアカウントを消す（lib/actions/character.ts）。
    消せたら null（もとの失敗の文を出す）。消せなかったら、印の無い売手が残るので、運営が探して片づけられる文を返す。
+   managed は、メール無しで作ったキャラ（ログインできないので、「キャラにする」ではなく停止を案内する）。
    消す所と記録は lib/discard-account.ts（代理登録と同じ） */
-export async function discardUnmarked(remove: Parameters<typeof removeNewAccount>[0], who: { id: string; nickname: string }): Promise<string | null> {
+export async function discardUnmarked(remove: Parameters<typeof removeNewAccount>[0], who: { id: string; nickname: string; managed?: boolean }): Promise<string | null> {
   if (await removeNewAccount(remove, "character")) return null;
+  if (who.managed) {
+    return (
+      `キャラの印を付けられませんでした。作ったアカウント（ID: ${who.id}）も消せずに残っています。` +
+      `ユーザー管理でこの ID か名前「${who.nickname}」を探し、「利用を停止」で止めてください（ログインもメールの受け取りもできないアカウントです）。`
+    );
+  }
   return (
     `キャラの印を付けられませんでした。作ったアカウント（ID: ${who.id}）も消せずに残っています。` +
     `ユーザー管理でこの ID か名前「${who.nickname}」を探し、「キャラにする」で印を付けるか、「利用を停止」で止めてください` +
     `（印を付けたときのパスワードは、ログイン画面の「パスワードを忘れた方」から決められます）。`
   );
+}
+
+/** メール無しのキャラの、ログインに使わないメールアドレス。届かない予約のドメイン（.invalid）。
+    キャラあてのお知らせは「知らせの宛先」（運営）へ送る（DB の claim_mail_batch。0043） */
+export function characterEmail(): string {
+  return `chara-${crypto.randomUUID()}@chara.pantia.invalid`;
 }

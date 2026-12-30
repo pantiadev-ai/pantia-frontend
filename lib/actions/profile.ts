@@ -10,6 +10,7 @@ import { z } from "zod";
 import { actionViewer, ActionError, runAction, type ActionResult } from "@/lib/auth";
 import { throwDb } from "@/lib/db-errors";
 import { RULES, takeRateLimit } from "@/lib/rate-limit";
+import { characterHref } from "@/lib/operated-character";
 import { actingSeller } from "@/lib/shop";
 import { removeImages } from "@/lib/storage-server";
 import { createClient } from "@/lib/supabase/server";
@@ -69,7 +70,7 @@ export async function updateProfile(input: ProfileInput, actAs?: string | null):
     const v = await actionViewer();
     const who = await actingSeller(v, actAs);
     const target = who.sellerId;
-    const isSeller = who.viaShop || v.role === "seller";
+    const isSeller = who.viaShop || who.viaAdmin || v.role === "seller";
     const parsed = ProfileSchema.safeParse(input);
     if (!parsed.success) throw new ActionError("入力の内容を確かめてください。");
     const d = parsed.data;
@@ -137,6 +138,7 @@ export async function updateProfile(input: ProfileInput, actAs?: string | null):
     revalidatePath("/mypage", "layout");
     if (isSeller) revalidatePath(`/sellers/${target}`);
     if (who.viaShop) revalidatePath(`/shop/casts/${target}`, "layout");
+    if (who.viaAdmin) revalidatePath(characterHref(target), "layout");
     return { ok: true, message: "プロフィールを保存しました。" };
   });
 }

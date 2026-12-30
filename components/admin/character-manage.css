@@ -1,0 +1,18 @@
+/* キャラ1人の管理の画面（/admin/characters/<id>）と、キャラの一覧の作り方の選び。
+   出品の行・プロフィールの欄はマイページの部品（.pg-mypage）を借りる。ページ全体の背景と高さは、管理の画面では消す */
+.pg-admin .pg-mypage { min-height: 0; background: none; }
+.pg-admin .adm-chara-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.pg-admin .adm-chara-who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.pg-admin .adm-chara-who strong { font-size: 17px; overflow-wrap: anywhere; }
+.pg-admin .adm-chara-tabs { margin-bottom: 14px; }
+.pg-admin .adm-chara-tabs .adm-tabs { flex-wrap: wrap; }
+.pg-admin .adm-chara-count { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 9px; background: #C2185B; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.pg-admin .adm-chara-kind { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.pg-admin .adm-chara-kind label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface2); color: var(--text); cursor: pointer; }
+.pg-admin .adm-chara-kind label:has(input:checked) { border-color: var(--pk3); box-shadow: inset 0 0 0 1px var(--pk3); }
+.pg-admin .adm-chara-kind input { margin-top: 4px; }
+.pg-admin .adm-chara-kind strong { display: block; font-size: 13px; }
+.pg-admin .adm-chara-kind small { display: block; font-size: 12px; line-height: 1.6; color: var(--text2); }
+@media (max-width: 768px) {
+  .pg-admin .adm-chara-tabs .period-btn { display: inline-flex; align-items: center; min-height: 44px; }
+}

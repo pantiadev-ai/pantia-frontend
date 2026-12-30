@@ -98,7 +98,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     // 運営が代理で登録した人か（lib/actions/proxy.ts）
     service.from("proxy_registrations").select("user_id, handed_over_at").eq("user_id", id).maybeSingle(),
     // 運営で入れたキャラか（印の付け外しはこの画面。lib/actions/admin.ts の markCharacter）
-    service.from("character_accounts").select("user_id, marked_at").eq("user_id", id).maybeSingle(),
+    service.from("character_accounts").select("user_id, marked_at, created_via").eq("user_id", id).maybeSingle(),
     // 管理者にはキャラの印を付けない（DB の admin_mark_character も断る）
     service.from("admin_users").select("user_id").eq("user_id", id).maybeSingle(),
     // 利用者同士の会話の一覧（相手・どちら側か・最後の時刻・開けるか。中身は返さず、記録もしない。0023）
@@ -129,6 +129,8 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
     p.is_shop && !!ownShop.data && (ownShop.data.status === "rejected" || ownShop.data.status === "revoked") && !castOf.data && !castOf.error;
   const name = p.nickname || "（名前なし）";
   const isCharacter = character.data !== null;
+  // メール無しで作ったキャラ（ログインできない。0043）。印は外せない（外すとだれも操作できない。DB も断る）
+  const managed = character.data?.created_via === "managed";
   // 印・代理登録・管理者の表を読めなかったときは「キャラにする」を出さない（重ねて押させない・本物の売手に出さない）
   const characterUnread = Boolean(character.error || adminRow.error || proxy.error);
   const candidate: CharacterCandidate = {
@@ -184,9 +186,9 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
       {character.data && (
         <div className="alert-banner warn">
           <span>
-            🎭 運営で入れたキャラです（{dateJst(character.data.marked_at)}に印を付けました）。取引と出品の編集は、このキャラでログインして行います。{" "}
-            <Link href={`/admin/characters/${p.id}/new`} className="adm-link">
-              キャラの名前で出品する
+            🎭 運営で入れたキャラです（{dateJst(character.data.marked_at)}に印を付けました）。出品・つぶやき・注文・メッセージは、キャラの管理の画面で扱います。{" "}
+            <Link href={`/admin/characters/${p.id}`} className="adm-link">
+              キャラを管理する
             </Link>
           </span>
         </div>
@@ -217,7 +219,7 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
               ["ユーザーID", <span className="adm-mono" key="id">{p.id}</span>],
               ["ロール", <Badge b={roleBadge(p.role)} key="role" />],
               ["本人確認", <Badge b={kycBadge(p.kyc_status)} key="kyc" />],
-              ["メールアドレス", user?.email ?? (auth.error ? "読めませんでした" : "")],
+              ["メールアドレス", managed ? "なし（運営が管理するキャラ）" : user?.email ?? (auth.error ? "読めませんでした" : "")],
               ["メールの確認", user ? (user.email_confirmed_at ? `済み（${dateJst(user.email_confirmed_at)}）` : "まだ") : ""],
               ["登録日", dateTimeJst(p.created_at)],
               ["最後のログイン", user?.last_sign_in_at ? dateTimeJst(user.last_sign_in_at) : ""],
@@ -419,14 +421,14 @@ export default async function AdminUserDetailPage({ params }: PageProps<"/admin/
                   label="キャラにする"
                   className="approve"
                   title={`${san(name)}をキャラにする`}
-                  body={"運営で入れた売手として印を付けます。本人確認は省いて「確認済み」になり、アクティビティログに残ります。\nキャラの取引と出品の編集は、このキャラでログインして行います。"}
+                  body={"運営で入れた売手として印を付けます。本人確認は省いて「確認済み」になり、アクティビティログに残ります。\nキャラの出品・注文・メッセージは、「キャラ」の管理の画面で扱えます。"}
                   reason="optional"
                   reasonLabel="メモ"
                   reasonMax={200}
                   confirmLabel="キャラにする"
                 />
               )}
-              {isCharacter && (
+              {isCharacter && !managed && (
                 <ActionButton
                   op="character.unmark"
                   id={p.id}

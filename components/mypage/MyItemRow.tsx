@@ -19,8 +19,8 @@ export type MyListing = {
 /** 一覧で読む列（自分の出品なので、全部の列が読める。要る物だけ） */
 export const MY_LISTING_COLUMNS = "id, title, price, image_paths, status, category, view_count, like_count, sales_count";
 
-/** actAs … 店舗がキャラとして操作するときのキャラの id（0037。/shop/casts/<id>） */
-export default function MyItemRow({ item, kycOk, actAs }: { item: MyListing; kycOk: boolean; actAs?: string }) {
+/** actAs … 店舗がキャラとして操作するときのキャラの id（0037。/shop/casts/<id>）。actBase … 管理者が運営のキャラとして操作するときの道（0043。/admin/characters/<id>） */
+export default function MyItemRow({ item, kycOk, actAs, actBase }: { item: MyListing; kycOk: boolean; actAs?: string; actBase?: string }) {
   const img = listingImage(item.image_paths?.[0]);
   const cat = categoryLabel(item.category);
   return (
@@ -42,7 +42,7 @@ export default function MyItemRow({ item, kycOk, actAs }: { item: MyListing; kyc
         </div>
       </div>
       <div className="my-item-price">{item.price != null ? yen(item.price) : "¥ ---"}</div>
-      <ListingActions id={item.id} title={item.title} status={item.status} kycOk={kycOk} actAs={actAs} />
+      <ListingActions id={item.id} title={item.title} status={item.status} kycOk={kycOk} actAs={actAs} actBase={actBase} />
     </div>
   );
 }

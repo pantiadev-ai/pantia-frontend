@@ -1,7 +1,7 @@
 /* キャラ（運営で入れた売手）の印を付けられる相手か（lib/character.ts）。DB の admin_mark_character と同じ条件 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canMarkCharacter, characterBlockReason, discardUnmarked } from "../../lib/character.ts";
+import { canMarkCharacter, characterBlockReason, characterEmail, discardUnmarked } from "../../lib/character.ts";
 
 const base = { role: "seller", status: "active", kycStatus: "unsubmitted", isProxy: false, isAdmin: false, isSelf: false, marked: false };
 
@@ -99,4 +99,16 @@ test("消すときに例外が出ても投げ返さず、同じ文を返す", as
   }, who);
   assert.ok(left);
   assert.match(left, /11111111-2222-4333-8444-555555555555/);
+});
+
+test("メール無しのキャラの片づけに失敗したときは、「キャラにする」やパスワードではなく停止を案内する", async () => {
+  const left = await discardUnmarked(async () => ({ error: { code: "unexpected_failure", status: 500 } }), { ...who, managed: true });
+  assert.ok(left);
+  assert.match(left, /利用を停止/);
+  assert.doesNotMatch(left, /パスワード|「キャラにする」/);
+});
+
+test("メール無しのキャラのメールは、毎回ちがう届かないアドレス（.invalid）", () => {
+  assert.match(characterEmail(), /^chara-[0-9a-f-]{36}@chara\.pantia\.invalid$/);
+  assert.notEqual(characterEmail(), characterEmail());
 });

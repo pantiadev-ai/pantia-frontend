@@ -2,7 +2,8 @@
    当事者でなければ（RLS で threads が読めなければ）404。読み込みはすべて利用者の権限（RLS）。
    右の欄は開いた時点の内容（新しいメッセージで作り直さない）。
    店舗プラン（0040）: 店舗は店のキャラの会話を開き、キャラとして返事をする（自分の側＝キャラ。DB の acting_ids）。
-   店舗にはブロックを出さない（ブロックは本人の印のまま。店は通報とミュートで扱う） */
+   運営のキャラ（0043）: 管理者（二段階認証まで済み）も、運営のキャラの会話を同じ形で開く。戻り先と左の一覧はそのキャラの分。
+   店舗・管理者にはブロックを出さない（ブロックは本人の印のまま。店は通報とミュートで扱う） */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -23,7 +24,8 @@ import { ORDER_STATUS, orderStatusLabel } from "@/lib/labels";
 import { consentState } from "@/lib/message-consent";
 import { isUuid } from "@/lib/search";
 import { avatarImage, listingImage } from "@/lib/storage";
-import { getActingIds, getCastProfile, threadListCasts } from "@/lib/shop";
+import { characterHref, getOperatedCharacter } from "@/lib/operated-character";
+import { getCastProfile, getOperableIds, threadListCasts } from "@/lib/shop";
 import { createClient } from "@/lib/supabase/server";
 import "@/styles/chat.css";
 import "@/components/chat/chat-extra.css";
@@ -75,12 +77,14 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   if (error) throw new Error(`会話を読めませんでした: ${error.code ?? ""}`);
   if (!t) notFound();
   // RLS で当事者（店舗は店のキャラの会話も）だけが読めるが、念のため画面でも確かめる
-  const acting = t.buyer_id === viewer.id || t.seller_id === viewer.id ? null : await getActingIds(viewer.id);
+  const acting = t.buyer_id === viewer.id || t.seller_id === viewer.id ? null : await getOperableIds(viewer.id);
   if (acting && !acting.has(t.seller_id)) notFound();
   const side = sideOf(t, viewer.id);
   const isSeller = side === t.seller_id;
-  // 店舗が店のキャラとして開いている（自分の側はキャラ）
-  const cast = acting ? await getCastProfile(t.seller_id) : null;
+  // 店舗が店のキャラとして、または管理者が運営のキャラとして開いている（自分の側はキャラ）
+  const cast = acting ? (viewer.isAdmin ? await getOperatedCharacter(t.seller_id) : await getCastProfile(t.seller_id)) : null;
+  // 管理者が運営のキャラとして開いている
+  const character = cast && viewer.isAdmin ? cast : null;
   if (acting && !cast) notFound();
   const otherId = isSeller ? t.buyer_id : t.seller_id;
   const otherRole = isSeller ? "buyer" : "seller";
@@ -113,7 +117,8 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
           .order("published_at", { ascending: false })
           .limit(50)
       : null,
-    supabase.rpc("my_threads"),
+    // 管理者がキャラとして開いたときの左の一覧は、そのキャラの会話だけ（管理者自身の会話と混ぜない）
+    character ? supabase.rpc("my_threads", { p_as: character.id }) : supabase.rpc("my_threads"),
     // 版1だけの人は、送る前に同意し直す（0023）
     supabase.from("message_consents").select("version").eq("user_id", viewer.id).maybeSingle(),
   ]);
@@ -139,8 +144,8 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   }));
   const muted = isSeller ? t.seller_muted : t.buyer_muted;
   const threads = (threadsRes.data ?? []).map(toThreadRow);
-  const shopCasts = await threadListCasts(viewer);
-  const empty = listEmpty(viewer.role);
+  const shopCasts = character ? [{ id: character.id, name: character.nickname }] : await threadListCasts(viewer);
+  const empty = listEmpty(character ? "seller" : viewer.role);
 
   // 送れないときの理由（DB でも断られるが、先に分かる物は欄の代わりに案内を出す）
   let closed: { text: string; href?: string; label?: string } | null = null;
@@ -148,7 +153,7 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
   else if (blocked) closed = { text: "この相手をブロックしています。送るには、上の 🚫 でブロックを外してください。" };
   else if (cast) {
     // 店舗がキャラとして送る。本人確認はキャラ（店舗の確認の記録）で見る（DB の send_message）
-    if (cast.kyc_status !== "approved") closed = { text: "このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
+    if (cast.kyc_status !== "approved") closed = { text: character ? "このキャラは、本人確認が済みになっていないため、送れません。" : "このキャラは、店舗の確認（18歳以上・本人）の記録が済んでいないため、送れません。" };
   } else if (viewer.kycStatus !== "approved")
     closed =
       viewer.kycStatus === "pending"
@@ -195,11 +200,13 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
             emptyLink={empty.link}
             showPresence={settings.showPresence}
             shopCasts={shopCasts}
+            initialAs={character?.id}
+            initialAsRows={character ? threads : null}
           />
 
           <main className="chat-main">
             <div className="chat-header">
-              <Link href="/messages" className="ch-back" aria-label="会話の一覧へ戻る">
+              <Link href={character ? characterHref(character.id, "messages") : "/messages"} className="ch-back" aria-label="会話の一覧へ戻る">
                 ‹
               </Link>
               {avatar("ch-avatar", "ch-online")}
@@ -239,7 +246,13 @@ export default async function MessageThreadPage({ params }: PageProps<"/messages
 
             {cast && (
               <p className="chat-acting" data-testid="chat-acting">
-                🎀 キャラ「{me.name}」として返事をします（店舗の代理）。困った相手は 🚩 で運営に知らせてください。
+                🎀 キャラ「{me.name}」として返事をします{character ? "（運営が管理するキャラ）。" : "（店舗の代理）。困った相手は 🚩 で運営に知らせてください。"}
+                {character && (
+                  <>
+                    {" "}
+                    <Link href={characterHref(character.id, "messages")} style={{ textDecoration: "underline" }}>キャラの管理へ戻る</Link>
+                  </>
+                )}
               </p>
             )}
 

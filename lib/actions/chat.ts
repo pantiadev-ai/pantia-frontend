@@ -115,7 +115,8 @@ export async function sendMessage(threadId: string, input: unknown): Promise<Act
 
     const listingId = parsed.data.listingId ?? null;
     if (listingId !== null) {
-      if (v.role !== "seller") throw new ActionError("商品の紹介は出品者のアカウントで使えます。");
+      // 管理者は、自分が購入者のアカウントでも運営のキャラとして紹介できる（どの会話の出品者かは DB の send_message が見る。0043）
+      if (v.role !== "seller" && !v.isAdmin) throw new ActionError("商品の紹介は出品者のアカウントで使えます。");
       if (!isUuid(listingId)) throw new ActionError("紹介する商品を選び直してください。");
       if (paths.length > 0) throw new ActionError("画像と商品は一緒に送れません。どちらかにしてください。");
     }

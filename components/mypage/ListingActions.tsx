@@ -15,9 +15,11 @@ type Props = {
   kycOk: boolean;
   /** 店舗がキャラとして操作するとき、キャラの id（0037。編集の行き先と action に渡す） */
   actAs?: string;
+  /** actAs のときの管理の画面の道（既定は店舗。管理者は /admin/characters/<id>） */
+  actBase?: string;
 };
 
-export default function ListingActions({ id, title, status, kycOk, actAs }: Props) {
+export default function ListingActions({ id, title, status, kycOk, actAs, actBase = actAs ? `/shop/casts/${actAs}` : undefined }: Props) {
   const router = useRouter();
   const { pending, error, run, setError } = useAction();
   const [confirm, setConfirm] = useState(false);
@@ -40,7 +42,7 @@ export default function ListingActions({ id, title, status, kycOk, actAs }: Prop
   return (
     <div className="my-item-actions">
       {editable && (
-        <Link href={actAs ? `/shop/casts/${actAs}/listings/${id}/edit` : `/listings/${id}/edit`} className="ia-btn">
+        <Link href={actBase ? `${actBase}/listings/${id}/edit` : `/listings/${id}/edit`} className="ia-btn">
           編集
         </Link>
       )}

@@ -360,7 +360,7 @@ export async function decideRoleChange(requestId: string, approve: boolean, reas
 
 /* ───────────── キャラ（運営で入れた売手） ─────────────
    運営のメールで登録した売手に「キャラ」の印を付け、管理画面からキャラの名前で出品する。
-   取引と出品の編集は、運営がキャラでログインして、ふつうの売手の道で行う。
+   取引と出品の編集は、キャラの管理の画面（/admin/characters/<id>。0043）で行う。
    印を付けると本人確認は「済み」になる（DB の admin_mark_character が記録 kyc.character_skip を残す）。 */
 
 const NOT_MARKABLE =
@@ -474,7 +474,7 @@ export async function adminUploadCharacterImage(form: FormData): Promise<ActionR
   });
 }
 
-/** キャラの名前で新しく出品する（下書きか公開）。編集はキャラでログインして行う */
+/** キャラの名前で新しく出品する（下書きか公開）。編集はキャラの管理の画面で行う */
 export async function saveCharacterListing(
   characterId: string,
   input: ParsedListing,

@@ -1,7 +1,7 @@
 /* キャラ（運営で入れた売手）の名前で新しく出品する。見た目はふつうの出品の画面（/listings/new）と同じ。
    キャラの印が無い人・売手でない人・見つからない人は 404。
    保存は管理画面の server action（saveCharacterListing）で、出品者はキャラ。管理者の名前は出ない。
-   作ったあとは、そのキャラの出品の一覧（/admin/items?seller=）へ移る。編集はキャラでログインして行う。 */
+   作ったあとは、そのキャラの管理の画面の出品（/admin/characters/<id>?tab=items）へ移る。編集もそこから行う。 */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -79,6 +79,8 @@ export default async function AdminCharacterNewListingPage({ params }: PageProps
         <span className="bc-sep">›</span>
         <Link href="/admin/characters">キャラ</Link>
         <span className="bc-sep">›</span>
+        <Link href={`/admin/characters/${id}?tab=items`}>{name}</Link>
+        <span className="bc-sep">›</span>
         <span>出品する</span>
       </div>
 
@@ -88,8 +90,8 @@ export default async function AdminCharacterNewListingPage({ params }: PageProps
           <strong>{name}</strong>
           <p>このキャラの名前で出品します。商品ページには、このキャラの名前が出ます（管理者の名前は出ません）。</p>
           <p>
-            作ったあとの編集・非公開・削除と、メッセージ・発送は、キャラでログインして行います。{" "}
-            <Link href={`/admin/users/${id}`}>ユーザーの詳細へ</Link>
+            作ったあとの編集・非公開・削除と、メッセージ・発送は、キャラの管理の画面で行います。{" "}
+            <Link href={`/admin/characters/${id}`}>キャラの管理へ</Link>
           </p>
         </div>
       </div>
