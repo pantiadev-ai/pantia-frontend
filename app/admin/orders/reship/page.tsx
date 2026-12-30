@@ -4,6 +4,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import AdminShell from "@/components/admin/AdminShell";
+import ProxyReshipPanel from "@/components/admin/ProxyReshipPanel";
 import { Badge, Empty, Pager, Tabs, TableTitle } from "@/components/admin/parts";
 import { nicknamesOf, pageOf, param, pick, requireAdminPage } from "@/lib/admin";
 import { dateTimeJst, excerpt, num, orderNo } from "@/lib/format";
@@ -16,8 +17,9 @@ export const metadata: Metadata = { title: "代理配送の到着・再発送" }
 const TAB_KEYS = PROXY_TABS.map((t) => t.key);
 
 const HINT: Record<ProxyTab, string> = {
-  waiting: "出品者が運営の転送先へ発送した注文です。届いたら詳細を開き、中身を照らし合わせて「到着を登録」を押してください（発送の古い順）。",
-  arrived: "運営に届いた注文です。購入者の指定先へ運営の名義で送り、詳細で「再発送を登録」を押してください（到着の古い順）。再発送の前は取引が完了しません。",
+  requested: "代理配送つきで支払いが済み、出品者が運営の送り先へ発送するのを待っている注文です（支払いの古い順）。まだ作業はありません。",
+  waiting: "出品者が運営の転送先へ発送した注文です。届いたら中身を注文と照らし合わせて「到着を登録」を押してください（発送の古い順）。",
+  arrived: "運営に届いた注文です。購入者の指定先へ運営の名義で送り、「発送を完了」を押してください（到着の古い順）。再発送の前は取引が完了しません。",
   reshipped: "購入者へ再発送した注文です（再発送の新しい順）。購入者の受け取りの連絡か、再発送から決まった日数で取引が完了します。",
 };
 
@@ -35,7 +37,7 @@ export default async function AdminProxyReshipPage({ searchParams }: PageProps<"
   const who = (id: string) => (id ? (names.get(id) ?? "退会したユーザー") : "—");
 
   return (
-    <AdminShell active="orders" title="代理配送の到着・再発送">
+    <AdminShell active="reship" title="代理配送の到着・再発送">
       <Link href="/admin/orders" className="adm-back">
         ← 注文一覧へ
       </Link>
@@ -67,11 +69,11 @@ export default async function AdminProxyReshipPage({ searchParams }: PageProps<"
               <thead>
                 <tr>
                   <th>注文ID</th>
-                  <th>購入者</th>
-                  <th>出品者</th>
+                  <th>出品者（発送元）</th>
                   <th>商品</th>
+                  <th>購入者（お届け先）</th>
                   <th>受け取り方</th>
-                  <th>出品者の発送</th>
+                  <th>{tab === "requested" ? "支払い" : "出品者の発送"}</th>
                   <th>{tab === "reshipped" ? "再発送" : "運営に到着"}</th>
                   <th>状態</th>
                   <th>操作</th>
@@ -88,11 +90,25 @@ export default async function AdminProxyReshipPage({ searchParams }: PageProps<"
                         </div>
                       )}
                     </td>
-                    <td>{who(r.buyer_id)}</td>
                     <td>{who(r.seller_id)}</td>
                     <td>{excerpt(r.title, 24)}</td>
+                    <td>{who(r.buyer_id)}</td>
                     <td>{r.delivery === "post_office" ? "郵便局留め" : "自宅など"}</td>
-                    <td className="adm-muted">{r.shipped_at ? dateTimeJst(r.shipped_at) : "—"}</td>
+                    <td className="adm-muted">
+                      {tab === "requested" ? (
+                        r.paid_at ? dateTimeJst(r.paid_at) : "—"
+                      ) : r.shipped_at ? (
+                        <>
+                          {dateTimeJst(r.shipped_at)}
+                          <div>
+                            {labelOf(CARRIERS, r.seller_carrier ?? "") || r.seller_carrier}{" "}
+                            {r.seller_tracking ? <span className="adm-mono">{r.seller_tracking}</span> : "追跡番号は店舗で管理"}
+                          </div>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td className="adm-muted">
                       {tab === "reshipped" ? (
                         <>
@@ -115,8 +131,17 @@ export default async function AdminProxyReshipPage({ searchParams }: PageProps<"
                     <td>
                       <div className="adm-actions">
                         <Link href={`/admin/orders/${r.id}`} className="action-btn">
-                          詳細
+                          {r.status === "shipped" && !r.reshipped_at ? "詳細・お届け先" : "詳細"}
                         </Link>
+                        {r.status === "shipped" && !r.reshipped_at && (
+                          <ProxyReshipPanel
+                            compact
+                            orderId={r.id}
+                            stage={proxyStage(r.status, r)}
+                            canOperate
+                            boxNote={r.box_nos.length ? `同じ箱の注文（${r.box_nos.map((n) => orderNo(n)).join("・")}）のうち、同じ荷物の物はまとめて登録されます。` : ""}
+                          />
+                        )}
                       </div>
                     </td>
                   </tr>

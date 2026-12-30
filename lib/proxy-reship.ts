@@ -76,7 +76,7 @@ export function isProxyCarrier(v: string): v is ProxyCarrier {
 
 const ERRORS: Record<string, string> = {
   not_proxy: "代理配送の注文ではありません。",
-  not_arrived: "先に「到着を登録」をしてください（運営に届いて中身を確かめたあとに再発送します）。",
+  not_arrived: "先に「到着を登録」をしてください（運営に届いて中身を確かめたあとに購入者へ送ります）。",
   bad_note: `照合のメモを確かめてください（${PROXY_NOTE_MAX}文字まで・使えない文字は入れない）。`,
   bad_tracking: "配送会社と追跡番号を確かめてください（追跡番号は英数字とハイフン4〜30字）。",
   bad_state:
@@ -126,6 +126,7 @@ export function parseProxyAddress(data: unknown): ProxyAddress | null {
 
 /** 管理画面の代理配送の一覧の絞り込み */
 export const PROXY_TABS = [
+  { key: "requested", label: "依頼（出品者の発送待ち）" },
   { key: "waiting", label: "運営に未着" },
   { key: "arrived", label: "到着済み・未発送" },
   { key: "reshipped", label: "再発送済み" },
@@ -147,6 +148,10 @@ export type ProxyListRow = {
   reshipped_at: string | null;
   carrier: string | null;
   tracking_no: string | null;
+  /** 支払いの時刻と、出品者から運営への荷物（0047） */
+  paid_at: string | null;
+  seller_carrier: string | null;
+  seller_tracking: string | null;
   box_nos: number[];
 };
 
@@ -154,7 +159,7 @@ export function parseProxyList(data: unknown): { counts: Record<ProxyTab, number
   const d = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
   const c = d.counts && typeof d.counts === "object" ? (d.counts as Record<string, unknown>) : {};
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const counts = { waiting: n(c.waiting), arrived: n(c.arrived), reshipped: n(c.reshipped) };
+  const counts = { requested: n(c.requested), waiting: n(c.waiting), arrived: n(c.arrived), reshipped: n(c.reshipped) };
   const str = (v: unknown) => (typeof v === "string" ? v : null);
   const rows: ProxyListRow[] = [];
   for (const x of Array.isArray(d.rows) ? d.rows : []) {
@@ -175,6 +180,9 @@ export function parseProxyList(data: unknown): { counts: Record<ProxyTab, number
       reshipped_at: str(r.reshipped_at),
       carrier: str(r.carrier),
       tracking_no: str(r.tracking_no),
+      paid_at: str(r.paid_at),
+      seller_carrier: str(r.seller_carrier),
+      seller_tracking: str(r.seller_tracking),
       box_nos: Array.isArray(r.box_nos) ? r.box_nos.filter((v): v is number => typeof v === "number") : [],
     });
   }

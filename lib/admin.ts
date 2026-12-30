@@ -17,6 +17,7 @@ import { mailWarning } from "@/lib/mail-config";
 import { takeRateLimit } from "@/lib/rate-limit";
 import type { LimitRule } from "@/lib/rate-limit-rules";
 import { parseNewOrders, type NewOrders } from "@/lib/new-orders";
+import { parseProxyList } from "@/lib/proxy-reship";
 import { SITE_NAME } from "@/lib/site";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -154,11 +155,13 @@ export type NavCounts = {
   refunds: number;
   payouts: number;
   newOrders: number;
+  proxyRequests: number;
+  proxyWork: number;
 };
 
 export async function navCounts(service: Service, adminId: string): Promise<NavCounts> {
   const head = { count: "exact" as const, head: true };
-  const [kyc, reports, posts, comments, messages, roles, refunds, payouts, fresh] = await Promise.all([
+  const [kyc, reports, posts, comments, messages, roles, refunds, payouts, fresh, proxy] = await Promise.all([
     service.from("kyc_applications").select("id", head).in("status", ["pending", "reviewing"]),
     service.from("reports").select("id", head).in("status", ["open", "reviewing"]),
     service.from("posts").select("id", head).eq("status", "held"),
@@ -169,7 +172,10 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     service.from("payouts").select("id", head).eq("status", "requested"),
     // 印に要るのは件数だけなので、一覧は1行に絞る
     newOrders(service, adminId, 1),
+    service.rpc("admin_proxy_orders", { p_admin: adminId, p_state: "arrived", p_page: 1 }),
   ]);
+  if (proxy.error) console.error("[admin] proxy counts", proxy.error.message);
+  const proxyCounts = parseProxyList(proxy.data).counts;
   return {
     kyc: kyc.count ?? 0,
     reports: reports.count ?? 0,
@@ -178,6 +184,8 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     refunds: refunds.count ?? 0,
     payouts: payouts.count ?? 0,
     newOrders: fresh.count,
+    proxyRequests: proxyCounts.requested,
+    proxyWork: proxyCounts.waiting + proxyCounts.arrived,
   };
 }
 

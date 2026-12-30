@@ -186,7 +186,7 @@ export function describeAudit(row: AuditRow, who: string | null): AuditView {
     case "order.proxy_arrived":
       return v("📥", "blue", "代理配送", `${by}${orderLabel}の運営への到着を登録しました${str(d.note) ? `（メモ: ${str(d.note).slice(0, 60)}）` : ""}`);
     case "order.proxy_reshipped":
-      return v("📦", "green", "代理配送", `${by}${orderLabel}を購入者へ再発送しました（追跡番号 ${str(d.tracking_no)}）`);
+      return v("📦", "green", "代理配送", `${by}${orderLabel}を購入者へ発送しました（代理配送の完了。追跡番号 ${str(d.tracking_no)}）`);
     case "order.proxy_address_view":
       return v("👁", "blue", "代理配送", `${by}${orderLabel}の再発送の宛先を見ました`);
     case "order.seller_cancel":

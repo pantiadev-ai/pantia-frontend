@@ -61,13 +61,13 @@ export async function proxyArrived(id: string, note: string): Promise<ActionResu
       const { data, error } = await createServiceClient().rpc("admin_proxy_arrived", { p_admin: v.id, p_order: order, p_note: memo });
       throwProxy(error);
       refresh(order);
-      return { ok: true, message: `${proxyOrderNos(data)} の到着を登録しました。中身を確かめたら、再発送を登録してください。` };
+      return { ok: true, message: `${proxyOrderNos(data)} の到着を登録しました。購入者へ送ったら「発送を完了」を押してください。` };
     },
     { mail: false },
   );
 }
 
-/** 再発送を登録する（配送会社・追跡番号）。購入者に追跡番号つきのお知らせが届く */
+/** 再発送を登録する（配送会社・追跡番号）。購入者に追跡番号つきのお知らせ、出品者に終わったことだけのお知らせが届く（0047） */
 export async function proxyReship(id: string, carrier: string, tracking: string): Promise<ActionResult> {
   return runAction(async () => {
     const v = await begin();
@@ -83,7 +83,7 @@ export async function proxyReship(id: string, carrier: string, tracking: string)
     });
     throwProxy(error);
     refresh(order);
-    return { ok: true, message: `${proxyOrderNos(data)} の再発送を登録しました。購入者に追跡番号を知らせました。` };
+    return { ok: true, message: `${proxyOrderNos(data)} の代理配送を完了しました。購入者と出品者に知らせました（追跡番号は購入者だけ）。` };
   });
 }
 

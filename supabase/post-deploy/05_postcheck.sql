@@ -1150,4 +1150,15 @@ select 60, 'フォロー・いいねの通知（0045）',
          or has_function_privilege('authenticated', to_regprocedure('public.admin_reactions_mark_read(uuid,uuid,timestamp with time zone)'), 'EXECUTE') then 'NG'
        else 'OK' end,
   '表の権限・trigger 6本・関数の権限'
+union all
+select 61, '代理配送の作業の知らせ（0047）',
+  case when (select count(*) from pg_trigger t where t.tgenabled = 'O' and not t.tgisinternal and t.tgname = 'orders_proxy_admin_mail'
+               and t.tgrelid = 'public.orders'::regclass) <> 1
+         or has_function_privilege('authenticated', to_regprocedure('public.orders_proxy_admin_mail()'), 'EXECUTE')
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%v_o.seller_id, ''order''%'
+         or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_orders(uuid,text,integer)')) not like '%seller_tracking%'
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_orders(uuid,text,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)'), 'EXECUTE') then 'NG'
+       else 'OK' end,
+  '代理配送の送り先: ' || (select case when coalesce(forwarding_address, '') = '' then '空（設定が要る）' else '設定あり' end from public.site_settings where id)
 order by no;

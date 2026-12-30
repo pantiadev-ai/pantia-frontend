@@ -23,6 +23,7 @@ export type AdminPanel =
   | "tweets"
   | "items"
   | "orders"
+  | "reship"
   | "sales"
   | "kyc"
   | "reports"
@@ -99,6 +100,18 @@ export default async function AdminShell({ active, title, children }: { active: 
           badges: [
             { count: c.newOrders, tone: "blue", label: "新しい注文" },
             { count: c.refunds, tone: "", label: "返金待ち" },
+          ],
+        },
+        // 先方の依頼 2026-12-30「代理発送の作業が発生したら通知が欲しい」（0047）
+        {
+          key: "reship",
+          href: "/admin/orders/reship",
+          icon: "📮",
+          label: "代理配送",
+          sub: "到着・発送",
+          badges: [
+            { count: c.proxyWork, tone: "yellow", label: "作業待ち" },
+            { count: c.proxyRequests, tone: "blue", label: "依頼（出品者の発送待ち）" },
           ],
         },
         { key: "sales", href: "/admin/sales", icon: "💰", label: "売上・振込管理", badges: todo(c.payouts, "yellow") },
