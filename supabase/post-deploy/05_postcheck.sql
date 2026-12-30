@@ -1157,6 +1157,8 @@ select 61, '代理配送の作業の知らせ（0047）',
          or has_function_privilege('authenticated', to_regprocedure('public.orders_proxy_admin_mail()'), 'EXECUTE')
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)')) not like '%v_o.seller_id, ''order''%'
          or (select prosrc from pg_proc where oid = to_regprocedure('public.admin_proxy_orders(uuid,text,integer)')) not like '%seller_tracking%'
+         or not has_function_privilege('service_role', to_regprocedure('public.admin_proxy_counts(uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_counts(uuid)'), 'EXECUTE')
          or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_orders(uuid,text,integer)'), 'EXECUTE')
          or has_function_privilege('authenticated', to_regprocedure('public.admin_proxy_reship(uuid,uuid,text,text)'), 'EXECUTE') then 'NG'
        else 'OK' end,

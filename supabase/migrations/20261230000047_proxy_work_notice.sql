@@ -4,9 +4,11 @@
 --        proxy_arrive  … 出品者が運営の送り先へ発送したとき（作業が始まる）
 --      書くのは注文番号・商品名・出品者と購入者のニックネーム・出品者の荷物の配送会社と追跡番号まで。
 --      購入者の氏名・住所・電話は書かない（管理画面の「宛先を表示」で見る。見た記録が残る）。
+--      利用者が決める文字（商品名・ニックネーム）の . : / @ は全角にする（メールの中で押せるリンクにしない。0039・0043 と同じ）。
 --      積むのに失敗しても、支払い・発送は止めない（警告だけ残す）。種類ごとに1時間に1通にまとまるのは 0039 のまま
 --   2. admin_proxy_reship: 中身は 0036 のまま、出品者へのお知らせを足した（追跡番号・お届け先は書かない）
 --   3. admin_proxy_orders: 中身は 0036 のまま、「出品者の発送待ち」（requested）の絞り込みと、出品者の荷物の配送会社・追跡番号を足した
+--   4. admin_proxy_counts: 管理画面のメニューとベルの件数だけを返す（どの画面でも読むので、一覧は作らない）
 --   消す操作は無い。流し直しても同じ形になる
 -- =============================================================================
 
@@ -28,9 +30,9 @@ begin
     select p.nickname into v_seller from public.profiles p where p.id = new.seller_id;
     select p.nickname into v_buyer from public.profiles p where p.id = new.buyer_id;
     v_what := '注文: #' || new.order_no::text || E'\n'
-      || '商品: ' || regexp_replace(left(new.title, 100), '[[:cntrl:]]', ' ', 'g') || E'\n'
-      || '出品者（発送元）: ' || coalesce(v_seller, '退会したユーザー') || E'\n'
-      || '購入者（お届け先）: ' || coalesce(v_buyer, '退会したユーザー') || ' さん';
+      || '商品: ' || translate(regexp_replace(left(new.title, 100), '[[:cntrl:]]', ' ', 'g'), '.:/@', '．：／＠') || E'\n'
+      || '出品者（発送元）: ' || translate(coalesce(v_seller, '退会したユーザー'), '.:/@', '．：／＠') || E'\n'
+      || '購入者（お届け先）: ' || translate(coalesce(v_buyer, '退会したユーザー'), '.:/@', '．：／＠') || ' さん';
     if new.status = 'paid' then
       perform public.enqueue_admin_mail('proxy_request', '代理配送の依頼が入りました',
         '代理配送の注文の支払いが済みました。出品者が運営の送り先へ発送したら、もう一度お知らせします。' || E'\n' || v_what,
@@ -200,3 +202,25 @@ end;
 $$;
 revoke all on function public.admin_proxy_orders(uuid, text, integer) from public, anon, authenticated;
 grant execute on function public.admin_proxy_orders(uuid, text, integer) to service_role;
+
+create or replace function public.admin_proxy_counts(p_admin uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.assert_admin(p_admin);
+  return (
+    select jsonb_build_object(
+      'requested', count(*) filter (where o.status in ('paid', 'preparing')),
+      'waiting', count(*) filter (where o.status = 'shipped' and r.arrived_at is null),
+      'arrived', count(*) filter (where o.status = 'shipped' and r.arrived_at is not null and r.reshipped_at is null))
+    from public.orders o
+    left join public.proxy_reships r on r.order_id = o.id
+    where o.anonymous and o.status in ('paid', 'preparing', 'shipped'));
+end;
+$$;
+revoke all on function public.admin_proxy_counts(uuid) from public, anon, authenticated;
+grant execute on function public.admin_proxy_counts(uuid) to service_role;

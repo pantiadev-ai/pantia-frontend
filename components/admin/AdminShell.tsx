@@ -110,7 +110,7 @@ export default async function AdminShell({ active, title, children }: { active: 
           label: "代理配送",
           sub: "到着・発送",
           badges: [
-            { count: c.proxyWork, tone: "yellow", label: "作業待ち" },
+            { count: c.proxyWaiting + c.proxyArrived, tone: "yellow", label: "作業待ち" },
             { count: c.proxyRequests, tone: "blue", label: "依頼（出品者の発送待ち）" },
           ],
         },

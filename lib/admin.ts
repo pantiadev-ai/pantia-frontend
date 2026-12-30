@@ -156,7 +156,8 @@ export type NavCounts = {
   payouts: number;
   newOrders: number;
   proxyRequests: number;
-  proxyWork: number;
+  proxyWaiting: number;
+  proxyArrived: number;
 };
 
 export async function navCounts(service: Service, adminId: string): Promise<NavCounts> {
@@ -172,10 +173,10 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     service.from("payouts").select("id", head).eq("status", "requested"),
     // 印に要るのは件数だけなので、一覧は1行に絞る
     newOrders(service, adminId, 1),
-    service.rpc("admin_proxy_orders", { p_admin: adminId, p_state: "arrived", p_page: 1 }),
+    service.rpc("admin_proxy_counts", { p_admin: adminId }),
   ]);
   if (proxy.error) console.error("[admin] proxy counts", proxy.error.message);
-  const proxyCounts = parseProxyList(proxy.data).counts;
+  const proxyCounts = parseProxyList({ counts: proxy.data }).counts;
   return {
     kyc: kyc.count ?? 0,
     reports: reports.count ?? 0,
@@ -185,7 +186,8 @@ export async function navCounts(service: Service, adminId: string): Promise<NavC
     payouts: payouts.count ?? 0,
     newOrders: fresh.count,
     proxyRequests: proxyCounts.requested,
-    proxyWork: proxyCounts.waiting + proxyCounts.arrived,
+    proxyWaiting: proxyCounts.waiting,
+    proxyArrived: proxyCounts.arrived,
   };
 }
 

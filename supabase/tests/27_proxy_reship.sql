@@ -414,4 +414,11 @@ begin
   perform pg_temp.chk('R23 依頼（出品者の発送待ち）の一覧は、支払い済み・準備中の注文だけ',
     v not like 'ERR %' and v::jsonb -> 'counts' ? 'requested'
       and not exists (select 1 from jsonb_array_elements(v::jsonb -> 'rows') x where x ->> 'status' not in ('paid', 'preparing')), left(v, 200));
+  v := pg_temp.val(null, 'service_role', format('select public.admin_proxy_counts(%L)::text', adm));
+  perform pg_temp.chk('R24 メニューの件数は、一覧の件数と同じ',
+    v not like 'ERR %' and v::jsonb = (pg_temp.val(null, 'service_role', format('select public.admin_proxy_orders(%L, %L, 1)::text', adm, 'waiting'))::jsonb -> 'counts') - 'reshipped', left(v, 200));
+  v := pg_temp.val(null, 'service_role', format('select public.admin_proxy_counts(%L)::text', x1));
+  perform pg_temp.chk('R24b 件数も管理者でない人の id では断る', v like 'ERR %pantia:not_admin%', v);
+  perform pg_temp.chk('R25 知らせの本文の . : / @ は全角（商品名やニックネームを押せるリンクにしない）',
+    not exists (select 1 from public.admin_mail_queue q where q.kind in ('proxy_request', 'proxy_arrive') and q.body ~ '(https?://|www\.|@)'), '');
 end $t$;

@@ -2565,6 +2565,7 @@ export type Database = {
         Args: { p_admin: string; p_user: string }
         Returns: number
       }
+      admin_proxy_counts: { Args: { p_admin: string }; Returns: Json }
       admin_proxy_orders: {
         Args: { p_admin: string; p_page: number; p_state: string }
         Returns: Json

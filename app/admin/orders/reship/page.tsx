@@ -9,7 +9,7 @@ import { Badge, Empty, Pager, Tabs, TableTitle } from "@/components/admin/parts"
 import { nicknamesOf, pageOf, param, pick, requireAdminPage } from "@/lib/admin";
 import { dateTimeJst, excerpt, num, orderNo } from "@/lib/format";
 import { CARRIERS, labelOf } from "@/lib/labels";
-import { parseProxyList, PROXY_STAGE_BADGE, PROXY_TABS, proxyStage, type ProxyTab } from "@/lib/proxy-reship";
+import { parseProxyList, proxyBoxNote, PROXY_STAGE_BADGE, PROXY_TABS, proxyStage, type ProxyTab } from "@/lib/proxy-reship";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const metadata: Metadata = { title: "代理配送の到着・再発送" };
@@ -139,7 +139,7 @@ export default async function AdminProxyReshipPage({ searchParams }: PageProps<"
                             orderId={r.id}
                             stage={proxyStage(r.status, r)}
                             canOperate
-                            boxNote={r.box_nos.length ? `同じ箱の注文（${r.box_nos.map((n) => orderNo(n)).join("・")}）のうち、同じ荷物の物はまとめて登録されます。` : ""}
+                            boxNote={proxyBoxNote(r.box_nos.map((n) => orderNo(n)))}
                           />
                         )}
                       </div>

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { nicknamesOf } from "@/lib/admin";
 import { dateTimeJst, orderNo } from "@/lib/format";
 import { CARRIERS, labelOf } from "@/lib/labels";
-import { PROXY_STAGE_BADGE, proxyStage } from "@/lib/proxy-reship";
+import { proxyBoxNote, PROXY_STAGE_BADGE, proxyStage } from "@/lib/proxy-reship";
 import { createServiceClient } from "@/lib/supabase/service";
 import ProxyReshipPanel from "./ProxyReshipPanel";
 import { Badge, Card, Dl } from "./parts";
@@ -45,9 +45,7 @@ export default async function ProxyReshipCard({
   const names = await nicknamesOf(service, [order.seller_id, order.buyer_id, row?.arrived_by, row?.reshipped_by]);
   const who = (id: string | null | undefined) => (id ? ` ${names.get(id) ?? "退会したユーザー"}` : "");
   const canOperate = order.status === "shipped" && !rowRes.error;
-  const boxNote = box.length
-    ? `同じ箱の注文（${box.map((b) => orderNo(b.order_no)).join("・")}）のうち、到着は同じ荷物（追跡番号が同じ物。追跡番号の無い店舗の荷物は、一緒に発送を連絡した物）、再発送は到着済みの物もまとめて登録します。`
-    : "";
+  const boxNote = proxyBoxNote(box.map((b) => orderNo(b.order_no)));
 
   return (
     <Card icon="📦" tone="blue" title="代理配送の到着・再発送" right={<Badge b={PROXY_STAGE_BADGE[stage]} />}>

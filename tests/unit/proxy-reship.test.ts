@@ -117,17 +117,17 @@ test("宛先: 形が違えば null。郵便局留めの印と局名を読む", (
 
 test("一覧: 件数と行を読み、形の違う行は飛ばす", () => {
   const r = parseProxyList({
-    counts: { waiting: 2, arrived: 1, reshipped: "x" },
+    counts: { requested: 3, waiting: 2, arrived: 1, reshipped: "x" },
     rows: [
       { id: "a", order_no: 1001, title: "t", buyer_id: "b", seller_id: "s", status: "shipped", delivery: "home", legacy: true, box_nos: [1002, "x"] },
       { id: 5, order_no: 1003 },
       null,
     ],
   });
-  assert.deepEqual(r.counts, { waiting: 2, arrived: 1, reshipped: 0 });
+  assert.deepEqual(r.counts, { requested: 3, waiting: 2, arrived: 1, reshipped: 0 });
   assert.equal(r.rows.length, 1);
   assert.equal(r.rows[0]!.legacy, true);
   assert.deepEqual(r.rows[0]!.box_nos, [1002]);
   assert.equal(r.rows[0]!.tracking_no, null);
-  assert.deepEqual(parseProxyList(null), { counts: { waiting: 0, arrived: 0, reshipped: 0 }, rows: [] });
+  assert.deepEqual(parseProxyList(null), { counts: { requested: 0, waiting: 0, arrived: 0, reshipped: 0 }, rows: [] });
 });

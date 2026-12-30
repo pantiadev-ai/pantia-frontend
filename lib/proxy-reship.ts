@@ -49,6 +49,16 @@ export function proxyClockStart(shippedAt: string | null, row: ProxyReshipRow | 
   return row?.reshipped_at ?? null;
 }
 
+/** 同じ箱の注文があるときの、確認の窓の案内。DB の admin_proxy_arrived／admin_proxy_reship がまとめる範囲をそのまま書く */
+export function proxyBoxNote(nos: readonly string[]): string {
+  if (!nos.length) return "";
+  return [
+    `同じ箱の注文: ${nos.join("・")}`,
+    "・到着の登録: 同じ荷物の注文がまとめて到着になります（追跡番号が同じ物。追跡番号の無い店舗の荷物は、一緒に発送を連絡した物）。",
+    "・発送の完了: 到着を登録済みの注文が、荷物が別でも全部まとめて、同じ追跡番号で完了になります。1つにまとめて発送してから押してください。",
+  ].join("\n");
+}
+
 /** 照合のメモをそろえる（改行は LF・前後の空白を除く）。DB の admin_proxy_arrived と同じ */
 export function normalizeProxyNote(s: string): string {
   return s.replace(/\r\n?/g, "\n").replace(/^[\s　]+|[\s　]+$/g, "");
