@@ -1712,6 +1712,35 @@ export type Database = {
         }
         Relationships: []
       }
+      recommendations: {
+        Row: {
+          created_at: string
+          created_by: string
+          kind: string
+          target_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by: string
+          kind: string
+          target_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          kind?: string
+          target_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recommendations_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       reports: {
         Row: {
           created_at: string
@@ -2438,6 +2467,10 @@ export type Database = {
         Args: { p_admin: string; p_kind: string; p_position: number; p_target: string }
         Returns: undefined
       }
+      admin_recommend: {
+        Args: { p_admin: string; p_kind: string; p_target: string }
+        Returns: undefined
+      }
       admin_proxy_address: {
         Args: { p_admin: string; p_order: string }
         Returns: Json
@@ -2544,6 +2577,10 @@ export type Database = {
       }
       admin_unpin_ranking: {
         Args: { p_admin: string; p_kind: string; p_position: number }
+        Returns: undefined
+      }
+      admin_unrecommend: {
+        Args: { p_admin: string; p_kind: string; p_target: string }
         Returns: undefined
       }
       admin_update_profile: {
@@ -3133,6 +3170,10 @@ export type Database = {
         }[]
       }
       weekly_ranking: {
+        Args: { p_kind?: string; p_limit?: number }
+        Returns: Json
+      }
+      weekly_ranking_rows: {
         Args: { p_kind?: string; p_limit?: number }
         Returns: Json
       }

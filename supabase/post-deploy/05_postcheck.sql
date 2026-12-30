@@ -27,6 +27,8 @@ with
     ('thread_view_grants'),
     -- 0027 週間ランキングの固定
     ('ranking_pins'),
+    -- 0044 おすすめ
+    ('recommendations'),
     -- 0039 運営あての知らせのメール
     ('admin_mail_queue')
   ),
@@ -69,6 +71,8 @@ with
     ('admin_list_user_threads'), ('admin_open_thread'), ('admin_view_any_thread'),
     -- 0027 週間ランキングの固定
     ('admin_pin_ranking'), ('admin_unpin_ranking'),
+    -- 0044 おすすめ・運営用の並び
+    ('admin_recommend'), ('admin_unrecommend'), ('weekly_ranking_rows'),
     -- 0039 運営あての知らせのメール
     ('admin_set_admin_mail_to'), ('claim_admin_mail_batch'), ('enqueue_admin_mail'), ('kyc_applications_admin_mail'),
     -- 0041 保留のメッセージの知らせ・つぶやきの URL
@@ -310,8 +314,10 @@ select 33, 'ランキングの固定（ranking_pins）は関数からしか書�
   -- 当てる前に流しても止まらないよう、表が無いときは数えない（138 行の items と同じ書き方）
   '固定: ' || coalesce((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', coalesce(to_regclass('public.ranking_pins')::text, '(select 1 where false) x')), false, true, '')))[1]::text, '表なし') || ' 件'
 union all
-select 34, '週間ランキングが固定を使い、固定する・外す関数は管理（service_role）だけ（0027）',
-  case when (select prosrc from pg_proc where oid = to_regprocedure('public.weekly_ranking(text,integer)')) not like '%ranking_pins%' then 'NG'
+select 34, '週間ランキングが固定を使い、固定する・外す関数は管理（service_role）だけ（0027。0044 からは weekly_ranking_rows が固定を使い、公開の weekly_ranking はその並びを返す。返り値は 51 で見る）',
+  case when (select prosrc from pg_proc where oid = coalesce(to_regprocedure('public.weekly_ranking_rows(text,integer)'), to_regprocedure('public.weekly_ranking(text,integer)'))) not like '%ranking_pins%' then 'NG'
+       when to_regprocedure('public.weekly_ranking_rows(text,integer)') is not null
+         and (select prosrc from pg_proc where oid = to_regprocedure('public.weekly_ranking(text,integer)')) not like '%weekly_ranking_rows%' then 'NG'
        when to_regprocedure('public.admin_pin_ranking(uuid,text,integer,uuid)') is null
          or to_regprocedure('public.admin_unpin_ranking(uuid,text,integer)') is null then 'NG'
        when has_function_privilege('anon', 'public.admin_pin_ranking(uuid,text,integer,uuid)', 'EXECUTE')
@@ -1053,4 +1059,34 @@ select 50, 'カテゴリ「画像・動画」（0042）',
          or has_function_privilege('authenticated', to_regprocedure('public.listings_media()'), 'EXECUTE') then 'NG'
        else 'OK' end,
   '画像・動画の出品: ' || (select count(*)::text from public.listings where category = 'media') || ' 件'
+union all
+select 51, 'おすすめ（recommendations）と、公開のランキングに件数・固定の印を出さない（0044）',
+  case when to_regclass('public.recommendations') is null
+         or to_regprocedure('public.weekly_ranking_rows(text,integer)') is null
+         or to_regprocedure('public.admin_recommend(uuid,text,uuid)') is null
+         or to_regprocedure('public.admin_unrecommend(uuid,text,uuid)') is null then 'NG'
+       when has_table_privilege('anon', to_regclass('public.recommendations'), 'SELECT')
+         or has_table_privilege('authenticated', to_regclass('public.recommendations'), 'SELECT')
+         or has_table_privilege('service_role', to_regclass('public.recommendations'), 'INSERT')
+         or has_table_privilege('service_role', to_regclass('public.recommendations'), 'DELETE')
+         or has_function_privilege('anon', to_regprocedure('public.weekly_ranking_rows(text,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.weekly_ranking_rows(text,integer)'), 'EXECUTE')
+         or not has_function_privilege('service_role', to_regprocedure('public.weekly_ranking_rows(text,integer)'), 'EXECUTE')
+         or not has_function_privilege('anon', to_regprocedure('public.weekly_ranking(text,integer)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_recommend(uuid,text,uuid)'), 'EXECUTE')
+         or has_function_privilege('authenticated', to_regprocedure('public.admin_unrecommend(uuid,text,uuid)'), 'EXECUTE') then 'NG'
+       -- 実際の返り値で見る（関数が無いときも全体が走るよう、文にして実行する）。NG の行の数を数える:
+       --   ・公開の並びが運営用の並びと違う ・公開の項目が決めた物以外にある（件数・固定の印） ・出ている固定が、決めた順位より下にある
+       when coalesce((xpath('/row/c/text()', query_to_xml($q$
+         with k(kind) as (values ('sellers'), ('listings')),
+           pub as (select k.kind, e.x, e.ord from k, jsonb_array_elements(public.weekly_ranking(k.kind, 50)) with ordinality as e(x, ord)),
+           adm as (select k.kind, e.x, e.ord from k, jsonb_array_elements(public.weekly_ranking_rows(k.kind, 50)) with ordinality as e(x, ord))
+         select (select count(*) from pub full join adm using (kind, ord) where pub.x ->> 'id' is distinct from adm.x ->> 'id')
+              + (select count(*) from pub, jsonb_object_keys(pub.x) as f(name) where f.name <> all (case when pub.kind = 'listings'
+                  then array['id','title','price','category','image_path','like_count','seller_id','seller_name','status','recommended']
+                  else array['id','public_name','avatar_path','age','occupation','follower_count','last_seen_at','rating','rating_count','recommended'] end))
+              + (select count(*) from public.ranking_pins p join adm on adm.kind = p.kind and adm.x ->> 'id' = p.target_id::text
+                  where adm.ord > p.position or (adm.x ->> 'pinned') is distinct from 'true') as c
+         $q$, false, true, '')))[1]::text, '1') <> '0' then 'NG'
+       else 'OK' end, ''
 order by no;

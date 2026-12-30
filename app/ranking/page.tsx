@@ -17,7 +17,7 @@ import SoldMask from "@/components/catalogue/SoldMask";
 
 export const metadata: Metadata = {
   title: "週間ランキング",
-  description: "この1週間で人気の女の子と商品のランキング。",
+  description: "女の子と商品の週間ランキング。",
 };
 
 const LIMIT = 50;
@@ -44,8 +44,6 @@ export default async function RankingPage({ searchParams }: PageProps<"/ranking"
   const sellerRows = (sellers?.rows ?? []).filter((r) => !blocked.has(r.id));
   const listingRows = (listings?.rows ?? []).filter((r) => !blocked.has(r.sellerId));
   const empty = tab === "sellers" ? sellerRows.length === 0 : listingRows.length === 0;
-  // 運営が固定した順位があるときは、集計だけに見せない（0027）
-  const hasPinned = tab === "sellers" ? sellerRows.some((r) => r.pinned) : listingRows.some((r) => r.pinned);
 
   return (
     <div className="pg-items-list">
@@ -60,9 +58,6 @@ export default async function RankingPage({ searchParams }: PageProps<"/ranking"
       <main className="cat-wide fade-in">
         <div className="result-header">
           <h1 className="cat-page-title">👑 週間ランキング</h1>
-          <span className="cat-note">
-            この1週間の注文・お気に入りから集計しています{hasPinned ? "（運営のおすすめを含みます）" : ""}
-          </span>
         </div>
 
         <div className="cat-tabs">
@@ -101,11 +96,10 @@ export default async function RankingPage({ searchParams }: PageProps<"/ranking"
                       {displayName(r.publicName)}
                     </Link>
                     <div className="cat-rank-sub">
-                      {r.pinned ? <span className="cat-pin">運営のおすすめ</span> : null}
-                      {[meta, `⭐ ${r.ratingCount ? r.rating.toFixed(1) : "-"}`, `📦 ${num(r.salesCount)}件`, `♥ ${num(r.followerCount)}`].filter(Boolean).join(" ・ ")}
+                      {r.recommended ? <span className="cat-reco">おすすめ</span> : null}
+                      {[meta, `⭐ ${r.ratingCount ? r.rating.toFixed(1) : "-"}`, `♥ ${num(r.followerCount)}`].filter(Boolean).join(" ・ ")}
                     </div>
                   </div>
-                  <div className="cat-rank-val">今週 {num(r.weekOrders)}件</div>
                 </div>
               );
             })}
@@ -126,7 +120,7 @@ export default async function RankingPage({ searchParams }: PageProps<"/ranking"
                       {r.title}
                     </Link>
                     <div className="cat-rank-sub">
-                      {r.pinned ? <span className="cat-pin">運営のおすすめ</span> : null}
+                      {r.recommended ? <span className="cat-reco">おすすめ</span> : null}
                       {[displayName(r.sellerName), categoryLabel(r.category), `♥ ${num(r.likeCount)}`].filter(Boolean).join(" ・ ")}
                     </div>
                   </div>

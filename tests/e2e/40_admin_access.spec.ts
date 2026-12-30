@@ -25,6 +25,8 @@ const ADMIN_PAGES = [
   "/admin/logs",
   "/admin/search",
   "/admin/settings",
+  "/admin/ranking",
+  "/admin/recommendations",
   `/admin/users/${ZERO}/threads/${ZERO}`,
 ];
 

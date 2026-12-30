@@ -105,6 +105,8 @@ test.describe("横にはみ出さない（ログイン中）", () => {
     await asAdmin(context);
     await expectNoOverflow(page, "/admin/ranking");
     await expectNoOverflow(page, "/admin/ranking?tab=listings&q=E2E");
+    await expectNoOverflow(page, "/admin/recommendations");
+    await expectNoOverflow(page, "/admin/recommendations?tab=listings&q=E2E");
     await page.getByRole("button", { name: /^お知らせ/ }).click();
     const pop = page.getByRole("region", { name: "未処理のお知らせ" });
     await expect(pop).toBeVisible();
@@ -575,7 +577,7 @@ test.describe("貼り付く欄と入力欄", () => {
     await asAdmin(context);
     for (const size of [page.viewportSize()!, { width: 814, height: 380 }]) {
       await page.setViewportSize(size);
-      for (const path of ["/admin/users", `/admin/users/${seller.id}`, "/admin/items", "/admin/proxy", "/admin/settings", "/admin/ranking"]) {
+      for (const path of ["/admin/users", `/admin/users/${seller.id}`, "/admin/items", "/admin/proxy", "/admin/settings", "/admin/ranking", "/admin/recommendations"]) {
         await page.goto(path);
         const r = await smallInputs(page);
         expect(r.count, `${size.width}px ${path} の入力欄の数`).toBeGreaterThan(0);
